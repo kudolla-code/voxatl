@@ -1,0 +1,1744 @@
+/* ==========================================================================
+   VoxAtl — Voice Atlantic: deep-sea blue chassis, yellow knobs
+   ========================================================================== */
+
+/* Street type: marker wordmark and accents, poster headings. Both are vendored
+   locally (OFL / Apache) — no network dependency. The wordmark is the same face
+   the plug-in's editor draws, so the page and the plug-in agree on type. */
+@font-face {
+  font-family: "VoxPoster"; /* Bangers — OFL 1.1 */
+  src: url("../assets/fonts/Bangers-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "VoxHand"; /* Permanent Marker — Apache 2.0 */
+  src: url("../assets/fonts/PermanentMarker-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --vox-950: #02090f;
+  --vox-900: #03121c;
+  --vox-850: #051a27;
+  --vox-800: #072233;
+  --vox-700: #0a2c43;
+  --vox-600: #0e3a55;
+  --vox-500: #134a6a;
+  --line: #12415c;
+  --line-soft: #0d3348;
+  --yellow: #ffd23d;
+  --yellow-hi: #ffe98a;
+  --yellow-deep: #d99f0d;
+  --ink: #cfe3ef;
+  --ink-soft: #8fb0c4;
+  --ink-dim: #5c7f97;
+  --blue: #3a7bf5;
+  --teal: #25cfc4;
+  --orange: #ff7a4a;
+  --violet: #a78bfa;
+  --pink: #ff5ea8;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background:
+    radial-gradient(1100px 620px at 18% -12%, rgba(28, 110, 160, 0.32), transparent 62%),
+    radial-gradient(900px 620px at 92% 108%, rgba(16, 58, 88, 0.5), transparent 60%),
+    linear-gradient(180deg, #061925 0%, #03101a 46%, #02090f 100%);
+  color: var(--ink);
+  font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px);
+  mix-blend-mode: overlay;
+}
+
+.rack {
+  position: relative;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 11px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 100vh;
+}
+
+/* The app knows which editor sources its own build came from and which ones the
+   plug-ins installed here came from; when those differ this strip says so, above
+   the rack. It is a warning, not an error: the panel still works, but a host will
+   load a different plug-in than the one this panel was built beside. Wrapping is
+   deliberate — the detail names two bundles, and at a phone's width it would
+   otherwise push the page sideways. */
+.plugin-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--yellow-deep);
+  background: linear-gradient(180deg, rgba(80, 52, 6, 0.55), rgba(26, 16, 4, 0.9));
+  color: var(--yellow-hi);
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.6;
+}
+.plugin-notice[hidden] { display: none; }
+.plugin-notice-title { color: var(--yellow); font-weight: 700; }
+.plugin-notice-detail {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+/* ------------------------------------------------------------------ topbar */
+.topbar {
+  display: flex;
+  align-items: center;
+  /* the row is allowed to wrap from 1040 down (see the query below) but not
+     above it: at 1100 the five groups fit on one line once they shrink the last
+     2px, and wrapping is what stopped the bar cutting ENGAGE and STOP off its
+     right edge between 861 and 1010 (the bar hides its overflow). */
+  gap: 22px;
+  padding: 9px 16px;
+  border-radius: 12px;
+  border: 1px solid #14425d;
+  background:
+    linear-gradient(180deg, rgba(20, 62, 90, 0.55), rgba(4, 18, 28, 0.9)),
+    linear-gradient(90deg, #0a2b41, #061a28 60%, #08202f);
+  box-shadow:
+    inset 0 1px 0 rgba(180, 225, 255, 0.09),
+    inset 0 -18px 30px rgba(0, 0, 0, 0.45),
+    0 14px 30px rgba(0, 0, 0, 0.45);
+  position: relative;
+  overflow: hidden;
+}
+
+.topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--yellow) 18%, #ffe98a 50%, var(--yellow) 82%, transparent);
+  opacity: 0.55;
+}
+
+/* The build record link, placed in the bar's own top padding. It is the only
+   thing in that strip — the five groups start under it — so it costs the header
+   no width and no height at any width, which matters where the row is full: at
+   1100 the transport ends exactly on the bar's inner edge, and at 320 the header
+   is five rows deep. Discreet on purpose: same mono, size and tracking as the
+   panel's other labels, muted until the pointer arrives. */
+.header-about {
+  position: absolute;
+  /* the strip is 9 px tall above the groups: a 7 px line on 1 px of air, so the
+     link never reaches the transport buttons under it */
+  top: 1px;
+  right: 14px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 6.5px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: #4d7d99;
+  text-decoration: none;
+}
+.header-about:hover { color: var(--yellow); background: rgba(255, 210, 61, 0.09); }
+.header-about:focus-visible { outline: 1px solid var(--yellow); outline-offset: 1px; color: var(--yellow); }
+
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo {
+  font-family: "VoxHand", cursive;
+  /* Permanent Marker draws VOXATL ~27% wider than the face this replaced (148.4
+     ink px against 116.5 at the old 40px), and the brand column has 146px to give.
+     34px brings the word to 141px, inside the column, without moving the tagline
+     or the controls beside it. nowrap because a wordmark that silently breaks
+     onto a second line is not a smaller wordmark, it is a different one. */
+  font-size: 34px;
+  white-space: nowrap;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--yellow);
+  transform: rotate(-2.6deg);
+  transform-origin: left center;
+  text-shadow:
+    0 0 20px rgba(255, 210, 61, 0.32),
+    2px 2px 0 rgba(2, 12, 20, 0.9);
+}
+/* The O of VOXATL is an open mouth: a dark cavity with a tongue in it and a
+   lit upper lip, sized to the logo's cap height and tilted with the word. */
+.logo-mouth {
+  display: inline-block;
+  /* Permanent Marker's O: ink 28.2 x 30.4 at 40px, which is 24.0 x 25.8 here,
+     plus a hair of slack, so the mouth stands in for the letter rather than
+     beside it */
+  width: 0.74em;    /* 25.2px at the logo's 34px */
+  height: 0.775em;  /* 26.4px */
+  margin: -0.04em 0.035em 0;  /* keeps the line box the height it was before */
+  /* the O's ink dips 0.55px below the baseline at 40px, so 0.47px here */
+  vertical-align: -0.014em;
+  overflow: visible;
+  filter: drop-shadow(0 0 12px rgba(255, 210, 61, 0.28));
+}
+.logo-mouth-shape {
+  fill: #05121b;
+}
+/* the upper lip is thinner than the lower one, and the arcs meet in rounded
+   corners at the sides — the cue that makes the O read as a mouth */
+.logo-mouth-lip {
+  fill: none;
+  stroke: #ffd23d;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.logo-mouth-lip-top { stroke-width: 2.2; }
+.logo-mouth-lip-bottom { stroke-width: 3.4; }
+.logo-mouth-teeth {
+  fill: none;
+  stroke: #fff3c8;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0.62;
+}
+.logo-mouth-tongue {
+  fill: #ff8a4a;
+  opacity: 0.92;
+}
+.logo-mouth-tongue,
+.logo-mouth-teeth {
+  pointer-events: none;
+}
+
+.brand-sub {
+  display: flex;
+  flex-direction: column;
+  font-family: "VoxHand", cursive;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: #f0cf6b;
+  line-height: 1;
+  transform: rotate(-1.4deg);
+}
+.brand-sub span {
+  font-family: var(--mono);
+  /* One line, and it has to stay one: PITCH · DE-ESS · DYNAMIC EQ is 166px wide
+     at 7.5px with 0.22em of tracking, and the column leaves 139px beside the
+     wordmark. 7px at 0.12em draws it 136px, which fits without touching the
+     wordmark's size — the tracking was doing more work than the optical size. */
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  color: #4d7d99;
+  margin-top: 5px;
+  transform: rotate(1.4deg);
+}
+
+.status { display: flex; align-items: center; gap: 10px; margin-left: 8px; }
+.status-pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  padding: 5px 11px;
+  border-radius: 20px;
+  border: 1px solid #1d4f6c;
+  background: rgba(6, 24, 36, 0.9);
+  color: var(--ink-dim);
+}
+.status-pill.is-live {
+  color: #08151c;
+  background: linear-gradient(180deg, #ffe98a, var(--yellow));
+  border-color: #ffe98a;
+  box-shadow: 0 0 16px rgba(255, 210, 61, 0.45);
+}
+.status-detail { font-size: 10px; color: var(--ink-dim); letter-spacing: 0.08em; }
+
+.readouts { display: flex; gap: 8px; margin-left: auto; }
+.badge {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: #9dbfd2;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #051926;
+  border: 1px solid #123c54;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.transport { display: flex; gap: 8px; }
+
+/* ------------------------------------------------------------------ layout */
+.grid {
+  display: grid;
+  grid-template-columns: 296px minmax(0, 1fr) 296px;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.panel {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(16, 52, 76, 0.5), rgba(4, 17, 26, 0.94) 34%),
+    #061a28;
+  box-shadow:
+    inset 0 1px 0 rgba(160, 215, 245, 0.08),
+    inset 0 -30px 44px rgba(0, 0, 0, 0.32),
+    0 10px 24px rgba(0, 0, 0, 0.34);
+  padding: 9px 11px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  /* The roll header is thirteen chips wide (785px), wider than the panel at
+     every width below about 810. Wrapping keeps them inside the panel instead
+     of pushing the whole page sideways; when they fit on one row this changes
+     nothing, which is every panel on the wide layout. */
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(27, 79, 109, 0.55);
+}
+
+.panel-head h2 {
+  margin: 0;
+  font-family: "VoxPoster", Impact, sans-serif;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: #a9cfe3;
+  white-space: nowrap;
+}
+
+.panel-head h2::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 8px rgba(255, 210, 61, 0.8);
+  vertical-align: 1px;
+}
+
+.rule { height: 1px; background: rgba(27, 79, 109, 0.5); margin: 2px 0; }
+
+.hint {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.6;
+  color: #4e7188;
+  letter-spacing: 0.05em;
+}
+
+/* ---------------------------------------------------------------- buttons */
+.btn {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: #a9c8d9;
+  padding: 7px 13px;
+  border-radius: 6px;
+  border: 1px solid #1a4a65;
+  background: linear-gradient(180deg, #0e3147, #071c29);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.08s;
+}
+.btn:hover { color: #e6f4fb; border-color: #2a6d91; }
+.btn:active { transform: translateY(1px); }
+
+.btn-primary {
+  color: #06131a;
+  font-family: "VoxHand", cursive;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  border-color: #ffe98a;
+  background: linear-gradient(180deg, #ffe98a, var(--yellow) 45%, #d9a612);
+  box-shadow: 0 3px 0 #8a6204, 0 0 18px rgba(255, 210, 61, 0.28);
+}
+.btn-primary:hover { color: #06131a; }
+
+.btn-accent {
+  color: var(--yellow);
+  font-family: "VoxHand", cursive;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  border-color: #6b5416;
+  background: linear-gradient(180deg, #2a2410, #12160e);
+}
+.btn-accent.is-rec {
+  color: #ff8a5c;
+  border-color: #7a3a12;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.btn-ghost { color: #6f92a8; }
+
+@keyframes pulse {
+  50% { box-shadow: 0 0 16px rgba(255, 122, 74, 0.55); }
+}
+
+/* ----------------------------------------------------------------- toggles */
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 7px;
+  border-radius: 20px;
+  border: 1px solid #16465f;
+  background: #04141f;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  color: #5d8399;
+}
+.toggle-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #14384b;
+  box-shadow: inset 0 0 3px #000;
+  transition: background 0.18s, box-shadow 0.18s;
+}
+.toggle.is-on { color: #dcecf6; border-color: #2b6a8b; }
+.toggle.is-on .toggle-led {
+  background: var(--toggle-color, var(--yellow));
+  box-shadow: 0 0 9px var(--toggle-color, var(--yellow));
+}
+
+/* ------------------------------------------------------------------- knobs */
+.knob {
+  --knob-size: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: var(--knob-size);
+  user-select: none;
+  touch-action: none;
+  cursor: ns-resize;
+  outline: none;
+}
+.knob:focus-visible .knob-dial { filter: drop-shadow(0 0 6px rgba(255, 210, 61, 0.7)); }
+
+.knob-dial {
+  position: relative;
+  width: var(--knob-size);
+  height: var(--knob-size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 42%, #0b2637, #04131d 72%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+
+.knob-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.knob-track {
+  fill: none;
+  stroke: #0f3247;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+}
+.knob-fill {
+  fill: none;
+  stroke: var(--knob-color, var(--yellow));
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--knob-color, #ffd23d) 60%, transparent));
+}
+.knob-ticks line {
+  stroke: #1e4f6b;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.knob-body {
+  position: absolute;
+  inset: 21%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 26%, #fff0b0 0%, var(--knob-color, var(--yellow)) 34%, #d9a30f 68%, #7d5a04 100%);
+  box-shadow:
+    0 3px 7px rgba(0, 0, 0, 0.65),
+    inset 0 -3px 7px rgba(0, 0, 0, 0.4),
+    inset 0 3px 3px rgba(255, 255, 255, 0.45);
+  transition: transform 0.08s;
+}
+.knob.is-dragging .knob-body { transform: scale(0.97); }
+
+.knob-needle {
+  position: absolute;
+  left: calc(50% - 1.5px);
+  top: 14%;
+  width: 3px;
+  height: 36%;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #04131b, #0d2b3c);
+  transform-origin: 50% 100%;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+}
+
+.knob-label {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: #6c90a6;
+  margin-top: 3px;
+  text-align: center;
+  white-space: nowrap;
+}
+.knob-value {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--yellow);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.knob-value:empty { display: none; }
+
+
+
+/* ------------------------------------------------------------------ pitch */
+.note-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 8px;
+  border-radius: 9px;
+  background:
+    radial-gradient(120% 90% at 50% -20%, rgba(255, 210, 61, 0.09), transparent 70%),
+    #04141f;
+  border: 1px solid #103950;
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.6);
+}
+.note-name {
+  font-family: var(--mono);
+  font-size: 34px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #2f5f79;
+  transition: color 0.12s, text-shadow 0.12s;
+}
+.note-name.is-live {
+  color: var(--yellow);
+  text-shadow: 0 0 22px rgba(255, 210, 61, 0.45);
+}
+.note-line {
+  display: flex;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.09em;
+  color: #4f7288;
+}
+#noteCents { color: #7fb7cf; }
+#noteCents.is-off { color: #ff9a6a; }
+
+.cents-track {
+  position: relative;
+  width: 88%;
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #123246, #0a2b3d 50%, #123246);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.cents-zero {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  width: 1px;
+  height: 9px;
+  background: #2b6a8b;
+}
+.cents-marker {
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 7px;
+  height: 11px;
+  margin-left: -3.5px;
+  border-radius: 2px;
+  background: var(--yellow);
+  box-shadow: 0 0 9px rgba(255, 210, 61, 0.65);
+  transition: transform 0.09s linear;
+}
+
+.select-row { display: flex; gap: 8px; }
+.pitch-controls { display: flex; align-items: flex-end; gap: 8px; }
+.pitch-controls .fader-row { flex: 1 1 auto; gap: 2px; justify-content: space-between; align-items: flex-end; }
+.pitch-controls .select-row { flex: 0 0 76px; }
+.pitch-controls .fader { width: 44px; gap: 2px; }
+.pitch-controls .fader-label { font-size: 6px; letter-spacing: 0.02em; }
+.pitch-controls .fader-value { font-size: 8px; }
+.pitch-controls .field-select { font-size: 8.5px; padding: 4px 5px; }
+.field { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.field-label {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  color: #5e8399;
+}
+.field-select {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #cfe3ef;
+  padding: 5px 6px;
+  border-radius: 5px;
+  border: 1px solid #16465f;
+  background: #04141f;
+  appearance: none;
+  cursor: pointer;
+}
+.field-select:focus { outline: 1px solid var(--yellow); }
+
+.detect-row { display: flex; align-items: center; gap: 9px; }
+.key-readout {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--yellow);
+  border: 1px solid #23364a;
+  background: #061b28;
+  padding: 4px 8px;
+  border-radius: 5px;
+  flex: 1;
+  text-align: center;
+}
+.pianoroll {
+  display: block;
+  width: 100%;
+  height: 148px;
+  border-radius: 7px;
+  background: #03121c;
+  border: 1px solid #0f3348;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.7);
+}
+
+/* full-width pitch roll along the bottom of the rack */
+.keyroll {
+  height: 207px;
+  padding: 6px 10px 6px;
+  gap: 4px;
+}
+.keyroll .panel-head { padding-bottom: 6px; }
+.keyroll .pianoroll { flex: 1; height: auto; min-height: 84px; }
+/* what the strip is tuned to, beside the readouts: the same words the lock log's
+   summary opens with, so the key and the formant are named without opening it */
+.roll-target {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  color: #6f93a6;
+  white-space: nowrap;
+}
+.roll-meta {
+  margin-left: 10px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: #7fb7cf;
+  white-space: nowrap;
+}
+.roll-meta.is-live { color: var(--yellow); }
+.roll-state {
+  margin-left: 10px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  color: #b98a3a;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(185, 138, 58, 0.45);
+  background: rgba(64, 40, 8, 0.35);
+  white-space: nowrap;
+  /* The tag is the words for the keyboard veil, so it rides the veil's own
+     ramps — 200 ms in, 420 ms out — and its box collapses with it, so the
+     chips beside it glide rather than jumping when a dropout arrives. */
+  max-width: 160px;
+  overflow: hidden;
+  transition: opacity 420ms ease-out, max-width 420ms ease-out,
+    margin-left 420ms ease-out, padding 420ms ease-out, border-width 420ms ease-out;
+}
+.roll-state.is-in { transition-duration: 200ms; }
+.roll-state.is-out {
+  opacity: 0;
+  max-width: 0;
+  margin-left: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+}
+.roll-state[hidden] { display: none; }
+.lock-dbg {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #7fa8bf;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(127, 168, 191, 0.35);
+  background: rgba(8, 32, 46, 0.5);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.lock-dbg[hidden] { display: none; }
+/* the same signed cents as the lock chip, but for the note being sung now */
+.live-cents {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #9fd0e6;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(159, 208, 230, 0.35);
+  background: rgba(8, 32, 46, 0.55);
+  white-space: nowrap;
+}
+/* a held peak reads as "not this instant": the border dashes, the digits
+   stop moving, and the label says PK instead of NOW */
+.live-cents.is-peak { border-style: dashed; }
+.live-cents.is-sharp { color: #ffb066; border-color: rgba(255, 176, 102, 0.5); background: rgba(56, 30, 8, 0.45); }
+.live-cents.is-flat { color: #7fb3ff; border-color: rgba(127, 179, 255, 0.5); background: rgba(10, 26, 52, 0.5); }
+.live-cents[hidden] { display: none; }
+.track-fig {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #8fd6b4;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(143, 214, 180, 0.35);
+  background: rgba(10, 40, 32, 0.45);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.track-fig.is-warn {
+  color: #ffb066;
+  border-color: rgba(255, 176, 102, 0.45);
+  background: rgba(56, 30, 8, 0.45);
+}
+.track-fig[hidden] { display: none; }
+/* per-register dropout split: quieter than the main figure, same chip language */
+.track-reg {
+  color: #9db6c4;
+  border-color: rgba(157, 182, 196, 0.28);
+  background: rgba(9, 30, 42, 0.45);
+}
+/* register splits: two steppers rather than a fader, because a chest/mix
+   boundary is a note you find by ear — one semitone per click, same chips */
+.splits {
+  margin-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  color: #6d92a6;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(157, 182, 196, 0.22);
+  background: rgba(9, 30, 42, 0.4);
+  white-space: nowrap;
+}
+.splits[hidden] { display: none; }
+.split-lbl { color: #557b90; margin-right: 3px; }
+.split-btn {
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #5d8398;
+  cursor: pointer;
+}
+.split-btn:hover { color: var(--yellow); background: rgba(255, 210, 61, 0.12); }
+.split-btn:disabled { opacity: 0.28; cursor: default; background: transparent; color: #5d8398; }
+.split-note {
+  color: #ffd23d;
+  font-weight: 700;
+  font-size: 7.5px;
+  min-width: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.split-dot { color: #3f6274; margin: 0 2px; }
+/* learn-my-splits: a word rather than another arrow, so it reads as an action */
+.split-learn { font-size: 6.5px; letter-spacing: 0.12em; padding: 1px 4px; margin-left: 3px; color: #7d9fb0; }
+.split-learn:disabled { color: #4a6c7e; }
+.settle .split-note { min-width: 36px; }
+/* cue speed: two durations, so their readouts need room for "1.5 s" */
+.cue-speed .split-note { min-width: 32px; }
+/* the two envelopes at the current speeds, sharing one time axis */
+.cue-preview { display: block; flex: none; width: 92px; height: 18px; opacity: 0.9; }
+/* the ENGINE panel is 296 px wide: the steppers and their preview do not fit
+   beside the title and the CUE switch, so that group takes its own line — the
+   panel has the height for it, and the alternative is a chip wider than the
+   panel */
+.head-cue { flex-wrap: wrap; row-gap: 4px; }
+.cue-speed-group { display: flex; align-items: center; gap: 8px; }
+/* that second line costs 22 px, and the page is fixed at 900, so this panel
+   gives the height back out of its own spacing rather than growing the rack */
+.panel.tight { gap: 3px; padding-top: 7px; padding-bottom: 7px; }
+.panel.tight .rule { margin: 1px 0; }
+.panel.tight .head-cue { padding-bottom: 4px; }
+/* the roll header's own toggle (scale highlight): a pill shrunk to the chip
+   row's 13 px so adding it costs the roll canvas no height */
+.roll-toggle { margin-left: 8px; display: inline-flex; align-items: center; }
+.roll-toggle .toggle { height: 13px; padding: 0 6px 0 5px; gap: 4px; font-size: 6.5px; letter-spacing: 0.12em; }
+.roll-toggle .toggle-led { width: 5px; height: 5px; }
+.track-reset {
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 6.5px;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(143, 214, 180, 0.3);
+  background: rgba(10, 40, 32, 0.35);
+  color: #79b79a;
+  cursor: pointer;
+}
+.track-reset:hover { color: #d8f6e7; border-color: rgba(143, 214, 180, 0.7); }
+.track-reset:disabled { opacity: 0.35; cursor: default; color: #79b79a; border-color: rgba(143, 214, 180, 0.3); }
+/* copy confirmation rides on the same button, so no extra chip is needed */
+.track-reset.is-ok { color: var(--yellow); border-color: rgba(255, 210, 61, 0.6); }
+/* the reset confirmation: the button keeps its width so the footer cannot
+   reflow when the label shortens for a moment */
+#resetView { min-width: 106px; }
+.btn.is-ok { color: var(--yellow); border-color: rgba(255, 210, 61, 0.6); }
+.lock-log-btn.is-live { color: #d8f6e7; border-color: rgba(143, 214, 180, 0.7); background: rgba(18, 54, 44, 0.55); }
+.track-reset[hidden] { display: none; }
+/* the tag flares once as it arrives, then settles into its quiet resting look —
+   on the strip's own ramps: 150 ms to bloom out of its resting ink (the same rise
+   as the halo's heat, its glow and the lock flash) and 520 ms to let go, so the
+   flare settles with everything else instead of starting life at full amber */
+@keyframes rollStateFlare {
+  from {
+    background: rgba(64, 40, 8, 0.35);
+    color: #b98a3a;
+    border-color: rgba(185, 138, 58, 0.45);
+    box-shadow: none;
+  }
+  to {
+    background: rgba(255, 198, 96, 0.9);
+    color: #241a08;
+    border-color: rgba(255, 224, 150, 1);
+    box-shadow: 0 0 12px rgba(255, 190, 90, 0.75);
+  }
+}
+@keyframes rollStateRelease {
+  0% {
+    background: rgba(255, 198, 96, 0.9);
+    color: #241a08;
+    border-color: rgba(255, 224, 150, 1);
+    box-shadow: 0 0 12px rgba(255, 190, 90, 0.75);
+  }
+  /* early on the way down: a follower's tail is steep first and long after */
+  32% {
+    background: rgba(150, 105, 40, 0.55);
+    color: #ffd9a0;
+    border-color: rgba(255, 205, 125, 0.75);
+    box-shadow: 0 0 6px rgba(255, 190, 90, 0.35);
+  }
+  100% {
+    background: rgba(64, 40, 8, 0.35);
+    color: #b98a3a;
+    border-color: rgba(185, 138, 58, 0.45);
+    box-shadow: none;
+  }
+}
+.roll-state.is-new { animation: rollStateFlare 150ms ease-out 1 both; }
+.roll-state.is-new.is-flaring { animation: rollStateRelease 520ms cubic-bezier(0.18, 0.72, 0.3, 1) 1 both; }
+
+/* ------------------------------------------------------------------- scope */
+.scope { min-height: 250px; }
+.scope-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 165px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid #0f3348;
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.75);
+}
+.scope-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scope-foot {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  color: #35536a;
+  letter-spacing: 0.1em;
+  padding: 0 2px;
+}
+.legend { display: flex; gap: 5px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.legend-chip {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  color: #9fc0d3;
+  padding: 2px 5px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--c) 50%, transparent);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.legend-chip::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  margin-right: 4px;
+  background: var(--c);
+  vertical-align: 1px;
+}
+
+/* -------------------------------------------------------------- de-ess / io */
+.gr-line { display: flex; align-items: center; gap: 8px; }
+.gr-lbl {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  color: #5e8399;
+}
+.gr-meter {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: #05202e;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+.gr-meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: var(--yellow);
+  transition: width 0.08s linear;
+}
+.gr-line b {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  color: #a8c8da;
+  min-width: 26px;
+  text-align: right;
+}
+
+.io { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.side { gap: 5px; }
+
+/* live sibilance readout under the de-esser faders */
+.sib-line { display: flex; align-items: center; gap: 7px; height: 11px; }
+.sib-lbl {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  color: #5e8399;
+}
+.sib-bars { flex: 1; display: flex; gap: 3px; }
+.sib-bars i {
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #ffd23d 0 var(--p, 0%), #07222f var(--p, 0%) 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+  opacity: 0.32;
+  transition: opacity 0.12s linear;
+}
+.sib-line.is-biting .sib-bars i { opacity: 1; }
+.sib-line b {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  color: #ffd23d;
+  min-width: 32px;
+  text-align: right;
+}
+.sib-line:not(.is-biting) b { color: #4f7284; }
+
+/* ---------------------------------------------------------------- multiband */
+.mb { gap: 8px; }
+
+.band-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.band-card {
+  --band-color: var(--yellow);
+  position: relative;
+  border-radius: 9px;
+  border: 1px solid #113b51;
+  border-top: 2px solid color-mix(in srgb, var(--band-color) 65%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--band-color) 9%, transparent), transparent 45%),
+    #051824;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: 5px 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.band-head { display: flex; align-items: center; gap: 7px; }
+.chip {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--band-color);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--band-color) 70%, transparent);
+}
+.band-name {
+  font-family: "VoxPoster", Impact, sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #b9d8e9;
+}
+.band-head .toggle { margin-left: auto; padding: 3px 7px 3px 6px; font-size: 7.5px; }
+.band-gr {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--band-color);
+  min-width: 26px;
+  text-align: right;
+}
+
+
+/* ------------------------------------------------------------------ footer */
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 4px 14px;
+  border-radius: 11px;
+  border: 1px solid #103950;
+  background: linear-gradient(180deg, rgba(10, 38, 56, 0.6), rgba(3, 14, 22, 0.9));
+  box-shadow: inset 0 1px 0 rgba(160, 215, 245, 0.06);
+}
+/* the reset tooltip is its own plate rather than a title attribute: a native
+   tooltip cannot be relied on to wrap a long list, and the list of settings
+   waiting to be reset is one per line here, so it stays readable at hover */
+.reset-wrap { position: relative; display: inline-flex; }
+.reset-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  width: max-content;
+  max-width: 336px;
+  padding: 7px 9px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 180, 210, 0.28);
+  background: linear-gradient(180deg, rgba(7, 30, 45, 0.98), rgba(3, 14, 22, 0.99));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  color: #b9d6e4;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 40;
+}
+.reset-tip[hidden] { display: none; }
+.reset-tip .rt-lead { display: block; color: #dcecf5; margin-bottom: 5px; }
+.reset-tip .rt-head {
+  display: block;
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #6f93a6;
+  margin-bottom: 2px;
+}
+/* the preset field's own plate: it says which cue speed each preset carries,
+   because the dropdown can only list names. It is positioned from the rack (the
+   top bar clips overflow) and costs the layout no height. */
+.preset-tip {
+  position: absolute;
+  z-index: 80;
+  width: max-content;
+  max-width: 250px;
+  padding: 7px 9px 8px;
+  pointer-events: none;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 180, 210, 0.28);
+  background: linear-gradient(180deg, rgba(7, 30, 45, 0.98), rgba(3, 14, 22, 0.99));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  color: #b9d6e4;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.55;
+}
+.preset-tip[hidden] { display: none; }
+.preset-tip .pt-head {
+  display: block;
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  color: #6f93a6;
+  margin-bottom: 3px;
+}
+.preset-tip .pt-row { display: flex; justify-content: space-between; gap: 12px; }
+.preset-tip .pt-row b { font-weight: 400; color: #dcecf5; }
+.preset-tip .pt-row i { font-style: normal; color: #ffd23d; }
+
+/* keyboard reach: every control that can take the focus shows that it has it —
+   the same amber ring the field selects use when focused — so tabbing through the
+   rack and the footer is never invisible, buttons, faders, toggles and the › ‹
+   steppers alike. `.is-keyfocus` is set from the input modality rather than left
+   to :focus-visible alone, so the ring and RESET VIEW's tooltip always agree on
+   whether a keyboard put the focus there */
+.btn:focus-visible,
+.btn.is-keyfocus,
+.fader:focus-visible,
+.fader.is-keyfocus,
+.toggle:focus-visible,
+.toggle.is-keyfocus,
+.split-btn:focus-visible,
+.split-btn.is-keyfocus,
+.knob:focus-visible,
+.knob.is-keyfocus,
+.eq-chip:focus-visible,
+.eq-chip.is-keyfocus,
+.face-toggle:focus-visible,
+.face-toggle.is-keyfocus,
+.face-on:focus-visible,
+.face-on.is-keyfocus,
+.track-reset:focus-visible,
+.track-reset.is-keyfocus,
+.field-select:focus-visible,
+.field-select.is-keyfocus {
+  outline: 1px solid var(--yellow);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(255, 210, 61, 0.12);
+}
+
+.reset-tip .rt-item { display: block; white-space: nowrap; }
+.reset-tip .rt-item::before { content: "\00b7 "; color: #ffb27a; }
+
+.meters { display: flex; align-items: center; gap: 9px; }
+.meter-lbl {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  color: #5e8399;
+}
+.meter {
+  width: 92px;
+  height: 7px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #08293a, #051a27);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #25cfc4, #ffd23d 72%, #ff7a4a);
+  transition: width 0.07s linear;
+}
+.meter i.is-hot { background: #ff4a4a; box-shadow: 0 0 10px #ff4a4a; }
+
+/* the master strip's four faders are narrow: the footer is 67 px deep */
+.master .fader { width: 40px; gap: 2px; }
+.master .fader-label { font-size: 6px; letter-spacing: 0.02em; }
+.master .fader-value { font-size: 8px; }
+
+.test-out {
+  flex: 1 1 260px;
+  /* a floor so the line does not squeeze beside the meters — but never wider
+     than the footer itself, which at a 240 px window is only 218 px */
+  min-width: min(220px, 100%);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.7;
+  color: #46697f;
+  letter-spacing: 0.03em;
+  max-height: 46px;
+  overflow-y: auto;
+  text-align: right;
+}
+.test-out em { color: #6d93a9; font-style: normal; }
+.test-out .ok { color: #43d6a0; }
+.test-out .bad { color: #ff6b5e; }
+.test-out.is-fail { color: #ff8a7a; }
+.test-out.is-busy { color: var(--yellow); }
+
+/* ------------------------------------------------------------------ faders */
+.fader-row { display: flex; justify-content: space-around; gap: 8px; align-items: flex-end; }
+.fader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 50px;
+  outline: none;
+  touch-action: none;
+}
+.fader:focus-visible .fader-track { border-color: var(--fader-color); box-shadow: 0 0 10px -2px var(--fader-color); }
+.fader-label {
+  font-family: var(--mono);
+  font-size: 6.5px;
+  letter-spacing: 0.13em;
+  color: #6f93a8;
+  white-space: nowrap;
+}
+.fader-track {
+  position: relative;
+  width: 18px;
+  height: var(--fader-h, 66px);
+  border-radius: 3px;
+  border: 1px solid #103549;
+  background: linear-gradient(90deg, #020f18, #051f2d 45%, #020f18);
+  box-shadow: inset 0 0 9px rgba(0, 0, 0, 0.85);
+  cursor: ns-resize;
+}
+.fader-fill {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 0;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--fader-color), rgba(255, 255, 255, 0.3));
+  opacity: 0.45;
+  box-shadow: 0 0 9px var(--fader-color);
+  pointer-events: none;
+}
+.fader-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, rgba(126, 166, 187, 0.3) 0 1px, transparent 1px 20%);
+  opacity: 0.55;
+}
+.fader-handle {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  height: 11px;
+  transform: translateY(50%);
+  border-radius: 2px;
+  border: 1px solid #02121c;
+  background: linear-gradient(180deg, #eaf5ff, #9dbfd4 42%, #3f6a80 62%, #7ba1b8);
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.7), inset 0 1px 0 #fff;
+  pointer-events: none;
+}
+.fader-handle::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 50%;
+  height: 1px;
+  background: var(--fader-color);
+  opacity: 0.9;
+}
+.fader-value {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--fader-color);
+}
+.fader.is-dragging .fader-handle { box-shadow: 0 0 12px var(--fader-color), inset 0 1px 0 #fff; }
+.side .panel-head #deessListen { margin-left: auto; }
+
+/* ------------------------------------------------------- presets + master */
+.presets { display: flex; align-items: center; gap: 6px; }
+.presets .field { min-width: 122px; }
+.btn-mini {
+  padding: 5px 9px;
+  font-size: 8px;
+  letter-spacing: 0.13em;
+  min-width: 0;
+}
+#abBtn.is-live { color: #08151c; background: var(--yellow); border-color: var(--yellow); }
+
+.master {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 1px solid #123b52;
+}
+.master-toggles { display: flex; flex-direction: column; gap: 3px; }
+.master-toggles .toggle { padding: 2px 6px; }
+.lim-readout {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  color: #63808f;
+}
+.lim-readout b { color: #4f7d90; font-weight: 500; }
+.lim-readout b.is-active { color: #ff9a5a; text-shadow: 0 0 8px rgba(255, 122, 74, 0.5); }
+
+/* ---------------------------------------------------------- meters + LUFS */
+.meter { position: relative; }
+.meter-hold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff6c9;
+  box-shadow: 0 0 6px rgba(255, 246, 201, 0.9);
+  opacity: 0;
+  transition: left 0.08s linear;
+}
+.meter-hold.is-on { opacity: 0.9; }
+#outHold { background: #ff8a4a; box-shadow: 0 0 6px rgba(255, 138, 74, 0.9); }
+.meter-read {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: #63808f;
+  min-width: 96px;
+}
+.meter-read b { color: #b8d4e4; font-weight: 500; }
+.meter-read .peak-pair span { color: #2f5568; }
+.meter-read .lufs b { color: #9fe8dc; }
+.meter-read .lufs b.is-hot { color: #ff8a4a; }
+.meter-read .lufs b.is-quiet { color: #4f7284; }
+
+/* ---------------------------------------------------------------- recorder */
+.rec-group { display: flex; align-items: center; gap: 7px; }
+.rec-time {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: #6f93a8;
+  min-width: 30px;
+}
+#recBtn.is-rec {
+  color: #ff5ea8;
+  border-color: #ff5ea8;
+  box-shadow: 0 0 14px -3px #ff5ea8;
+}
+#recSave {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  color: #9fe8dc;
+  border-color: #1d5a55;
+}
+
+/* ------------------------------------------------------------- dynamic eq */
+.eq { height: 255px; gap: 6px; }
+.eq-chips { display: flex; gap: 5px; margin-left: auto; margin-right: 8px; flex-wrap: wrap; }
+.eq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: #7d9fb3;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid #123b52;
+  background: #04141f;
+  cursor: pointer;
+}
+.eq-chip.is-sel { color: #eaf6fd; border-color: var(--c); box-shadow: 0 0 10px -2px var(--c); }
+.eq-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
+
+.eq-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 130px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #0f3348;
+  background: #03121c;
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.65);
+  touch-action: none;
+}
+.eq-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+
+/* digital face: numbers only, no knobs */
+.eq-face { display: flex; gap: 6px; height: 58px; }
+/* collapsible: hidden face hands its 58 px + gap straight to the curve */
+.eq.is-face-off .eq-face { display: none; }
+.face-toggle {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid #1b4f6d;
+  background: rgba(9, 34, 48, 0.7);
+  color: #8fc4dc;
+  cursor: pointer;
+}
+.face-toggle::after { content: " \25BE"; opacity: 0.8; }
+.face-toggle:hover { border-color: #2c7a9e; color: #cfe8f5; }
+.face-toggle.is-off { color: #6d92a6; border-color: #14384b; background: rgba(6, 22, 32, 0.6); }
+.face-toggle.is-off::after { content: " \25B8"; }
+.face-cell { gap: 2px; }
+.face-cell .fader { width: 100%; max-width: 96px; margin: 0 auto; gap: 2px; }
+.face-cell .fader-label { font-size: 6.5px; letter-spacing: 0.12em; }
+.face-cell .fader-value { font-size: 8.5px; }
+.face-cell {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 7px 5px;
+  border-radius: 6px;
+  border: 1px solid #103549;
+  background: linear-gradient(180deg, #061a26, #020d15);
+  box-shadow: inset 0 1px 0 rgba(150, 210, 240, 0.05);
+}
+.face-cell.is-state { flex: 0 0 74px; }
+.face-cell.is-gr { flex: 0 0 118px; }
+.face-label {
+  font-family: var(--mono);
+  font-size: 6.5px;
+  letter-spacing: 0.15em;
+  color: #567c92;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.face-row { display: flex; align-items: center; gap: 5px; }
+.face-val {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  color: var(--yellow);
+  text-shadow: 0 0 10px rgba(255, 210, 61, 0.35);
+  white-space: nowrap;
+  cursor: ns-resize;
+  user-select: none;
+}
+.is-gr .face-val { color: #ff8a4a; text-shadow: 0 0 10px rgba(255, 122, 74, 0.3); }
+.face-btns { display: flex; flex-direction: column; gap: 1px; }
+.face-btns button {
+  width: 15px;
+  height: 9px;
+  padding: 0;
+  line-height: 1;
+  font-size: 5.5px;
+  color: #7ea6bb;
+  background: #06202e;
+  border: 1px solid #123b52;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.face-btns button:hover { color: var(--yellow); border-color: #4d6f1a; }
+.face-bar { height: 2.5px; border-radius: 2px; background: #04202e; overflow: hidden; }
+.face-bar i { display: block; height: 100%; width: 0; background: var(--c, var(--yellow)); transition: width 0.08s linear; }
+.face-on {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: #5f8599;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #123b52;
+  background: #04141f;
+  cursor: pointer;
+}
+.face-on.is-on { color: #08151c; background: var(--c, var(--yellow)); border-color: var(--c, var(--yellow)); }
+
+/* -------------------------------------------------------------- responsive */
+/* lock log: the take's locks as a table, opened on demand so it costs the
+   fixed layout no height at all */
+.lock-log {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 70;
+  width: 460px;
+  max-height: 440px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid #1b4f6d;
+  background: linear-gradient(180deg, rgba(6, 27, 39, 0.98), rgba(4, 18, 27, 0.98));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  color: #cfe8f5;
+}
+.lock-log[hidden] { display: none; }
+.lock-log-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #10394f;
+}
+.lock-log-head h2 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: #8fc4dc;
+}
+.lock-log-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: #6d92a6;
+}
+/* the take in one line, above the rows it summarises — it goes out with the
+   copy too, so the numbers travel with the table */
+.lock-log-sum {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: #8fc4dc;
+  padding: 6px 12px 1px;
+}
+.lock-log-sum[hidden] { display: none; }
+.lock-log-sum-reg { color: #6d92a6; padding-top: 2px; }
+.lock-log-sum-reg .is-poor { font-weight: 600; }
+.lock-log-sum-reg .is-hot { font-weight: 600; }
+/* what the coloured line above it means, in the inks it uses: the buckets wear
+   direction, the crest figure wears heat, and the two bolds name their thresholds */
+.lock-log-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  padding: 4px 12px 2px;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: #6d92a6;
+}
+.lock-log-legend[hidden] { display: none; }
+.lock-log-legend .lg-head {
+  font-size: 7px;
+  letter-spacing: 0.12em;
+  color: #54788c;
+}
+.lock-log-legend .lg-flat { color: rgb(127, 179, 255); }
+.lock-log-legend .lg-sharp { color: rgb(255, 176, 102); }
+.lock-log-legend .lg-strong { font-weight: 600; color: #b9d6e4; }
+.lock-log-legend .lg-crest { color: rgb(255, 183, 143); }
+.lock-log-legend .lg-hot { font-weight: 600; color: rgb(255, 138, 74); }
+/* pointing at a legend item plates the figures it names, in the amber the panel
+   uses for "this is the thing you are asking about" — the inks themselves stay
+   inline, so the plate marks them instead of recolouring them */
+.lock-log-sum.is-hl-flat .hl-med.is-flat,
+.lock-log-sum.is-hl-sharp .hl-med.is-sharp,
+.lock-log-sum.is-hl-poor .hl-med.is-poor,
+.lock-log-sum.is-hl-crest .hl-crest,
+.lock-log-sum.is-hl-hot .hl-crest.is-hot {
+  background: rgba(255, 210, 61, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 210, 61, 0.4);
+  border-radius: 2px;
+}
+.lock-log-body { overflow-y: auto; padding: 4px 12px 12px; }
+.lock-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 9px; }
+.lock-table th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  font-weight: 500;
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  color: #6d92a6;
+  padding: 5px 6px;
+  background: rgba(5, 21, 31, 0.99);
+  border-bottom: 1px solid #10394f;
+}
+.lock-table td {
+  padding: 3px 6px;
+  color: #b9d6e6;
+  border-bottom: 1px solid rgba(20, 60, 82, 0.35);
+}
+.lock-table td:nth-child(3), .lock-table td:nth-child(5) { font-variant-numeric: tabular-nums; }
+.lock-table tr.is-flat td:nth-child(3) { color: #7fb3ff; }
+.lock-table tr.is-sharp td:nth-child(3) { color: #ffb066; }
+/* rows whose lock landed inside a wide vibrato: a quiet edge on the row and a
+   warmer swing figure, so a vibrato-heavy take can be read down the left side */
+.lock-table tr.is-vib td:first-child { box-shadow: inset 2px 0 0 rgba(255, 176, 102, 0.55); }
+.lock-table tr.is-vib td:nth-child(5) { color: #ffc98f; }
+.lock-log-empty {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: #6d92a6;
+  padding: 20px 4px;
+  text-align: center;
+}
+
+/* dropout cue: a silent, non-haptic flash round the window edge, for watching
+   the DAW instead of this panel. One short pulse per dropout, never a strobe. */
+.drop-cue {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 176, 102, 0.95),
+    inset 0 0 46px rgba(255, 138, 74, 0.42);
+}
+.drop-cue.is-firing { animation: dropCue var(--cue-flash, 600ms) ease-out 1; }
+@keyframes dropCue {
+  0% { opacity: 0; }
+  10% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* the hold cue is the same edge arriving slowly: it takes two thirds of a second
+   to reach full instead of a sixtieth, and lingers afterwards, so a note that
+   never comes back feels like something settling on the take rather than another
+   dropout flashing past */
+.drop-cue.is-firing.is-hold { animation: dropCueHold var(--cue-hold, 1500ms) ease-in 1; }
+@keyframes dropCueHold {
+  0% { opacity: 0; }
+  45% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* a flash is the point, but under reduced motion hold a steady edge instead */
+@media (prefers-reduced-motion: reduce) {
+  /* both cue shapes: the hold rule is more specific, so it has to be named */
+  .drop-cue.is-firing,
+  .drop-cue.is-firing.is-hold { animation: none; opacity: 1; }
+  /* the veil itself is instant under reduced motion, so its tag is too (the
+     .is-in rule is more specific, so it has to be named as well) */
+  .roll-state, .roll-state.is-in { transition: none; }
+}
+
+@media (max-width: 1240px) {
+  .grid { grid-template-columns: 280px minmax(0, 1fr); }
+  .grid .side { grid-column: 1 / -1; }
+  .band-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1040px) {
+  /* the five groups need 1064px of bar to stand on one row; below that the flex
+     shrink runs out (the wordmark and the caption cannot shrink) and the last
+     group, ENGAGE and STOP, was clipped by the bar's overflow: hidden */
+  .topbar { flex-wrap: wrap; }
+}
+
+@media (max-width: 420px) {
+  /* ten face cells across 330 px left eight faders as 16 px slivers and pushed
+     the gain-reduction cell 43 px past the panel: below a phone's width they
+     wrap into rows, at sizes a fader can be read and dragged in. */
+  .eq-face { flex-wrap: wrap; height: auto; row-gap: 6px; }
+  .face-cell { flex: 1 1 62px; }
+  .face-cell.is-gr { flex: 1 1 118px; }
+}
+
+/* Below a phone's width the rack's rows are wider than the panels: four 44 px
+   faders and a 76 px select, the cue steppers and their preview, four master
+   fields and their toggles, two meters with their labels. Each used to push the
+   page sideways — 288 px in a 240 px window — because a row can only overflow
+   outwards. They wrap instead, which costs nothing at 320 where they fit, and
+   is scoped here because at 1100 the pitch select fits inside the panel's own
+   padding: wrapping it there would add a row to the fixed 900 px rack. */
+@media (max-width: 320px) {
+  .pitch-controls, .cue-speed-group, .meters, .master { flex-wrap: wrap; }
+}
+
+@media (max-width: 260px) {
+  /* Below this the groups no longer fit the bar's inside, and the bar's
+     overflow: hidden would cut their ends off. Each folds onto a second line
+     instead. This has to be a width query: the groups also get a few pixels of
+     shrink in the one-row header around 1100, and letting them wrap whenever
+     that happens stacked their contents and made the bar 90px tall. The preset
+     row is in the list for the same reason but rarely needs it: its select now
+     gives up width before the row overflows (`min-width: min(122px, 100%)`), so
+     at 240 it reads INIT · SAVE · A on one line with SAVE and A both visible. */
+  .status, .readouts, .presets, .transport { flex-wrap: wrap; }
+  /* the preset select gives up width before its row does: with a 122 px floor
+     the row is 186 px wide and still fits, but the select can no longer be the
+     thing that decides the bar's width at 240 or below */
+  .presets .field { min-width: 0; }
+}
+
+@media (max-width: 341px) {
+  /* The wordmark (141px) and the caption (136px) are each one fixed line, 287px
+     together, and the bar costs 54px of the window (10px rack padding either
+     side, plus 16px and a 1px border inside the bar). Under 341 the brand cannot
+     hold them side by side, so the caption goes under the wordmark: both keep
+     their size and the bar's overflow: hidden has nothing to cut. Above it the
+     two sit side by side as on the wide header.
+
+     This cannot be left to flex-wrap on .brand: that group also shrinks with the
+     rest of the bar at 1100, where wrapping it would drop the caption onto a
+     second line and double the header's height. */
+  /* padding-top, because the wordmark is 34px in a 1em line box and its ink
+     runs ~3px above that box: in the one-row header the wordmark sits in the
+     middle of a taller bar and has the room, but as the first row it starts at
+     the bar's padding edge and the bar's overflow: hidden was cutting the tops
+     of VOXATL off. */
+  .brand { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 6px; }
+}
+
+@media (max-width: 860px) {
+  /* once the roll header wraps into several rows the strip no longer fits the
+     207 px it holds on the wide layout, where that height is part of the 900 px
+     rack. Here the rack is a loose column, so the strip may grow instead of
+     letting its canvas and header spill out of the panel. */
+  .keyroll { height: auto; min-height: 207px; }
+  /* the equaliser's 255 px is part of the 900 px rack's rhythm, and on the wide
+     layout its head sits on one row inside it. Here the column is narrow enough
+     that the head's chips wrap — and below 420 the face wraps too, into three
+     rows — so the panel grows instead of spilling its faders over the roll. */
+  .eq { height: auto; min-height: 255px; }
+  .rack { padding: 10px; }
+  .topbar { flex-wrap: wrap; gap: 10px; }
+  .readouts { margin-left: 0; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .band-grid { grid-template-columns: minmax(0, 1fr); }
+}

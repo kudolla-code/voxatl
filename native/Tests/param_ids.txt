@@ -1,0 +1,87 @@
+# The parameter contract VoxAtl ships, in table order:
+#   id<TAB>host name<TAB>min<TAB>max<TAB>unit<TAB>options
+# An AU keys saved automation by a hash of the id, so an id may be
+# added but never renamed or removed. Hosts store plain values, so a
+# range or a unit may not move either without rescaling every saved
+# session. Run `param_ids <this file> --update` only when the break is
+# intended, and say so in the commit message.
+pitchOn	Pitch On	0	1		Off|On
+key	Key	0	11		C|C#|D|D#|E|F|F#|G|G#|A|A#|B
+scale	Scale	0	7		major|minor|chromatic|dorian|mixolydian|harmonic minor|penta major|penta minor
+strength	Strength	0	1	%	
+retuneMs	Retune	0.35	200	ms	
+formantOn	Keep Formants	0	1		Off|On
+formantSemis	Formant	-12	12	st	
+latencyMode	Latency	0	2		low|normal|high
+deessOn	De-ess On	0	1		Off|On
+deessFreq	De-ess Freq	2500	12000	Hz	
+deessThr	De-ess Thresh	-60	0	dB	
+deessRange	De-ess Range	0	24	dB	
+deessListen	Listen	0	1		Off|On
+mbOn	Comp On	0	1		Off|On
+solo	Solo	-1	5		off|B1|B2|B3|B4|B5|B6
+xf.0	Crossover 1	40	16000	Hz	
+xf.1	Crossover 2	40	16000	Hz	
+xf.2	Crossover 3	40	16000	Hz	
+xf.3	Crossover 4	40	16000	Hz	
+xf.4	Crossover 5	40	16000	Hz	
+bands.0.freq	B1 Freq	20	20000	Hz	
+bands.0.q	B1 Q	0.3	6		
+bands.0.gain	B1 Gain	-18	18	dB	
+bands.0.thr	B1 Thresh	-60	0	dB	
+bands.0.ratio	B1 Ratio	1	20	:1	
+bands.0.atk	B1 Attack	0.1	120	ms	
+bands.0.rel	B1 Release	5	1200	ms	
+bands.0.makeup	B1 Makeup	-12	18	dB	
+bands.0.on	B1 On	0	1		Off|On
+bands.1.freq	B2 Freq	20	20000	Hz	
+bands.1.q	B2 Q	0.3	6		
+bands.1.gain	B2 Gain	-18	18	dB	
+bands.1.thr	B2 Thresh	-60	0	dB	
+bands.1.ratio	B2 Ratio	1	20	:1	
+bands.1.atk	B2 Attack	0.1	120	ms	
+bands.1.rel	B2 Release	5	1200	ms	
+bands.1.makeup	B2 Makeup	-12	18	dB	
+bands.1.on	B2 On	0	1		Off|On
+bands.2.freq	B3 Freq	20	20000	Hz	
+bands.2.q	B3 Q	0.3	6		
+bands.2.gain	B3 Gain	-18	18	dB	
+bands.2.thr	B3 Thresh	-60	0	dB	
+bands.2.ratio	B3 Ratio	1	20	:1	
+bands.2.atk	B3 Attack	0.1	120	ms	
+bands.2.rel	B3 Release	5	1200	ms	
+bands.2.makeup	B3 Makeup	-12	18	dB	
+bands.2.on	B3 On	0	1		Off|On
+bands.3.freq	B4 Freq	20	20000	Hz	
+bands.3.q	B4 Q	0.3	6		
+bands.3.gain	B4 Gain	-18	18	dB	
+bands.3.thr	B4 Thresh	-60	0	dB	
+bands.3.ratio	B4 Ratio	1	20	:1	
+bands.3.atk	B4 Attack	0.1	120	ms	
+bands.3.rel	B4 Release	5	1200	ms	
+bands.3.makeup	B4 Makeup	-12	18	dB	
+bands.3.on	B4 On	0	1		Off|On
+bands.4.freq	B5 Freq	20	20000	Hz	
+bands.4.q	B5 Q	0.3	6		
+bands.4.gain	B5 Gain	-18	18	dB	
+bands.4.thr	B5 Thresh	-60	0	dB	
+bands.4.ratio	B5 Ratio	1	20	:1	
+bands.4.atk	B5 Attack	0.1	120	ms	
+bands.4.rel	B5 Release	5	1200	ms	
+bands.4.makeup	B5 Makeup	-12	18	dB	
+bands.4.on	B5 On	0	1		Off|On
+bands.5.freq	B6 Freq	20	20000	Hz	
+bands.5.q	B6 Q	0.3	6		
+bands.5.gain	B6 Gain	-18	18	dB	
+bands.5.thr	B6 Thresh	-60	0	dB	
+bands.5.ratio	B6 Ratio	1	20	:1	
+bands.5.atk	B6 Attack	0.1	120	ms	
+bands.5.rel	B6 Release	5	1200	ms	
+bands.5.makeup	B6 Makeup	-12	18	dB	
+bands.5.on	B6 On	0	1		Off|On
+oversample	Oversample	0	2		1x|2x|4x
+inGain	Input	-24	24	dB	
+outGain	Output	-24	24	dB	
+mix	Mix	0	100	%	
+bypass	Bypass	0	1		Off|On
+limiter	Limiter	0	1		Off|On

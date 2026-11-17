@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxAtl — build record</title>
+    <style>
+      /* The panel's own palette, so About reads as the same product. The record
+         itself is set in the mono face the panel uses for its readouts. */
+      @font-face {
+        font-family: "VoxHand";
+        src: url("./assets/fonts/PermanentMarker-Regular.ttf") format("truetype");
+        font-display: swap;
+      }
+      :root {
+        --yellow: #ffd23d;
+        --ink: #cfe3ef;
+        --ink-dim: #5c7f97;
+        --mono: "SF Mono", "Menlo", monospace;
+      }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        background:
+          radial-gradient(1200px 600px at 20% -10%, #0a2b41 0%, transparent 60%),
+          linear-gradient(180deg, #061925, #03101a 55%, #02090f);
+        color: var(--ink);
+        font-family: var(--mono);
+        display: flex;
+        justify-content: center;
+        padding: 40px 20px 60px;
+      }
+      /* wide enough for the longest line the record writes, so the columns are
+         readable without scrolling on a normal window; narrower windows scroll */
+      main { width: min(980px, 100%); }
+      header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px; }
+      .wordmark {
+        font-family: "VoxHand", cursive;
+        font-size: 34px;
+        line-height: 1;
+        letter-spacing: 0.04em;
+        color: var(--yellow);
+        transform: rotate(-2.6deg);
+        transform-origin: left center;
+        text-shadow: 0 0 20px rgba(255, 210, 61, 0.32);
+      }
+      .sub {
+        font-size: 9px;
+        letter-spacing: 0.22em;
+        color: var(--ink-dim);
+      }
+      p { font-size: 12px; line-height: 1.6; color: var(--ink-dim); }
+      p strong { color: var(--ink); font-weight: 600; }
+      /* The record keeps its own line breaks. Every line it writes fits the box
+         here, so nothing wraps on a normal window; on a narrower one the long
+         lines wrap rather than run off, because macOS hides a scrollbar until
+         you scroll and text that just stops looks truncated. */
+      pre {
+        margin: 18px 0 22px;
+        padding: 18px 20px;
+        font-size: 11px;
+        line-height: 1.75;
+        color: var(--ink);
+        white-space: pre-wrap;
+        word-break: break-word;
+        border: 1px solid #12415c;
+        border-radius: 12px;
+        background: linear-gradient(180deg, rgba(20, 62, 90, 0.55), rgba(4, 18, 28, 0.9));
+        box-shadow: inset 0 1px 0 rgba(180, 225, 255, 0.09);
+      }
+      a { color: var(--yellow); text-decoration: none; font-size: 12px; }
+      a:hover { text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="wordmark" role="img" aria-label="VoxAtl">VOXATL</span>
+        <span class="sub">BUILD RECORD</span>
+      </header>
+
+      <p>
+        What this copy of the app met before it was packaged: which checks ran and
+        what each one found. It is the same text the disk image carries beside the
+        app (<strong>CHECKS.txt</strong>, or <strong>CHECKS-NOT-RUN.txt</strong> when
+        the image was built without them).
+      </p>
+
+      <pre id="record">reading the record…</pre>
+
+      <p>
+        To read it without the server:
+        <strong>VoxAtl.app/Contents/MacOS/VoxAtl --record</strong>.
+      </p>
+
+      <p><a href="./index.html">← back to the panel</a></p>
+    </main>
+
+    <script>
+      // The record is written by tools/build-dmg.sh into the panel folder before
+      // the app is signed, so it travels with the app rather than with the image.
+      const out = document.getElementById("record");
+      fetch("./BUILD-RECORD.txt", { cache: "no-store" })
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status);
+          return r.text();
+        })
+        .then((text) => {
+          out.textContent = text;
+        })
+        .catch(() => {
+          out.textContent =
+            "No build record in this copy of the panel.\n\n" +
+            "That is what a working tree looks like: the record is written when\n" +
+            "the app is packaged, so only a built VoxAtl.app has one.";
+        });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxAtl — Vocal Suite</title>
+    <link rel="icon" href="./favicon.ico" sizes="32x32" />
+    <link rel="icon" type="image/png" href="./icon-192.png" sizes="192x192" />
+    <link rel="stylesheet" href="./styles/app.css" />
+  </head>
+  <body>
+    <div class="rack">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" role="img" aria-label="VoxAtl"><span aria-hidden="true">V</span><svg class="logo-mouth" viewBox="0 0 23 34" aria-hidden="true" focusable="false"><ellipse class="logo-mouth-shape" cx="11.5" cy="17" rx="10" ry="15.8"/><ellipse class="logo-mouth-tongue" cx="11.5" cy="26.3" rx="5.1" ry="3"/><path class="logo-mouth-teeth" d="M6.2 9.1Q11.5 5.2 16.8 9.1"/><path class="logo-mouth-lip logo-mouth-lip-top" d="M1.5 17A10 15.8 0 0 1 21.5 17"/><path class="logo-mouth-lip logo-mouth-lip-bottom" d="M1.5 17A10 15.8 0 0 0 21.5 17"/></svg><span aria-hidden="true">XATL</span></div>
+          <div class="brand-sub">VOCAL SUITE<span>PITCH · DE-ESS · DYNAMIC EQ</span></div>
+        </div>
+        <div class="status">
+          <span id="statusText" class="status-pill">IDLE</span>
+          <span id="statusDetail" class="status-detail">microphone off</span>
+        </div>
+        <div class="readouts">
+          <span class="badge" id="srBadge">— kHz</span>
+          <span class="badge" id="osBadge">2× OS</span>
+          <span class="badge" id="latBadge">— ms</span>
+        </div>
+        <div class="presets">
+          <div id="presetSel"></div>
+          <button id="savePreset" class="btn btn-mini">SAVE</button>
+          <button id="abBtn" class="btn btn-mini" title="A/B compare">A</button>
+        </div>
+        <div class="transport">
+          <button id="engageBtn" class="btn btn-primary">ENGAGE</button>
+          <button id="stopBtn" class="btn">STOP</button>
+        </div>
+        <!-- The app's own record of what it met before it was packaged. It sits in
+             the bar's top padding, out of the flow, so it adds nothing to a header
+             that is measured to the pixel at every breakpoint. -->
+        <a class="header-about" href="./about.html" target="_blank" rel="noopener"
+           title="build record — what this build met before it was packaged: which checks ran, what each found, and the signature">BUILD RECORD</a>
+      </header>
+
+      <!-- The app compares the plug-ins installed on this Mac with the editor
+           sources its own build came from. When they differ, this says so: a host
+           loading last week's plug-in beside this week's panel is a difference
+           nothing else in the panel can show. Filled in by showPluginNotice() in
+           src/app.js; hidden until that answer arrives, and left hidden in a
+           development server, which has no such record to report. -->
+      <div class="plugin-notice" id="pluginNotice" hidden role="status">
+        <span class="plugin-notice-title">Plug-ins are not this build</span>
+        <span class="plugin-notice-detail" id="pluginNoticeDetail"></span>
+      </div>
+
+      <main class="grid">
+        <section class="panel pitch">
+          <header class="panel-head">
+            <h2>AUTO-PITCH</h2>
+            <div id="formantToggle"></div>
+            <div id="pitchToggle"></div>
+          </header>
+
+          <div class="note-readout">
+            <div class="note-name" id="noteName">—</div>
+            <div class="note-line">
+              <span id="noteTarget">target —</span>
+              <span id="noteCents">—</span>
+            </div>
+            <div class="cents-track">
+              <span class="cents-zero"></span>
+              <span class="cents-marker" id="centsMarker"></span>
+            </div>
+          </div>
+
+          <div class="pitch-controls">
+            <div class="fader-row" id="pitchKnobs"></div>
+            <div class="select-row" id="keySelects"></div>
+          </div>
+
+          <div class="detect-row">
+            <button id="autoKeyBtn" class="btn btn-accent">AUTO KEY</button>
+            <span id="keyReadout" class="key-readout">C MAJOR</span>
+          </div>
+        </section>
+
+        <section class="panel scope">
+          <header class="panel-head">
+            <h2>SPECTRUM / ANALYSER</h2>
+            <div class="legend" id="legend"></div>
+          </header>
+          <div class="scope-wrap"><canvas id="spectrum"></canvas></div>
+          <div class="scope-foot">
+            <span>20 Hz</span><span>100</span><span>1 k</span><span>10 k</span><span>20 k</span>
+          </div>
+        </section>
+
+        <section class="panel side tight">
+          <header class="panel-head">
+            <h2>DE-ESSER</h2>
+            <div id="deessListen"></div>
+            <div id="deessToggle"></div>
+          </header>
+          <div class="fader-row" id="deessFaders"></div>
+          <div class="sib-line" id="sibLine">
+            <span class="sib-lbl">BITE</span>
+            <div class="sib-bars" id="sibBars"><i></i><i></i><i></i><i></i></div>
+            <b id="sibVal">–</b>
+          </div>
+          <div class="gr-line">
+            <span class="gr-lbl">GR</span>
+            <div class="gr-meter"><i id="deessBar"></i></div>
+            <b id="deessVal">0.0</b>
+          </div>
+
+          <div class="rule"></div>
+
+          <header class="panel-head head-cue"><h2>ENGINE</h2><div id="cueToggle"></div>
+            <span class="cue-speed-group">
+            <span class="splits cue-speed" id="cueSpeed" title="cue speed — how long the first cue flashes, and how long the hold cue takes to ease in. They are independent, so a quick dropout can stay snappy while a note that never comes back arrives slowly.">
+              <span class="split-lbl">CUE</span>
+              <button class="split-btn" id="cueFlashDown" type="button" aria-label="shorter first cue">‹</button><b class="split-note" id="cueFlashVal">600 ms</b><button class="split-btn" id="cueFlashUp" type="button" aria-label="longer first cue">›</button>
+              <span class="split-dot">·</span>
+              <button class="split-btn" id="cueHoldDown" type="button" aria-label="shorter hold ramp">‹</button><b class="split-note" id="cueHoldVal">1.5 s</b><button class="split-btn" id="cueHoldUp" type="button" aria-label="longer hold ramp">›</button>
+            </span>
+            <canvas class="cue-preview" id="cuePreview" width="92" height="18" title="the two cue shapes at the speeds set here, on one time axis scaled to the longer of them — the quick dropout's spike above, the hold cue's slow ramp below"></canvas>
+            </span>
+          </header>
+          <div class="io" id="ioRows"></div>
+        </section>
+      </main>
+
+      <section class="panel eq">
+        <header class="panel-head">
+          <h2>DYNAMIC EQ</h2>
+          <div class="eq-chips" id="eqChips"></div>
+          <div id="mbToggle"></div>
+          <button class="face-toggle" id="faceToggle" type="button" aria-expanded="true" aria-controls="eqFace" title="collapse the EQ face to give the response curve its height">FACE</button>
+        </header>
+        <div class="eq-wrap"><canvas id="eqcanvas"></canvas></div>
+        <div class="eq-face" id="eqFace"></div>
+      </section>
+
+      <section class="panel keyroll">
+        <header class="panel-head">
+          <h2>PITCH ROLL</h2>
+          <span class="roll-state" id="rollState" hidden>UNPITCHED / BREATHY</span>
+          <span class="live-cents" id="liveCents" hidden title="live correction — how far the voice sits off the target right now, for comparing with the last lock beside it. PK takes over when the voice pulls back in from a wider point, and shows the extreme of the last 0.9 s so a fast vibrato swing stays readable."></span>
+          <span class="lock-dbg" id="lockDbg" hidden title="last lock — correction from the sung pitch, then the interval jumped"></span>
+          <span class="track-fig" id="trackFig" hidden></span>
+          <span class="track-fig track-reg" id="trackReg" hidden></span>
+          <span class="splits" id="splits" title="register splits — the notes where LOW becomes MID and MID becomes HIGH. Set them to where your chest voice really hands over to head voice, or press LEARN to place both from where the drops have actually been happening; the counts keep their buckets and RESET clears the counts, not your splits.">
+            <span class="split-lbl">SPLITS</span>
+            <button class="split-btn" id="splitLoDown" type="button" aria-label="chest/mix split down a semitone">‹</button><b class="split-note" id="splitLoNote">B3</b><button class="split-btn" id="splitLoUp" type="button" aria-label="chest/mix split up a semitone">›</button>
+            <span class="split-dot">·</span>
+            <button class="split-btn" id="splitHiDown" type="button" aria-label="mix/head split down a semitone">‹</button><b class="split-note" id="splitHiNote">F4</b><button class="split-btn" id="splitHiUp" type="button" aria-label="mix/head split up a semitone">›</button>
+            <button class="split-btn split-learn" id="splitLearn" type="button" aria-label="learn my register splits from the drop counts" title="learn my splits — needs a few dropouts first">LEARN</button>
+          </span>
+          <span class="splits settle" id="settle" title="flash settle — how long a new target has to hold before the key flashes. A vibrato parked on a note boundary dithers the target every few tens of milliseconds, so this wants to sit above half your vibrato period: shorter for a fast narrow vibrato, longer for a slow wide one.">
+            <span class="split-lbl">SETTLE</span>
+            <button class="split-btn" id="settleDown" type="button" aria-label="shorter flash settle">‹</button><b class="split-note" id="settleVal">110 ms</b><button class="split-btn" id="settleUp" type="button" aria-label="longer flash settle">›</button>
+          </span>
+          <div class="roll-toggle" id="maskToggle"></div>
+          <button class="track-reset" id="trackReset" type="button" hidden title="clear the drop count and stability share, then start counting again">RESET</button>
+          <button class="track-reset lock-log-btn" id="lockLogBtn" type="button" title="every lock of this take: correction in cents and the interval it moved">LOCKS</button>
+          <div class="roll-target" id="rollTarget">C MAJOR · formant 0 st</div>
+          <div class="roll-meta" id="rollMeta">F2 – G5 · 12 s window</div>
+        </header>
+        <canvas id="pianoroll" class="pianoroll" width="1200" height="120"></canvas>
+      </section>
+
+      <footer class="footer">
+        <div class="meters">
+          <span class="meter-lbl">IN</span>
+          <div class="meter"><i id="inMeter"></i><span class="meter-hold" id="inHold"></span></div>
+          <span class="meter-lbl">OUT</span>
+          <div class="meter"><i id="outMeter"></i><span class="meter-hold" id="outHold"></span></div>
+        </div>
+        <div class="meter-read">
+          <span class="peak-pair">PK <b id="inHoldVal">–</b> <span>/</span> <b id="outHoldVal">–</b></span>
+          <span class="lufs">LUFS-S <b id="lufsVal">–</b></span>
+        </div>
+        <div class="master">
+          <div id="inGainKnob"></div>
+          <div id="mixKnob"></div>
+          <div id="outGainKnob"></div>
+          <div id="monitorKnob"></div>
+          <div class="master-toggles">
+            <div id="bypassToggle"></div>
+            <div id="limiterToggle"></div>
+            <span class="lim-readout">LIM <b id="limVal">0.0</b></span>
+          </div>
+        </div>
+        <div class="rec-group">
+          <button id="recBtn" class="btn btn-ghost">REC</button>
+          <span id="recTime" class="rec-time">0:00</span>
+          <a id="recSave" class="btn btn-mini" hidden>SAVE</a>
+        </div>
+        <span class="reset-wrap">
+          <button id="resetView" class="btn btn-ghost" type="button" aria-describedby="resetTip">RESET VIEW</button>
+          <span class="reset-tip" id="resetTip" role="tooltip" hidden></span>
+        </span>
+        <button id="testBtn" class="btn btn-ghost">RUN SELF-TEST</button>
+        <div id="testOut" class="test-out">offline DSP checks: pitch accuracy, de-esser, multiband, oversampling</div>
+      </footer>
+    </div>
+
+    <div class="lock-log" id="lockLog" hidden role="dialog" aria-label="lock log">
+      <header class="lock-log-head">
+        <h2>LOCK LOG</h2>
+        <span class="lock-log-count" id="lockLogCount">0 locks</span>
+        <button class="track-reset" id="lockLogCopy" type="button" title="copy the table, tab separated, in the order shown — paste it into notes or a spreadsheet">COPY</button>
+        <button class="track-reset" id="lockLogClear" type="button" title="empty the log">CLEAR</button>
+        <button class="track-reset" id="lockLogClose" type="button" title="close the log (Esc)">CLOSE</button>
+      </header>
+      <div class="lock-log-sum" id="lockLogSum" hidden></div>
+      <div class="lock-log-legend" id="lockLogLegend" hidden>
+        <span class="lg-head">REGISTER LINE</span>
+        <span class="lg-flat" data-hl="flat">median flat</span>
+        <span class="lg-sharp" data-hl="sharp">median sharp</span>
+        <span class="lg-strong" data-hl="poor">bold = 25 c or more</span>
+        <span class="lg-crest" data-hl="crest">crest %: cream &#8594; ember</span>
+        <span class="lg-hot" data-hl="hot">bold = 60% or more</span>
+      </div>
+      <div class="lock-log-body" id="lockLogBody"></div>
+    </div>
+
+    <div class="drop-cue" id="dropCue" aria-hidden="true"></div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

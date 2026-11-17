@@ -1,0 +1,355 @@
+cmake_minimum_required(VERSION 3.22)
+
+# Both have to be decided before project(): CMake creates its own cache entries
+# for them there, and a `set(... CACHE ...)` afterwards does not replace what is
+# already cached. That is how the plug-ins spent a while claiming macOS 14.0 as
+# their minimum while this file said 12.0 — the cache held "", clang filled in
+# the SDK's default, and `otool -l` showed a floor two releases above the one the
+# README promises.
+if (NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
+endif()
+# A plug-in is loaded by whatever host is open, so the shipped bundles carry both
+# slices: Intel Macs run x86_64, Apple Silicon runs arm64 natively instead of
+# being pushed through Rosetta. Override for one architecture with
+# -DCMAKE_OSX_ARCHITECTURES=x86_64.
+if (NOT CMAKE_OSX_ARCHITECTURES)
+    set(CMAKE_OSX_ARCHITECTURES "x86_64;arm64" CACHE STRING "Architectures to build")
+endif()
+
+project(VoxAtl VERSION 1.0.0 LANGUAGES C CXX)
+
+# The version the editor reports from its LOG chip: one place, so the report and
+# the bundle's Info.plist cannot disagree.
+add_compile_definitions(VOXATL_VERSION="${PROJECT_VERSION}")
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# JUCE is fetched next to this file (see README: third_party/JUCE, tag 8.0.4).
+add_subdirectory(third_party/JUCE)
+
+# The editor sources' hash, compiled into every target that builds the editor.
+# The plug-in links juce_recommended_lto_flags, so its objects are LLVM bitcode:
+# searching them for editor literals proves nothing, because there are none to
+# find. A 64-character hash is kept verbatim by the optimiser instead, so
+# `Tools/editor_stamp.py check <bundle>` can prove a shipped bundle was built from
+# these sources. tools/build-dmg.sh runs that check on every DMG it makes.
+set(VOXATL_EDITOR_STAMP "${CMAKE_CURRENT_BINARY_DIR}/generated/EditorStamp.h")
+add_custom_command(
+    OUTPUT "${VOXATL_EDITOR_STAMP}"
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/editor_stamp.py"
+            write "${VOXATL_EDITOR_STAMP}"
+    DEPENDS
+        Source/PluginEditor.cpp
+        Source/PluginEditor.h
+        Tools/editor_stamp.py
+    COMMENT "Stamping the editor sources"
+    VERBATIM)
+
+
+# The editor's one display face, compiled into the plug-in so the wordmark needs
+# no font file alongside it and no font installed on the machine. The web panel
+# keeps its own copies (OFL / Apache 2.0) in assets/fonts for the browser, which
+# is why the files stay in the repo after the plug-in stops embedding them.
+# Where `tools/build-dmg.sh` leaves the bundles it checked: the literal guard reads
+# them when they are there, so the folded record is enforced on every build and not
+# only at packaging time.
+get_filename_component(VOXATL_PACKAGED "${CMAKE_CURRENT_SOURCE_DIR}/../dist/plugins" ABSOLUTE)
+
+juce_add_binary_data(VoxAtlFonts
+    SOURCES ../assets/fonts/PermanentMarker-Regular.ttf)
+
+juce_add_plugin(VoxAtl
+    COMPANY_NAME "VoxAtl"
+    BUNDLE_ID "local.voxatl.plugin"
+    PLUGIN_MANUFACTURER_CODE VxAt
+    PLUGIN_CODE Vx01
+    PRODUCT_NAME "VoxAtl"
+    FORMATS AU VST3
+    AU_MAIN_TYPE kAudioUnitType_Effect
+    VST3_CATEGORIES Fx Vocal
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    HARDENED_RUNTIME_ENABLED FALSE)
+
+target_sources(VoxAtl PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Source/PluginProcessor.cpp
+    Source/PluginProcessor.h
+    Source/PluginEditor.cpp
+    Source/PluginEditor.h
+    Source/dsp/VoiceChain.cpp
+    Source/dsp/VoiceChain.h
+    Source/dsp/Biquad.h
+    Source/dsp/ChainParams.h
+    Source/dsp/SameValue.h
+    Source/dsp/DeEsser.h
+    Source/dsp/Envelope.h
+    Source/dsp/FFT.h
+    Source/dsp/FormantStage.h
+    Source/dsp/Halfband.h
+    Source/dsp/LR4.h
+    Source/dsp/Multiband.h
+    Source/dsp/PitchDetector.h
+    Source/dsp/PitchShifter.h
+    Source/dsp/Tuner.h)
+
+target_include_directories(VoxAtl PRIVATE Source "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+target_compile_definitions(VoxAtl PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_REPORT_APP_USAGE=0)
+
+target_link_libraries(VoxAtl PRIVATE
+    VoxAtlFonts
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+
+# LTO is what turns a short string that is only copied into a juce::String into
+# machine-code immediates. `-DVOXATL_NO_LTO=ON` builds the same Release plug-in
+# without it, which is how those strings can be seen as data; anything shipped
+# keeps the optimiser.
+option(VOXATL_NO_LTO "Build the plug-in without link-time optimisation (diagnostics)" OFF)
+if (NOT VOXATL_NO_LTO)
+    target_link_libraries(VoxAtl PUBLIC juce::juce_recommended_lto_flags)
+endif()
+
+# The bundles carry the app's icon. juceaide leaves CFBundleIconFile empty and
+# copies no .icns, so both formats opened in Finder as a blank page; the drawing
+# the app carries is copied in and named. This runs before the signing below,
+# because a resource added after codesign leaves the signature stale.
+set(VOXATL_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../dist/icon/VoxAtl.icns")
+if (APPLE)
+    if (NOT EXISTS "${VOXATL_ICON}")
+        message(FATAL_ERROR "${VOXATL_ICON} is missing: both bundles copy it (see the README)")
+    endif()
+    add_custom_command(TARGET VoxAtl_All POST_BUILD
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
+                --icns "${VOXATL_ICON}"
+                "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/AU/VoxAtl.component"
+                "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/VST3/VoxAtl.vst3"
+        COMMENT "Giving the AU and VST3 their icon"
+        VERBATIM)
+endif()
+
+# macOS 14 will not list an unsigned Audio Unit with its registrar, so `auval`
+# and every host would simply not see the plug-in. Ad-hoc sign both bundles as
+# part of the build, which is enough for local use and validation.
+if (APPLE)
+    foreach (bundle
+             "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/AU/VoxAtl.component"
+             "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/VST3/VoxAtl.vst3")
+        add_custom_command(TARGET VoxAtl_All POST_BUILD
+            COMMAND codesign --force --deep --sign - "${bundle}"
+            COMMENT "Ad-hoc signing ${bundle}"
+            VERBATIM)
+    endforeach()
+endif()
+
+# The DSP core has no JUCE dependency, so it can be built and exercised on its
+# own: `cmake --build build --target chain_test && ./build/chain_test`.
+add_executable(chain_test Tests/chain_test.cpp Source/dsp/VoiceChain.cpp)
+target_include_directories(chain_test PRIVATE Source)
+target_compile_features(chain_test PRIVATE cxx_std_17)
+
+# Compares the plug-in chain with the browser chain: reads the recording and the
+# reference output written by tools/render-web-chain.js and diffs them sample by
+# sample. JUCE-free, like chain_test.
+add_executable(render_compare Tests/render_compare.cpp Source/dsp/VoiceChain.cpp)
+target_include_directories(render_compare PRIVATE Source)
+target_compile_features(render_compare PRIVATE cxx_std_17)
+
+# The parameter-ID guard. AUv2 keys saved automation by a hash of the parameter
+# ID, so renaming an ID orphans every saved lane for it — this fails the build if
+# an ID that has shipped disappears. Adding one is safe and only reported.
+add_executable(param_ids Tests/param_ids.cpp)
+target_include_directories(param_ids PRIVATE Source)
+target_compile_features(param_ids PRIVATE cxx_std_17)
+
+add_custom_target(param_id_guard ALL
+    COMMAND param_ids "${CMAKE_CURRENT_SOURCE_DIR}/Tests/param_ids.txt"
+    DEPENDS param_ids
+    COMMENT "Checking the shipped parameter contract: IDs, ranges, units"
+    VERBATIM)
+
+# The README repeats the option lists for people, and `param_id_guard` only holds
+# the manifest to the built bundles — nothing made the documentation agree with
+# either. A rename in the plug-in then left the README quoting a word the plug-in
+# no longer answers to, which is worse than no table: it tells you to type
+# something that falls to the first entry without a word. This reads the two files
+# against each other on every build.
+add_custom_target(readme_options_guard ALL
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/readme_options.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/param_ids.txt"
+    COMMENT "Checking the README's option and typed-text tables against param_ids.txt"
+    VERBATIM)
+
+# The literal manifest must describe the editor that exists. `literals` checks the
+# lines it is given, so without this a string added to the editor would go
+# unguarded, and a line whose string was deleted would pass for ever.
+add_custom_target(editor_literal_guard ALL
+    # Point it at the last packaged bundles as well when they are there: that is
+    # where the folded record can be checked without a new build, and it costs
+    # nothing before the first packaging run.
+    # --stamp keeps a passing scan in the build tree: the folded set depends on the
+    # reader and on the record, so when neither has changed since a scan that
+    # passed there is nothing new to fold, and an ordinary build stays fast.
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/editor_stamp.py" audit
+        --if-present --skip-stale
+        --stamp "${CMAKE_CURRENT_BINARY_DIR}/editor_folded.stamp"
+        "${VOXATL_PACKAGED}/VoxAtl.component"
+        "${VOXATL_PACKAGED}/VoxAtl.vst3"
+    # the reader's shapes are fixtures: the shipping build only uses one of them
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/editor_stamp.py" selftest
+    DEPENDS
+        Source/PluginEditor.cpp
+        Tests/editor_literals.txt
+        Tools/editor_stamp.py
+    COMMENT "Checking every editor literal is accounted for in Tests/editor_literals.txt"
+    VERBATIM)
+
+# A minimal host: loads the built AU and VST3 through JUCE's plugin formats the
+# way a DAW does, renders audio, checks latency and lists the parameters. It
+# links no plugin sources — it loads the bundles from disk — but it does take the
+# editor stamp, so `--ranges` can refuse a bundle that was built from other
+# editor sources even when the dump is taken by hand rather than by
+# tools/build-dmg.sh.
+juce_add_console_app(host_test PRODUCT_NAME "host_test")
+target_sources(host_test PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Tests/host_test.cpp)
+target_include_directories(host_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(host_test PRIVATE
+    JUCE_PLUGINHOST_AU=1
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_VST=0
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(host_test PRIVATE
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+
+# Opens a built plug-in's editor in a real window and captures it with AppKit.
+# Component::createComponentSnapshot cannot see a hosted editor — the plug-in
+# draws into a native view — so this is how a shipped bundle's UI is checked
+# without a DAW. A development tool; nothing ships from it.
+juce_add_gui_app(plugin_editor_capture PRODUCT_NAME "plugin_editor_capture")
+target_sources(plugin_editor_capture PRIVATE Tests/plugin_editor_capture.mm)
+target_compile_definitions(plugin_editor_capture PRIVATE
+    JUCE_PLUGINHOST_AU=1
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_VST=0
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0)
+target_link_libraries(plugin_editor_capture PRIVATE
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+
+# The preset bridge needs the real processor (APVTS, JSON), so this target links
+# the plugin sources but is a plain console app — no host required.
+juce_add_console_app(preset_test PRODUCT_NAME "preset_test")
+target_sources(preset_test PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Tests/preset_test.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/VoiceChain.cpp)
+target_include_directories(preset_test PRIVATE Source "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(preset_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(preset_test PRIVATE
+    VoxAtlFonts
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+
+# Real-time safety: processBlock is called with the allocator, the mutex family
+# and the file calls interposed, and the run fails if the audio thread made any
+# of them. An offline render cannot show this — the samples come out right
+# either way — so this is its own target rather than another reading of the
+# output. Links the plugin sources like preset_test, because the callback is
+# what is under test, not a bundle.
+juce_add_console_app(rt_safety_test PRODUCT_NAME "rt_safety_test")
+target_sources(rt_safety_test PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Tests/rt_safety_test.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/VoiceChain.cpp)
+target_include_directories(rt_safety_test PRIVATE Source "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(rt_safety_test PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(rt_safety_test PRIVATE
+    VoxAtlFonts
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+# The failure report names the frame that allocated, through dladdr, which only
+# sees the dynamic symbol table. Without this a real defect inside the callback
+# reads "start+0x775" — true, and useless to whoever has to fix it.
+target_link_options(rt_safety_test PRIVATE "LINKER:-export_dynamic")
+
+# Renders the editor offscreen and audits its layout: no window, no host. A
+# snapshot PNG per band face plus a list of overlapping or clipped controls.
+juce_add_console_app(editor_snapshot PRODUCT_NAME "editor_snapshot")
+target_sources(editor_snapshot PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Tests/editor_snapshot.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/VoiceChain.cpp)
+target_include_directories(editor_snapshot PRIVATE Source "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(editor_snapshot PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(editor_snapshot PRIVATE
+    VoxAtlFonts
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+
+# Opens the editor in a real window so it can be inspected without a DAW. A
+# development tool: it is never shipped and no bundle is built from it.
+juce_add_gui_app(editor_preview PRODUCT_NAME "editor_preview")
+target_sources(editor_preview PRIVATE
+    "${VOXATL_EDITOR_STAMP}"
+    Tests/editor_preview.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/VoiceChain.cpp)
+target_include_directories(editor_preview PRIVATE Source "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(editor_preview PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(editor_preview PRIVATE
+    VoxAtlFonts
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+
+if (TARGET VoxAtl_All)
+    # `cmake --build build --target VoxAtl_All` builds the plug-ins; the guard has
+    # to run with them, not only on a bare `cmake --build build`
+    add_dependencies(VoxAtl_All param_id_guard editor_literal_guard readme_options_guard)
+endif()

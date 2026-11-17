@@ -1,0 +1,954 @@
+#!/usr/bin/env bash
+# Build the whole VoxAtl distribution in one command:
+#
+#   tools/build-dmg.sh                 # ad-hoc signed image, runs on this Mac
+#   tools/build-dmg.sh --notarise …    # Developer ID signature + Apple notarisation
+#   tools/build-dmg.sh --no-install    # package, but leave this Mac's plug-ins alone
+#   tools/build-dmg.sh --no-checks --allow-unchecked
+#                                      # skip the checks as well; both flags are needed
+#
+# It builds the AU and VST3, copies them into dist/plugins, refreshes the panel
+# copy inside the app bundle, signs the app, stages everything and writes
+# dist/VoxAtl.dmg. Then it runs the checks that do not need a DAW (codesign,
+# auval, the DSP chain test, the host test, the editor's offscreen audit, the
+# README's test counts against the logs those runs wrote, the literal decoder against the old listing reader —
+# that last one only when the tool has changed since a run that passed — and the
+# panel's layout at each width it is built for),
+# installs the plug-ins into this user's
+# ~/Library/Audio/Plug-Ins so a host picks them up without a manual copy, and
+# prints the image's hash. --no-install stops short of that last step, for a
+# machine that builds the image for other people rather than playing through it.
+#
+# Notarisation is opt-in and fails before building anything if it cannot work:
+# it needs a "Developer ID Application" certificate (--identity or SIGN_IDENTITY)
+# and credentials, either NOTARY_PROFILE (from `xcrun notarytool store-credentials`)
+# or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD.
+#
+# The ticket is stapled to the disk image, not to the app: the app's executable is
+# the launcher script, and Gatekeeper checks the ticket on the image the app
+# arrived in.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+# The stamp a previous run left in the stage must not outlive this one. The
+# closing steps write the only stamp an image may carry, and a run that stops
+# before them — a failed check, a signature that will not verify — would
+# otherwise leave the last good build's CHECKS.txt in dist/stage beside a build
+# that failed. The filename is the answer to "were the checks run?", so it has
+# to be this run's answer or no answer at all.
+rm -f dist/stage/CHECKS.txt dist/stage/CHECKS-NOT-RUN.txt
+
+step() {
+    # The baseline note() measures this step's tools against. Deliberately not
+    # guarded: this file is created a few lines below and only this script
+    # removes it (in the trap), so its absence is a broken build, not a case to
+    # paper over with 0 — 0 would attribute every earlier step's tools to this
+    # one and write a record that looks complete and is wrong.
+    [ -f "$tools_ran" ] || die "the tool log is missing ($tools_ran): the record would be wrong"
+    tools_base=$(wc -l < "$tools_ran" | tr -d ' ')
+    printf '\n== %s\n' "$*"
+}
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+notarise=0
+checks=1
+install=1
+# --no-checks on its own is refused: writing an image that never met the literal
+# guards, the parameter ranges or auval is a deliberate act, not a typo
+unchecked_ok=0
+identity="${SIGN_IDENTITY:--}"
+jobs="${JOBS:-4}"
+dmg="dist/VoxAtl.dmg"
+app="dist/stage/VoxAtl.app"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --notarise)   notarise=1; shift ;;
+        --no-checks)  checks=0; shift ;;
+        --allow-unchecked) unchecked_ok=1; shift ;;
+        --no-install) install=0; shift ;;
+        --identity)   [ $# -ge 2 ] || die "--identity needs a value"; identity="$2"; shift 2 ;;
+        -h|--help)    awk 'NR > 1 { if (/^#/) print; else exit }' "$0"; exit 0 ;;
+        *)            die "unknown argument: $1" ;;
+    esac
+done
+
+# ---- preflight: fail before doing any work --------------------------------
+tools_base=0
+[ "$(uname -s)" = "Darwin" ] || die "this builds a macOS app and macOS plug-ins"
+for tool in python3 hdiutil codesign shasum; do
+    command -v "$tool" >/dev/null || die "$tool is needed but not on PATH"
+done
+for path in native/CMakeLists.txt index.html "dist/stage/READ ME FIRST.txt"; do
+    [ -e "$path" ] || die "expected $path — run this from the repository"
+done
+
+if [ "$notarise" -eq 1 ]; then
+    [ "$identity" != "-" ] || die "--notarise needs a Developer ID Application certificate: pass --identity \"Developer ID Application: …\" or set SIGN_IDENTITY. An ad-hoc signature cannot be notarised."
+    if [ -n "${NOTARY_PROFILE:-}" ]; then
+        notary_auth=(--keychain-profile "$NOTARY_PROFILE")
+    elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+        notary_auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
+    else
+        die "--notarise needs credentials: NOTARY_PROFILE, or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD"
+    fi
+    command -v xcrun >/dev/null || die "xcrun is needed for notarytool"
+fi
+
+if [ "$checks" -eq 0 ] && [ "$unchecked_ok" -eq 0 ]; then
+    die "--no-checks would write an image that never met the literal guards, the parameter ranges, the typed-text test or auval. Pass --allow-unchecked as well if that is really what you want."
+fi
+
+# What each check actually did, written into the image beside the app when it is
+# built: an image that never met the checks has to be recognisable afterwards,
+# from the mounted volume alone and without this terminal's scrollback.
+record=""
+
+# Which script ran which check. "The current tools" is not an answer an image can
+# give once the shell that built it is gone, and nothing here has a version number
+# to quote: a file's content hash is its version. Every `python3 <script>` call is
+# remembered against the step it happened in, and the `note` that closes that step
+# carries the script's hash; the record also lists every script the whole build ran.
+# Files rather than variables, because half these calls capture their output in
+# `$( )`, which is a subshell: a variable set in there would never come back.
+# Both live in one directory that a single trap deletes however this script
+# stops — `die` included — and the closing steps read the tool list up to the
+# last one, so it has to survive until the exit trap runs rather than be removed
+# by hand at each end.
+workdir="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-build.XXXXXX")"
+tools_ran="$workdir/tools-ran"
+record_file="$workdir/record"
+: > "$tools_ran"
+trap 'rm -rf "$workdir"' EXIT
+tools_base=0
+fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
+python3() {  # remember the script a step is running, then run it for real
+    case "${1:-}" in
+        ""|-m*|-c*) ;;                        # an interpreter flag, not a script
+        -) printf '%s\n' "$0" >> "$tools_ran" ;;  # an inline snippet: this script is the tool
+        *) [ -f "$1" ] && printf '%s\n' "$1" >> "$tools_ran" ;;
+    esac
+    command python3 "$@"
+}
+note() {
+    local total marks="" tool
+    total=$(wc -l < "$tools_ran" | tr -d ' ')
+    while IFS= read -r tool; do
+        [ -n "$tool" ] || continue
+        marks="$marks $tool@$(fingerprint "$tool")"
+    done < <(awk -v from="$tools_base" 'NR > from' "$tools_ran" | sort -u)
+    tools_base=$total
+    if [ -n "$marks" ]; then
+        record="${record}  $1  [${marks# }]"$'\n'
+    else
+        record="${record}  $1"$'\n'
+    fi
+}
+
+sign() {  # sign <bundle-or-image>
+    if [ "$identity" = "-" ]; then
+        codesign --force --sign - "$1"
+    else
+        codesign --force --options runtime --timestamp --sign "$identity" "$1"
+    fi
+}
+
+# ---- plug-ins -------------------------------------------------------------
+step "building the AU and VST3"
+if [ ! -f native/build/CMakeCache.txt ]; then
+    python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
+fi
+python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test chain_test editor_snapshot rt_safety_test -j "$jobs"
+
+# the minimum the bundles must report, kept here so the check above is a check
+# and not a restatement of whatever the compiler happened to emit
+plugs_min="12.0"
+au="native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component"
+vst="native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3"
+for bundle in "$au" "$vst"; do
+    [ -d "$bundle" ] || die "the build produced no $bundle"
+done
+
+step "copying and signing the plug-ins"
+rm -rf dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+cp -R "$au" "$vst" dist/plugins/
+for bundle in dist/plugins/*.component dist/plugins/*.vst3; do
+    sign "$bundle"
+done
+
+# What the bundles claim about the machines they will open on. The deployment
+# target spent a while being set after project(), where CMake's own empty cache
+# entry wins: every bundle said macOS 14.0 while CMakeLists.txt said 12.0, and
+# nothing noticed because a Mac running 14 loads it either way. The minimum and
+# the architectures are in the Mach-O header, so read them back.
+step "checking which Macs the plug-ins will open on"
+for bundle in dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
+    binary="$bundle/Contents/MacOS/VoxAtl"
+    archs=$(lipo -archs "$binary" 2>/dev/null) || die "cannot read the architecture of $bundle"
+    [ "$archs" = "x86_64 arm64" ] \
+        || die "$(basename "$bundle") is '$archs': the image should carry both slices"
+    minos=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/ { f = 1 } f && /minos/ { print $2; exit }')
+    if [ -z "$minos" ]; then
+        minos=$(otool -l "$binary" | awk '/LC_VERSION_MIN_MACOSX/ { f = 1 } f && /version/ { print $2; exit }')
+    fi
+    [ -n "$minos" ] || die "no minimum macOS version in $(basename "$bundle")"
+    newer=$(printf '%s\n%s\n' "$minos" "$plugs_min" | sort -V | tail -1)
+    [ "$newer" = "$plugs_min" ] \
+        || die "$(basename "$bundle") needs macOS $minos, newer than the $plugs_min the build targets"
+    say "  $(basename "$bundle")  $archs  macOS $minos+"
+done
+note "plug-ins macOS $minos+, $archs, both bundles"
+
+# ---- app ------------------------------------------------------------------
+step "refreshing the panel inside the app bundle"
+[ -d "$app" ] || die "$app is missing: dist/stage holds the app bundle source"
+panel="$app/Contents/Resources/app"
+rm -rf "$panel"
+mkdir -p "$panel"
+# --delete: the panel is generated here, so an asset dropped from the tree has to
+# drop out of the copy too rather than ride along in the image for ever
+rsync -a --delete --exclude '.DS_Store' index.html about.html favicon.ico icon-192.png src styles assets "$panel/"
+# the image must carry the panel that was just built, not a copy from last time
+diff -r src "$panel/src" >/dev/null || die "the panel copy in the app does not match src/"
+diff -r styles "$panel/styles" >/dev/null || die "the panel copy in the app does not match styles/"
+diff -r assets "$panel/assets" >/dev/null || die "the panel copy in the app does not match assets/"
+
+# The panel is served to the browser from inside the bundle, so a stylesheet the
+# browser cached on the last launch can outlive the image: the change ships, the
+# tab shows the old sheet, and it reads as the edit having done nothing. The
+# launcher therefore serves through Contents/Resources/serve.py, which answers
+# every request with Cache-Control: no-store — the same three headers
+# tools/serve-panel.py sends in development. Check the copy that is about to be
+# signed rather than trusting that the launcher still asks for it.
+[ -f "$app/Contents/Resources/serve.py" ] \
+    || die "Contents/Resources/serve.py is missing: the panel would be served cacheable"
+grep -q 'Resources/serve.py' "$app/Contents/MacOS/VoxAtl" \
+    || die "the launcher does not serve the panel through Resources/serve.py"
+python3 - "$app" <<'PY' || die "the panel in the app is not served with Cache-Control: no-store"
+import http.client, pathlib, socket, subprocess, sys, time
+app = pathlib.Path(sys.argv[1])
+panel = app / "Contents/Resources/app"
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+server = subprocess.Popen([sys.executable, str(app / "Contents/Resources/serve.py"), str(port), str(panel)],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    for _ in range(100):
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+            conn.request("GET", "/styles/app.css")
+            answer = conn.getresponse()
+            body = answer.read()
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        sys.exit("the packaged server never answered on port %d" % port)
+    cache = (answer.getheader("Cache-Control") or "").lower()
+    if answer.status != 200 or not body:
+        sys.exit("GET /styles/app.css answered %d with %d bytes" % (answer.status, len(body)))
+    if "no-store" not in cache:
+        sys.exit("Cache-Control on the stylesheet was %r, not no-store" % (answer.getheader("Cache-Control") or ""))
+    print("  stylesheet served uncached: Cache-Control: %s" % answer.getheader("Cache-Control"))
+finally:
+    server.terminate()
+    server.wait()
+PY
+note "panel cache     the app serves the panel's stylesheet with Cache-Control: no-store"
+
+# The app checks at launch whether the plug-ins installed on this Mac were built
+# from the same editor sources as itself, and says so on the panel when they were
+# not — a host loading last week's plug-in beside this week's panel is a
+# difference nothing else can show. That needs the app to carry the answer: the
+# hash its own plug-ins were built from, written from the bundles about to ship
+# and then read back out of them, so the file cannot claim something the bundles
+# do not carry.
+step "recording the editor hash the app compares its plug-ins against"
+editor_sha=$(python3 native/Tools/editor_stamp.py print)
+python3 - "$app" "$editor_sha" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 <<'STAMP' \
+    || die "the app cannot carry an editor hash its own plug-ins do not have"
+import pathlib, sys
+resources = pathlib.Path(sys.argv[1]) / "Contents/Resources"
+sha, bundles = sys.argv[2], [pathlib.Path(p) for p in sys.argv[3:]]
+for bundle in bundles:
+    folders = [bundle / "Contents/MacOS", bundle / "Contents"]
+    files = [p for folder in folders if folder.is_dir() for p in folder.iterdir() if p.is_file()]
+    if not any(sha.encode() in p.read_bytes() for p in (files or [bundle])):
+        sys.exit("%s does not carry %s" % (bundle.name, sha))
+(resources / "Editor-SHA.txt").write_text(sha + "\n")
+print("  editor hash %s... written into the app, carried by both plug-ins" % sha[:12])
+STAMP
+say "editor hash: $(head -c 12 "$app/Contents/Resources/Editor-SHA.txt")..."
+note "editor hash     the app carries the hash its own plug-ins were built from ($(head -c 12 "$app/Contents/Resources/Editor-SHA.txt")...); the panel compares the installed ones against it"
+
+    # The notice is only useful if it follows the folder. Installing the plug-ins
+    # from the image while the panel is open has to clear it on the next reload;
+    # a status computed once at startup would keep the warning after the problem
+    # was fixed. Checked against a throwaway HOME, never this Mac's plug-ins.
+    step "checking the panel follows a plug-in that was replaced"
+    python3 tools/status_check.py "$app" \
+        || die "the panel's plug-in status does not follow the installed bundles"
+    note "plugin status   the panel reports a replaced bundle as other-sources, then current again, without a restart"
+
+    # The development server runs the app's own serve.py rather than a second copy
+    # of it, so the two agree by construction — until one of them is changed on its
+    # own. This starts both and compares the status, the stream's frames and a
+    # pushed update.
+    step "checking the development server answers the plug-in endpoints like the app"
+    parity=0
+    python3 tools/parity_check.py "$app" > /tmp/voxatl-parity.log 2>&1 || parity=$?
+    if [ "$parity" -eq 0 ]; then
+        say "  $(tail -1 /tmp/voxatl-parity.log)"
+        if [ -d /Applications/VoxAtl.app ]; then
+            note "dev parity      the development server, the launcher and the copy in /Applications answer alike"
+        else
+            note "dev parity      the development server and the app's launcher answer alike; no app in /Applications"
+        fi
+    elif [ "$parity" -eq 2 ]; then
+        say "  skipped: $(tail -1 /tmp/voxatl-parity.log)"
+        note "dev parity     skipped: $(tail -1 /tmp/voxatl-parity.log | sed 's/^parity  //')"
+    else
+        tail -8 /tmp/voxatl-parity.log | sed 's/^/  /'
+        die "the development server and the app disagree about the plug-in endpoints"
+    fi
+
+step "staging the plug-ins and signing the app"
+rm -rf dist/stage/Plug-Ins dist/stage/Plug-Ins-10.11
+mkdir -p dist/stage/Plug-Ins
+cp -R dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 dist/stage/Plug-Ins/
+# A Mac on 10.11 through 11 cannot load the universal bundles: their floor is 12.0.
+# When an Intel build for those systems has been made (tools/build-legacy.sh) it
+# rides along, because otherwise the only way to reach it would be a terminal on
+# the machine that needs it.
+if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
+    mkdir -p dist/stage/Plug-Ins-10.11
+    ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
+    ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
+    say "  also staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
+    note "10.11 build     dist/legacy's Intel plug-ins are in Plug-Ins-10.11 for macOS 10.11–11"
+fi
+# The double-clickable installer in the image is this repository's installer,
+# byte for byte. It is also what the packaging run executes below, so the route a
+# user takes is the one that runs on every build and cannot drift from it.
+cp tools/install-plugins.sh "dist/stage/Install Plug-Ins.command"
+chmod +x "dist/stage/Install Plug-Ins.command"
+diff tools/install-plugins.sh "dist/stage/Install Plug-Ins.command" >/dev/null \
+    || die "the image's installer is not tools/install-plugins.sh"
+sign "$app"
+
+# A build machine runs this over ssh with no window server. VOXATL_HEADLESS=1 makes
+# the test binaries take the path such a machine takes — no JUCE GUI layer, and the
+# editor audit fitted to a stood-in screen — and then insists each log shows it, so
+# the path can be exercised on a desk without quietly testing the desk instead.
+if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+    export VOXATL_NO_GUI_INIT=1 VOXATL_STANDIN_SCREEN=1440x815
+fi
+require_headless_start() {
+    [ "${VOXATL_HEADLESS:-0}" = "1" ] || return 0
+    # Three ways a check can say it took the display-less path: a JUCE test that
+    # found no window server, a test that links no JUCE and so has no GUI layer to
+    # start, and a panel check that measures in a headless browser. The first and
+    # the third both read as "no window server" here, so one assertion covers them.
+    grep -qE 'no window server|no GUI layer, and none to start' "$1" \
+        || die "VOXATL_HEADLESS=1, but $2 did not report running without a window server"
+}
+
+# ---- checks ---------------------------------------------------------------
+if [ "$checks" -eq 1 ]; then
+    step "checking the signatures"
+    for bundle in "$app" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
+        codesign --verify --strict --verbose=1 "$bundle" || die "$bundle does not verify"
+    done
+    note "signatures      the app and both plug-ins verify"
+
+    # The plug-in links juce_recommended_lto_flags, so its objects are LLVM
+    # bitcode and searching them for editor literals finds nothing at all — that
+    # check would pass on a stale build and fail on an innocent one. The hash
+    # baked into the editor is what actually proves which sources shipped.
+        # What Finder and any host that reads a bundle's icon will show: the key has
+    # to name a file and the file has to be the drawing in the tree.
+    step "checking the bundles carry their icon"
+    for bundle in dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
+        icon=$(plutil -extract CFBundleIconFile raw "$bundle/Contents/Info.plist" 2>/dev/null)
+        [ "$icon" = "VoxAtl" ] \
+            || die "$(basename "$bundle") names no icon (CFBundleIconFile is '$icon')"
+        carrier="$bundle/Contents/Resources/$icon.icns"
+        [ -s "$carrier" ] || die "$(basename "$bundle") has no $icon.icns"
+        cmp -s "$carrier" dist/icon/VoxAtl.icns \
+            || die "$(basename "$bundle")'s icon is not dist/icon/VoxAtl.icns"
+        say "  $(basename "$bundle"): $icon.icns"
+    done
+    note "bundle icon     both bundles name VoxAtl.icns and carry the drawing the app uses"
+
+    # The check above asks whether the key names the drawing in the tree. This asks
+    # what a Finder reads, because the two can disagree: an empty CFBundleIconFile, a
+    # name pointing at nothing, or an .icns with a header and no pictures all satisfy
+    # "the key exists" and all leave the generic icon on screen.
+    step "checking the icons the Finder would actually read"
+    icon_bundles="$app dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3"
+    if [ -d dist/stage/Plug-Ins-10.11 ]; then
+        for legacy_bundle in dist/stage/Plug-Ins-10.11/*; do
+            [ -d "$legacy_bundle" ] && icon_bundles="$icon_bundles $legacy_bundle"
+        done
+    fi
+    icon_status=0
+    icon_out="$(python3 tools/icon_check.py $icon_bundles 2>&1)" || icon_status=$?
+    printf '%s\n' "$icon_out" | sed 's/^/  /'
+    [ "$icon_status" -eq 0 ] || die "a bundle in the image would show the generic icon"
+    note "icon read       $(printf '%s\n' "$icon_out" | wc -l | tr -d ' ') bundles expand to 16–1024 px and hold the tree's drawing"
+
+step "checking the plug-ins were built from the editor sources in this tree"
+    python3 native/Tools/editor_stamp.py check \
+        dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 \
+        || die "the plug-ins in dist/ were not built from this tree's editor sources"
+    note "literal sources both plug-ins carry this tree's editor sources"
+
+    step "checking the plug-ins carry the editor's UI text"
+    literals_out="$(python3 native/Tools/editor_stamp.py literals \
+        dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3)" \
+        || die "a plug-in in dist/ is missing editor literals it must contain"
+    printf '%s\n' "$literals_out"
+    note "editor literals $(printf '%s' "$literals_out" | head -1 | sed 's/^literals //'); both bundles"
+
+    # The literal check decodes __text itself now, and a decoder that drifts is
+    # exactly the failure that would show up as a literal silently disappearing.
+    # The listing reader is kept for this: both must reach the same verdict for
+    # every literal. It compares two readers against the same binaries, so its
+    # verdict only moves when one of the readers does — and the stamp it writes is
+    # the same three-file key the build guard uses (the reader, the folded record
+    # and the editor sources), not a hash of the tool alone, so the guard and the
+    # packaging cannot disagree about what "the reader has changed" means.
+    step "checking the literal decoder against the listing reader"
+    decoder_stamp="dist/.crosscheck"
+    decoder_out="$(python3 native/Tools/editor_stamp.py crosscheck --stamp "$decoder_stamp" \
+        dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 2>&1)" \
+        || { printf '%s\n' "$decoder_out"; die "the literal decoder disagrees with the otool listing reader"; }
+    printf '%s\n' "$decoder_out"
+    decoder_key="$(cat "$decoder_stamp" 2>/dev/null || echo none)"
+    case "$decoder_out" in
+        crosscheck*skipped*)
+            note "decoder crosscheck skipped: the reader, editor_folded.txt and the editor sources are unchanged since a run that passed (${decoder_key:0:12})" ;;
+        *)
+            note "decoder crosscheck ran: both bundles agree, ${decoder_key:0:12}" ;;
+    esac
+
+    # auval and the AU half of the host test cannot see a bundle in dist/: an
+    # Audio Unit is reached through the system's registrar, which only knows this
+    # user's plug-in folders. Without this step both checks validated whatever was
+    # installed last — a pass that could not fail on the bundle in front of it.
+    # The installer is idempotent and runs again at the end of the build.
+    step "registering the built AU and VST3 so auval and the host test can see them"
+    if [ "$install" -eq 1 ]; then
+        register_now="dist/stage/Install Plug-Ins.command"
+        [ -x "$register_now" ] || die "the image carries no Install Plug-Ins.command"
+        "$register_now" dist/plugins </dev/null \
+            || die "the installer could not install the bundles in dist/plugins"
+        say "the built AU and VST3 are installed for this user"
+    else
+        say "--no-install: auval and the host test cannot see a bundle that is not installed"
+    fi
+
+    step "running auval"
+    if [ "$install" -eq 0 ]; then
+        say "auval skipped: it validates the installed Audio Unit, and --no-install leaves the old one there"
+        note "auval           skipped: --no-install leaves the previous Audio Unit installed"
+    elif command -v auval >/dev/null; then
+        auval_output="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
+        case "$auval_output" in
+            *"AU VALIDATION SUCCEEDED"*) say "auval: AU VALIDATION SUCCEEDED"
+                                        note "auval           AU VALIDATION SUCCEEDED" ;;
+            *) printf '%s\n' "$auval_output" | tail -20; die "auval did not validate the Audio Unit" ;;
+        esac
+    else
+        say "auval is not installed; skipped"
+        note "auval           skipped: auval is not installed"
+    fi
+
+    # The AU has auval; the VST3 has nothing on macOS that checks it unless
+    # Steinberg's validator from the VST3 SDK is around (this Mac has it at
+    # ~/bin/valide). It is not part of the OS, so a machine without one still
+    # builds — the record says skipped rather than leaving it looking checked.
+    step "validating the VST3 with Steinberg's validator"
+    vst3_status=0
+    vst3_out="$(python3 tools/vst3_validate.py dist/plugins/VoxAtl.vst3 2>&1)" || vst3_status=$?
+    if [ "$vst3_status" -eq 0 ]; then
+        say "  $vst3_out"
+        note "vst3 validator  ${vst3_out#vst3  }"
+    elif [ "$vst3_status" -eq 2 ]; then
+        say "  skipped: $vst3_out"
+        note "vst3 validator  skipped: no Steinberg validator (tools/vst3_validate.py, see README)"
+    else
+        printf '%s\n' "$vst3_out" | sed 's/^/  /'
+        die "Steinberg's validator rejected the VST3"
+    fi
+
+    # The image must carry the parameter contract the manifest records, not just
+    # whatever the build tree declares: param_ids guards ChainParams.h, this reads
+    # the ranges back out of the bundles a host would load.
+    # A headless build machine skips this step the way --no-install skips auval:
+    # host_test --ranges opens the Audio Unit through the system's registrar, and a
+    # session with no console login has none, so the step cannot fail there for a
+    # reason the build caused. Skipping it lets such a run reach the image instead
+    # of stopping half way; the note below is what keeps the image from claiming a
+    # check it never made, and CHECKS.txt's first line counts it as skipped. On a
+    # Mac with a console session it runs and gates exactly as before.
+    step "checking the shipped parameters against the recorded ranges"
+    host_test="native/build/host_test_artefacts/Release/host_test"
+    if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+        say "parameter ranges skipped: host_test --ranges opens the Audio Unit through"
+        say "  the registrar, and a session with no console login has none"
+        note "parameter ranges skipped: VOXATL_HEADLESS=1 has no registrar for the Audio Unit"
+    else
+        # The tail is 20 lines, not 5: headless_proof.sh excuses a stop at this gate
+        # only on host_test's own evidence, and a 5-line tail can cut off the line that
+        # says which bundle was refused. What the gate prints here is the record the
+        # proof reads, so it has to carry the evidence whichever way the gate failed.
+        "$host_test" --ranges dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 \
+            > /tmp/voxatl-param_ranges.tsv 2>&1 \
+            || { tail -20 /tmp/voxatl-param_ranges.tsv
+                 die "host_test refused the bundles: their ranges cannot be read, or they were not built from these sources (full log: /tmp/voxatl-param_ranges.tsv)"; }
+        # the bundles themselves are passed too: a dist/plugins left over from an
+        # earlier build cannot certify the ranges of a tree that has since moved
+        ranges_out="$(python3 native/Tools/param_ranges.py native/Tests/param_ids.txt /tmp/voxatl-param_ranges.tsv \
+            dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3)" \
+            || die "the plug-ins in dist/ disagree with Tests/param_ids.txt, or were not built from this tree"
+        printf '%s\n' "$ranges_out"
+        note "parameter ranges $(printf '%s' "$ranges_out" | sed 's/^ranges //' | paste -sd'; ' -)"
+    fi
+
+    # The DSP core has no JUCE dependency, so it is a plain console app: the
+    # README quotes its check count, and a count in prose is exactly what rots —
+    # the host test's sat at 49 for a while after it had become 50.
+    step "running the DSP chain test"
+    chain_test="native/build/chain_test"
+    if [ -x "$chain_test" ]; then
+        "$chain_test" > /tmp/voxatl-chain_test.log 2>&1 \
+            || { tail -20 /tmp/voxatl-chain_test.log; die "the DSP chain test failed (full log: /tmp/voxatl-chain_test.log)"; }
+        require_headless_start /tmp/voxatl-chain_test.log "the DSP chain test"
+        say "chain test: $(tail -1 /tmp/voxatl-chain_test.log)"   # DSP only: it links no JUCE
+        note "chain test      $(tail -1 /tmp/voxatl-chain_test.log)"
+    else
+        say "chain_test is not built; skipped"
+    fi
+
+    # The callback is the one part of this plug-in that cannot be checked by
+    # listening to it: a block that allocates still renders the right samples and
+    # only misbehaves on the machines where the malloc finds a lock held. So the
+    # test drives processBlock under interposed new/delete, malloc, pthread locks
+    # and file calls, and this step makes it part of the gate: a run cannot ship a
+    # callback that allocates or locks. It is in the build's target list above, so
+    # a missing binary is a broken build rather than a reason to skip.
+    step "running the real-time safety test"
+    rt_test="native/build/rt_safety_test_artefacts/Release/rt_safety_test"
+    [ -x "$rt_test" ] \
+        || die "rt_safety_test was not built, and the real-time safety check is part of this gate"
+    "$rt_test" > /tmp/voxatl-rt_safety.log 2>&1 \
+        || { head -20 /tmp/voxatl-rt_safety.log
+             die "the callback is not real-time safe: an allocation, lock or file call came from processBlock (full log: /tmp/voxatl-rt_safety.log)"; }
+    require_headless_start /tmp/voxatl-rt_safety.log "the real-time safety test"
+    # What it found, and how much it ran: the block count is the part that stops a
+    # two-block run from reading like a full one in the image's record.
+    rt_blocks="$(sed -n 's/.*the callback ran (\([0-9][0-9]* blocks\).*/\1/p' /tmp/voxatl-rt_safety.log | head -1)"
+    [ -n "$rt_blocks" ] || rt_blocks="an unrecorded number of blocks"
+    say "rt safety: $(grep -m1 'the callback ran' /tmp/voxatl-rt_safety.log | sed 's/^ok  *//')"
+    say "rt safety: $(tail -1 /tmp/voxatl-rt_safety.log | sed 's/^ok  *//')"
+    note "rt safety       no allocation, lock or file call from processBlock in ${rt_blocks}"
+
+    # the documentation quotes the same option lists the contract holds, so a
+    # rename cannot leave it pointing at a word the plug-in no longer has
+    step "checking the README's option table against the contract"
+    readme_out="$(python3 native/Tools/readme_options.py native/README.md native/Tests/param_ids.txt 2>&1)" \
+        || { printf '%s\n' "$readme_out"; die "the README's option table disagrees with Tests/param_ids.txt"; }
+    say "$readme_out"
+    note "readme options  $(printf '%s' "$readme_out" | sed 's/^readme   //')"
+
+    # The panel is a rack that folds down to a phone, and a row wider than the
+    # panel it sits in pushes the whole document sideways — 288 px of page in a
+    # 240 px window. The app serves the panel, so there is no window edge to show
+    # it: the last column of controls is simply off screen. Measured in a real
+    # layout engine, at each of the widths the panel is built for.
+    #
+    # The same run also reports a control cut off by a box of its own: one small
+    # enough to fit inside the page, wearing `overflow: hidden`, hides half a
+    # button without growing anything, at every width.
+    step "checking no control is clipped by its own panel"
+    layout_status=0
+    layout_log=/tmp/voxatl-layout.log
+    python3 tools/layout_check.py >"$layout_log" 2>&1 || layout_status=$?
+    layout_out="$(cat "$layout_log")"
+    if [ "$layout_status" -eq 1 ]; then
+        printf '%s\n' "$layout_out"
+        die "the panel scrolls sideways or clips a control at one of its widths"
+    elif [ "$layout_status" -ne 0 ]; then
+        say "layout check skipped: $(printf '%s' "$layout_out" | tail -1)"
+        note "layout         skipped: $(printf '%s' "$layout_out" | tail -1 | sed 's/^layout   //')"
+    else
+        say "$(printf '%s' "$layout_out" | tail -1)"
+        require_headless_start "$layout_log" "the panel layout check"
+        note "layout         $(printf '%s' "$layout_out" | tail -1 | sed 's/^layout   //')"
+    fi
+
+    # A check that passes says nothing about whether it can fail. This plants the
+    # fault the panel is capable of — its own STOP button, made wider than the bar
+    # that hides its overflow — in a measured copy, and requires the clipping
+    # report to name it while the document stays the width of the window.
+    step "checking the layout check still catches a control clipped by its panel"
+    probe_status=0
+    probe_log=/tmp/voxatl-layout-probe.log
+    python3 tools/layout_check.py --selftest >"$probe_log" 2>&1 || probe_status=$?
+    probe_out="$(cat "$probe_log")"
+    if [ "$probe_status" -eq 0 ]; then
+        require_headless_start "$probe_log" "the panel layout self-test"
+        say "$probe_out"
+        note "layout probe    $(printf '%s' "$probe_out" | tail -1 | sed 's/^layout probe    //; s/ \xe2\x80\x94 .*//')"
+    elif [ "$probe_status" -eq 2 ]; then
+        say "layout probe skipped: $(printf '%s' "$probe_out" | tail -1)"
+        note "layout probe    skipped: $(printf '%s' "$probe_out" | tail -1 | sed 's/^layout probe    //')"
+    else
+        printf '%s\n' "$probe_out"
+        die "the layout check no longer catches a control clipped by its panel"
+    fi
+
+    # the plugin's own text, not the bundle's: what a host lets you type into a
+    # named parameter has to come back as that note or band
+    step "checking typed parameter text round-trips"
+    preset_test="native/build/preset_test_artefacts/Release/preset_test"
+    "$preset_test" > /tmp/voxatl-preset_test.log 2>&1 \
+        || { grep FAIL /tmp/voxatl-preset_test.log | head -5; die "typed parameter text no longer round-trips (full log: /tmp/voxatl-preset_test.log)"; }
+    require_headless_start /tmp/voxatl-preset_test.log "the typed-text test"
+    say "typed text: $(tail -1 /tmp/voxatl-preset_test.log)"
+    note "typed text      $(tail -1 /tmp/voxatl-preset_test.log)"
+
+    # The editor itself, audited offscreen: every control inside its parent, no
+    # two overlapping, labels that fit and text clear of the section plates; the
+    # zoom chips and 1x against the fitted width; the size log, the closing line
+    # and the clipboard report, including a log from another build being called
+    # out; and the spectrum's simplification priced against the stroke it feeds,
+    # with a tone and with seeded white noise. The snapshots go to /tmp — they are
+    # for a person to look at, not an artefact of the release.
+    step "auditing the editor offscreen"
+    editor_snapshot="native/build/editor_snapshot_artefacts/Release/editor_snapshot"
+    # A build machine has no window server. VOXATL_HEADLESS=1 makes this step take
+    # the path such a machine takes — the audit starts without JUCE's GUI layer and
+    # fits the window to a stood-in screen — and then insists the log shows it, so
+    # the build-machine path can be exercised on a desk without quietly testing the
+    # desk instead. Nothing else in this script reads either variable.
+    if [ -x "$editor_snapshot" ]; then
+        rm -rf /tmp/voxatl-snapshot
+        "$editor_snapshot" /tmp/voxatl-snapshot > /tmp/voxatl-editor_snapshot.log 2>&1 \
+            || { grep 'PROBLEM' /tmp/voxatl-editor_snapshot.log | head -10
+                 tail -5 /tmp/voxatl-editor_snapshot.log
+                 die "the editor audit failed (full log: /tmp/voxatl-editor_snapshot.log)"; }
+        say "editor audit: $(tail -1 /tmp/voxatl-editor_snapshot.log)"
+        note "editor audit    $(tail -1 /tmp/voxatl-editor_snapshot.log)"
+        grep -E '^(spectrum|session|gui): ' /tmp/voxatl-editor_snapshot.log | sed 's/^/  /' || true
+        grep -E '^header: (the ink is|VOCAL SUITE is|the .* badge)' /tmp/voxatl-editor_snapshot.log | sed 's/^/  /' || true
+        if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+            grep -q 'no window server' /tmp/voxatl-editor_snapshot.log \
+                || die "VOXATL_HEADLESS=1, but the audit still started JUCE's GUI layer: this run did not test a build machine"
+            grep -q 'standing in 1440x815' /tmp/voxatl-editor_snapshot.log \
+                || die "VOXATL_HEADLESS=1, but the audit fitted itself to a real screen instead of the stand-in"
+            say "the audit took the build-machine path: no GUI layer, a stood-in screen"
+        fi
+    else
+        die "editor_snapshot was not built, and the editor audit is part of this gate"
+    fi
+
+    step "running the host test"
+    if [ "$install" -eq 0 ]; then
+        say "host test skipped: the AU it would open is the installed one, and --no-install leaves it alone"
+        note "host test       skipped: --no-install leaves the previous Audio Unit installed"
+    elif [ -x "$host_test" ]; then
+        "$host_test" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/voxatl-host_test.log 2>&1 \
+            || { tail -20 /tmp/voxatl-host_test.log; die "the host test failed (full log: /tmp/voxatl-host_test.log)"; }
+        require_headless_start /tmp/voxatl-host_test.log "the host test"
+        say "host test: $(tail -1 /tmp/voxatl-host_test.log)"
+        note "host test       $(tail -1 /tmp/voxatl-host_test.log)"
+    else
+        say "host_test is not built; skipped"
+    fi
+
+    # What a session saves and reloads is not the panel's preset JSON: it is what
+    # the wrapper hands out of getStateInformation and puts back through
+    # setStateInformation. Nothing else in this build calls either one, so a
+    # restore that dropped a parameter, or a non-parameter field that never came
+    # back, could ship with every other gate green.
+    step "saving and restoring state through both wrappers"
+    if [ "$install" -eq 0 ]; then
+        say "state round trip skipped: the AU it would open is the installed one, and --no-install leaves it alone"
+        note "state round trip skipped: --no-install leaves the previous Audio Unit installed"
+    elif [ -x "$host_test" ]; then
+        "$host_test" --state dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/voxatl-host_state.log 2>&1 \
+            || { tail -20 /tmp/voxatl-host_state.log; die "the state round trip failed (full log: /tmp/voxatl-host_state.log)"; }
+        require_headless_start /tmp/voxatl-host_state.log "the state round trip"
+        say "state round trip: $(tail -1 /tmp/voxatl-host_state.log)"
+        note "state round trip $(tail -1 /tmp/voxatl-host_state.log)"
+    else
+        say "host_test is not built; the state round trip is skipped"
+    fi
+
+    # The README says how many checks the panel's own self-test makes. Counting
+    # `add(` calls in src/selftest.js says nothing about whether they pass, and the
+    # answer only exists in a browser: runDSPChecks renders through the real
+    # worklet in an OfflineAudioContext. So run it headlessly and keep the line it
+    # prints — that is the figure the counts step holds the README to.
+    step "running the panel's self-test in a headless browser"
+    selftest_log=/tmp/voxatl-selftest_panel.log
+    selftest_err=/tmp/voxatl-selftest_panel.err
+    selftest_status=0
+    rm -f "$selftest_log"
+    python3 tools/selftest_check.py >"$selftest_log" 2>"$selftest_err" || selftest_status=$?
+    if [ "$selftest_status" -eq 0 ]; then
+        require_headless_start "$selftest_log" "the panel self-test"
+        say "panel self-test: $(tail -1 "$selftest_log")"
+        note "panel self-test $(tail -1 "$selftest_log")"
+    elif [ "$selftest_status" -eq 2 ]; then
+        say "panel self-test skipped: $(tail -1 "$selftest_err")"
+        note "panel self-test skipped: $(tail -1 "$selftest_err" | sed 's/^selftest   //')"
+        rm -f "$selftest_log"
+    else
+        tail -20 "$selftest_err" | sed 's/^/  /'
+        die "the panel's self-test reported failures"
+    fi
+
+    # The same suite again, against the copy inside the app rather than the tree.
+    # The bundle is what a browser loads when someone double-clicks the app, and a
+    # copy that fell behind the tree would pass the check above while the app shipped
+    # last week's DSP — so its figure has to be the tree's, not merely a passing one.
+    step "running the packaged panel's self-test from inside the app"
+    bundle_log=/tmp/voxatl-selftest_bundle.log
+    bundle_err=/tmp/voxatl-selftest_bundle.err
+    bundle_status=0
+    rm -f "$bundle_log"
+    python3 tools/selftest_check.py --app "$app" >"$bundle_log" 2>"$bundle_err" || bundle_status=$?
+    if [ "$bundle_status" -eq 0 ]; then
+        require_headless_start "$bundle_log" "the packaged panel's self-test"
+        say "packaged panel self-test: $(tail -1 "$bundle_log")"
+        if [ -f "$selftest_log" ] && [ "$(tail -1 "$bundle_log")" != "$(tail -1 "$selftest_log")" ]; then
+            say "  the tree's panel reports $(tail -1 "$selftest_log")"
+            die "the packaged panel does not run the tree's self-test"
+        fi
+        note "panel in the app $(tail -1 "$bundle_log"), served by the app itself"
+    elif [ "$bundle_status" -eq 2 ]; then
+        say "packaged panel self-test skipped: $(tail -1 "$bundle_err")"
+        note "panel in the app  skipped: $(tail -1 "$bundle_err" | sed 's/^selftest   //')"
+    else
+        tail -20 "$bundle_err" | sed 's/^/  /'
+        die "the packaged panel's self-test failed inside the app bundle"
+    fi
+
+    # The README quotes what each suite reported, and a count in prose rots: the
+    # host test's sat at 49 after it had become 50 and nothing noticed. Held to
+    # the logs this run wrote — no test runs twice, and a log reporting failures
+    # cannot certify the "0 failures" the README claims. A run that could not
+    # write one of them says so rather than passing quietly.
+    step "holding the README's test counts to the logs"
+    logs="/tmp/voxatl-chain_test.log /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log"
+    if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; fi
+    missing=""
+    for log in $logs; do [ -f "$log" ] || missing="$missing $(basename "$log")"; done
+    if [ -n "$missing" ]; then
+        say "README test counts: no log from$missing; skipped"
+        note "readme counts   skipped: no log from$missing"
+    else
+        counts_status=0
+        counts_out="$(python3 native/Tools/readme_counts.py $logs 2>&1)" \
+            || counts_status=$?
+        if [ "$counts_status" -ne 0 ]; then
+            printf '%s\n' "$counts_out"
+            die "the READMEs' test counts disagree with this run's logs"
+        fi
+        say "$counts_out"
+        note "readme counts   $(printf '%s' "$counts_out" | sed 's/^readme   //; s/ \xe2\x80\x94 .*//')"
+    fi
+fi
+
+# ---- disk image -----------------------------------------------------------
+step "building the disk image"
+# a stale mount makes hdiutil fail with a permission error rather than say why
+if [ -d /Volumes/VoxAtl ]; then
+    hdiutil detach /Volumes/VoxAtl -force >/dev/null 2>&1 || true
+fi
+# The image has to say what it met, not just this run's scrollback: the filename
+# answers "were the checks run?" before anything is opened, the body says what
+# each one found. Only one of the two names ever exists — the previous run's
+# pair was removed at the top of this script — so a stale stamp cannot sit
+# beside this run's.
+if [ "$checks" -eq 1 ]; then
+    stamp_name=CHECKS.txt
+    # The first line has to say what this image actually met. A run with
+    # --no-install skips auval, the host test and its state round trip; the record
+    # said "skipped" for each of them, but the line a person reads first said
+    # "ran", which is the image over-claiming in the one place it is quoted from.
+    # Count the notes, and name the ones that say they were skipped — the record
+    # below carries each reason.
+    stamp_total=0 stamp_skip=0 skip_names=""
+    while IFS= read -r rec_line; do
+        [ -n "$rec_line" ] || continue
+        stamp_total=$((stamp_total + 1))
+        case "$rec_line" in
+            *skipped*)
+                skip_name="${rec_line#  }"
+                skip_name="${skip_name%%skipped*}"
+                skip_name="${skip_name%"${skip_name##*[! ]}"}"   # the name column is padded
+                stamp_skip=$((stamp_skip + 1))
+                skip_names="${skip_names}${skip_names:+, }${skip_name}"
+                ;;
+        esac
+    done <<< "$record"
+    if [ "$stamp_skip" -gt 0 ]; then
+        stamp_note="$stamp_skip of $stamp_total checks skipped ($skip_names); $stamp_name says what each found"
+        stamp_body="checks          ran, on this tree, for this image: $((stamp_total - stamp_skip)) checks, $stamp_skip skipped
+                  $skip_names
+${record}"
+    else
+        stamp_note="every check ran; $stamp_name says which and what each found"
+        stamp_body="checks          ran, on this tree, for this image: ${stamp_total} checks, none skipped
+${record}"
+    fi
+else
+    stamp_name=CHECKS-NOT-RUN.txt
+    stamp_note="the checks were NOT run; $stamp_name says so"
+    stamp_body="checks          NOT RUN: built with --no-checks --allow-unchecked
+  the literal guards, the decoder crosscheck, the parameter ranges, the typed-text
+  test, the panel layout check, the DSP chain test, the real-time safety test, the
+  README's test counts, auval and the host test were all skipped. Nothing in this
+  image is known to be what it claims to be; rebuild without those flags before
+  trusting it."
+fi
+if [ "$identity" = "-" ]; then
+    signature="ad-hoc: runs on this Mac only"
+else
+    signature="Developer ID ${identity}"
+fi
+
+# Provenance a person can retrieve. The hashes further down say which tools ran and
+# which editor sources were folded in, but a hash names no place to look: the commit
+# does, and it carries the diff and the message behind these files. A tree outside a
+# repository, or one changed since its last commit, says so rather than quoting a
+# hash that does not describe what was built — the record's job is to be checkable,
+# not to look complete.
+record_root="$(cd "$(dirname "$0")/.." && pwd)"
+if git -C "$record_root" rev-parse --git-dir >/dev/null 2>&1; then
+    record_head="$(git -C "$record_root" rev-parse --short=12 HEAD 2>/dev/null)"
+    if [ -z "$record_head" ]; then
+        record_commit="a repository with no commits yet"
+    elif [ -n "$(git -C "$record_root" status --porcelain 2>/dev/null)" ]; then
+        record_commit="$record_head, with changes since that commit"
+    else
+        record_commit="$record_head"
+    fi
+else
+    record_commit="not a git repository: no commit to name"
+fi
+{
+    printf 'VoxAtl — build record\n\n'
+    printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    printf 'signature       %s\n' "$signature"
+    printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
+    printf 'commit          %s\n' "$record_commit"
+    printf 'python          %s\n' "$(command python3 --version 2>&1)"
+    printf 'system          macOS %s (%s) — codesign, auval, iconutil and lipo are this build of it\n' \
+        "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)"
+    printf '%s\n' "$stamp_body"
+    if [ -s "$tools_ran" ]; then
+        printf '\ntools           every script this build ran, by content hash\n'
+        while IFS= read -r tool; do
+            [ -n "$tool" ] || continue
+            printf '  %-36s %s\n' "$tool" "$(fingerprint "$tool")"
+        done < <(sort -u "$tools_ran")
+    fi
+} > "$record_file"
+cp "$record_file" "dist/stage/$stamp_name"
+
+# The same record inside the app, so it is readable without the image: the panel
+# folder is served by the launcher, so an About page there is one fetch away, and
+# --record reads the file directly. Writing it changes the app's seal, so the app
+# is signed again and the new signature is verified rather than assumed.
+step "writing the build record into the app"
+app_panel="$app/Contents/Resources/app"
+[ -f "$app_panel/about.html" ] || die "$app_panel/about.html is missing: the About page did not reach the app"
+cp "$record_file" "$app_panel/BUILD-RECORD.txt"
+sign "$app"
+codesign --verify --deep --strict --verbose=1 "$app" \
+    || die "the app does not verify after its build record was written"
+say "the app now carries BUILD-RECORD.txt (About page: about.html)"
+
+rm -f "$dmg"
+hdiutil create -volname VoxAtl -srcfolder dist/stage -ov -format UDZO "$dmg" >/dev/null
+
+if [ "$identity" != "-" ]; then
+    sign "$dmg"
+fi
+
+# ---- notarisation ---------------------------------------------------------
+if [ "$notarise" -eq 1 ]; then
+    step "submitting for notarisation (this waits for Apple)"
+    xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait
+
+    step "stapling the ticket to the image"
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$dmg" \
+        || die "Gatekeeper still rejects the image after stapling"
+    say "the image is notarised and the ticket is stapled"
+else
+    say ""
+    say "not notarised: signed '$identity'. A Developer ID and credentials turn the"
+    say "notarisation step on — see READ ME FIRST for what a plain user then sees."
+fi
+
+# ---- this user's plug-in folders ------------------------------------------
+# Last, so only a package that passed every check reaches a host. The old bundle
+# is removed rather than copied over: a DAW caches the bundle it validated, and
+# files left behind by a previous build can keep it loading a mixture of the two.
+if [ "$install" -eq 0 ]; then
+    step "leaving this Mac's plug-ins alone"
+    say "--no-install: the bundles in dist/ are ready; nothing was copied to"
+    say "~/Library/Audio/Plug-Ins."
+    step "done"
+    say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
+    say "  $stamp_note"
+    exit 0
+fi
+step "installing the plug-ins for this Mac"
+[ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
+installer="dist/stage/Install Plug-Ins.command"
+[ -x "$installer" ] || die "the image carries no Install Plug-Ins.command"
+# The image's own installer, with the bundles that just passed every check: one
+# implementation, so what this Mac gets is what a user dragging the app across
+# folders gets, including the quarantine clear and the registrar refresh.
+"$installer" dist/plugins </dev/null \
+    || die "the installer could not install the bundles in dist/plugins"
+authority="$(codesign -dv "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" 2>&1 \
+    | sed -n 's/^Authority=//p' | head -1)"
+say "authority: ${authority:-(ad-hoc signature)}"
+
+# The app in Applications is replaced by the one in this image too. Left alone it
+# keeps serving the panel it was built with, next to plug-ins from a later build:
+# the panel's own notice ("these plug-ins are not the ones this build was made
+# with") then fires against the app rather than against the plug-ins, which is
+# the one way that notice misleads. A running copy is not stopped — it keeps its
+# old files until it is quit and opened again.
+target="/Applications/VoxAtl.app"
+if [ -w /Applications ] && { [ ! -e "$target" ] || [ -w "$target" ]; }; then
+    step "replacing $target with this image's app"
+    rm -rf "$target" || die "could not remove the old $target"
+    ditto dist/stage/VoxAtl.app "$target" || die "could not copy the app to $target"
+    diff -r dist/stage/VoxAtl.app "$target" >/dev/null \
+        || die "the app installed in /Applications is not the one in this image"
+    codesign --verify --deep --strict "$target" \
+        || die "the app in /Applications does not verify after installation"
+    say "installed $target (quit and reopen it to pick up this build)"
+else
+    step "/Applications is not writable for this user"
+    say "the app was not copied; drag dist/stage/VoxAtl.app there yourself"
+fi
+
+step "done"
+say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
+say "  $stamp_note"

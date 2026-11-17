@@ -1,0 +1,19 @@
+# Literals that exist only as instruction immediates: no bytes in the data
+# section, so `strings` cannot confirm them and the reader has to decode the
+# code. Written by `editor_stamp.py audit --update`; a bundle that folds a
+# different set fails the check so the change is looked at first.
+20 Hz
+CENTS
+faceSelect
+COPIED
+screen unknown
+log empty
+RETUNE
+SCALE
+LISTEN
+THRESH
+RANGE
+*.json
+HI-MID
+LO-MID
+TARGET

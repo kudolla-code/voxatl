@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Holds the README's test counts to the logs the packaging run produces.
+
+`native/README.md` states what each test reported — "**26 checks, 0 failures**",
+"**0 failures**", "**50 checks, 0 failures**" — and those numbers are the only
+place a reader can see the size of the suite without building it. Nothing held
+them: `host_test` sat at "49 checks" in the README for a while after it had
+become 50, and it was found by reading a run rather than by any check. The
+root `README.md` quotes the same `host_test` figure in its own words ("lists all
+80 parameters: 50 checks, 0 failures"), so it is held to the same log: a number
+stated twice rots in whichever place is not being watched.
+
+This compares each sentence with the tail of the log that test writes:
+
+    python3 native/Tools/readme_counts.py chain.log preset.log host.log selftest.log
+    python3 native/Tools/readme_counts.py --root . /tmp/a.log /tmp/b.log /tmp/c.log /tmp/d.log
+
+A sentence that has disappeared is a failure too, for the same reason the option
+table's is: a number nothing repeats is a number that can drift back. A log that
+reports failures fails the check as well — the README says every suite is clean,
+so the tool refuses to certify a run that was not.
+
+The suites are a list of what is watched, and a list can be out of date. So both
+READMEs are swept afterwards for any other count of checks, failures, tests or
+assertions that no suite sentence accounts for, and each one is a failure: a
+number nobody holds is exactly the kind that rots. Counts inside fenced blocks are
+left alone — those are transcripts of what a tool printed, not claims about this
+build. The panel's self-test is covered like the rest: `tools/selftest_check.py`
+runs `runDSPChecks` in headless Chrome and writes the `N checks, M failures` line
+this tool reads, so the figure in the README is one that a run produced.
+
+"""
+import pathlib
+import re
+import sys
+
+# Each entry: which README states it, the wording, and where the truth comes
+# from — a test's log, or a count of matches in a source file for a number no log
+# prints (the panel's self-test reports its checks in the browser, not to a file).
+# `unit` is what a single-number sentence is counting: `preset_test` prints
+# failures only, so its sentence carries one number and means failures.
+SUITES = (
+    {
+        "name": "chain_test",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"`build/chain_test`: \*\*(\d+) checks, (\d+) failures\*\*"),
+        "log": "chain",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "failures",
+    },
+    {
+        "name": "preset_test",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"`build/preset_test_artefacts/Release/preset_test`: "
+                               r"\*\*(\d+) failures\*\*"),
+        "log": "preset",
+        "counts": re.compile(r"^(\d+) failures", re.MULTILINE),
+        "unit": "failures",
+    },
+    {
+        "name": "host_test",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"`host_test`: \*\*(\d+) checks, (\d+) failures\*\*"),
+        "log": "host",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "failures",
+    },
+    {
+        # the root README says the same thing in its own words, on one line that
+        # wraps after the figure: the whole sentence, not the number, is the anchor
+        "name": "host_test",
+        "readme": "README.md",
+        # the parameter count is not the anchor: it moves whenever a band or a
+        # crossover is added, and anchoring on it made a correct README look like
+        # a sentence that had gone missing. The checks figure is what is held.
+        "sentence": re.compile(r"lists all \d+ parameters: (\d+)\s+checks, (\d+) failures"),
+        "log": "host",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "failures",
+    },
+    {
+        # the panel's self-test, run in a headless browser by
+        # tools/selftest_check.py: it reports how many checks it made and how many
+        # failed, and the README states the first of those
+        "name": "panel self-test",
+        "readme": "README.md",
+        "sentence": re.compile(r"measures (\d+) checks"),
+        "log": "selftest",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "checks",
+    },
+)
+
+# Any other sentence reporting how much a test found is a number nothing holds,
+# which is how the "49" survived. These are the shapes a count takes in prose;
+# fenced blocks are exempt, because they are transcripts of output (the editor
+# reader's own `# 10 of 10 checks passed` is one), not claims about this build.
+COUNT = re.compile(r"\b(\d+)\s+(checks?|failures?|tests?|assertions?)\b")
+FENCE = re.compile(r"^```[^\n]*\n.*?^```", re.MULTILINE | re.DOTALL)
+
+def describe(counts, unit="failures"):
+    """A count pair the way the README words it."""
+    if len(counts) == 2:
+        return "%d checks, %d failures" % counts
+    return "%d %s" % (counts[0], unit)
+
+
+def read_tail(path, pattern):
+    """The counts a log reports: its last matching line, not its first.
+
+    `host_test` prints one summary per bundle plus a combined one, so the line
+    that counts is the last one it wrote.
+    """
+    text = pathlib.Path(path).read_text(errors="replace")
+    found = list(pattern.finditer(text))
+    if not found:
+        return None
+    return tuple(int(group) for group in found[-1].groups())
+
+
+def uncovered(text, covered):
+    """The test counts this file states that no suite sentence accounts for.
+
+    A count inside a fenced block is a transcript of what a tool printed, not a
+    claim about this build, so it is left alone. Everything else is a number
+    somebody has to keep true, and a number nobody checks is the one that rots.
+    """
+    fenced = [match.span() for match in FENCE.finditer(text)]
+    found = []
+    seen = set()
+    for match in COUNT.finditer(text):
+        start, stop = match.span()
+        if any(low <= start and stop <= high for low, high in covered):
+            continue
+        if any(low <= start and stop <= high for low, high in fenced):
+            continue
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", stop)
+        line = " ".join(text[line_start:line_end if line_end >= 0 else len(text)].split())
+        if len(line) > 96:
+            line = line[:93].rstrip() + "…"
+        if line in seen:
+            continue
+        seen.add(line)
+        found.append('"%s"' % line)
+    return found
+
+
+def main(argv):
+    rest = list(argv[1:])
+    # the READMEs are the ones this repository ships, so they are addressed from
+    # the repository root rather than guessed from the log paths
+    root = pathlib.Path(__file__).resolve().parents[2]
+    usage = "usage: readme_counts.py [--root DIR] chain.log preset.log host.log\n"
+    if "--root" in rest:
+        at = rest.index("--root")
+        if at + 1 >= len(rest):
+            sys.stderr.write(usage)
+            return 2
+        root = pathlib.Path(rest[at + 1])
+        del rest[at:at + 2]
+    if len(rest) not in (3, 4):
+        sys.stderr.write(usage)
+        return 2
+    logs = dict(zip(("chain", "preset", "host", "selftest"), rest))
+
+    texts = {}
+    for suite in SUITES:
+        path = root / suite["readme"]
+        if suite["readme"] in texts:
+            continue
+        try:
+            texts[suite["readme"]] = path.read_text()
+        except OSError:
+            sys.stderr.write("readme   %s cannot be read\n" % path)
+            return 2
+
+    problems = []
+    skipped = []
+    per_file = {}
+    covered = {}
+    for suite in SUITES:
+        text = texts[suite["readme"]]
+        stated = list(suite["sentence"].finditer(text))
+        covered.setdefault(suite["readme"], []).extend(match.span() for match in stated)
+        where = "%s: %s" % (suite["readme"], suite["name"])
+        if not stated:
+            problems.append("%s: it no longer states its result, so nothing holds the "
+                            "number" % where)
+            continue
+        log_path = logs.get(suite["log"])
+        if log_path is None:
+            # not run this time (no browser to run it in): the packaging run says
+            # so in its own record, and said so before reaching this tool
+            skipped.append(suite["name"])
+            continue
+        actual = read_tail(log_path, suite["counts"])
+        if actual is None:
+            problems.append("%s: %s carries no count" % (where, log_path))
+            continue
+        if actual[-1] != 0:
+            problems.append("%s: the log reports %d failure(s); the README says none"
+                            % (where, actual[-1]))
+        for match in stated:
+            said = tuple(int(group) for group in match.groups())
+            if len(said) == len(actual):
+                want = actual
+            elif suite["unit"] == "checks":
+                want = actual[:len(said)]      # "measures 28 checks"
+            else:
+                want = actual[-len(said):]     # "0 failures"
+            if said != want:
+                problems.append("%s: the README says %s; the truth is %s"
+                                % (where, describe(said, suite["unit"]),
+                                   describe(want, suite["unit"])))
+            else:
+                per_file.setdefault(suite["readme"], []).append(
+                    "%s %s" % (suite["name"], describe(want, suite["unit"])))
+
+    # every count the suites do not account for
+    for name, text in texts.items():
+        for line in uncovered(text, covered.get(name, [])):
+            problems.append("%s: a test count nothing checks: %s" % (name, line))
+
+    if problems:
+        for line in problems:
+            sys.stderr.write("readme   %s\n" % line)
+        sys.stderr.write("readme   %d problem(s): the READMEs' test counts and the logs "
+                         "disagree\n" % len(problems))
+        return 1
+    summary = "; ".join("%s: %s" % (name, ", ".join(items)) for name, items in per_file.items())
+    if skipped:
+        summary += "; not run: %s" % ", ".join(skipped)
+    print("readme   %s — every test count the READMEs quote matches what holds it" % summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

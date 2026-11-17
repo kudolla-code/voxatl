@@ -1,0 +1,165 @@
+# Editor literals the shipped plug-ins must contain.
+#
+# Every string in Source/PluginEditor.cpp of three characters or more belongs
+# here, and Tools/editor_stamp.py `literals` proves the shipped bundle carries
+# each one. Shorter strings are ignored: "-", "C" and "." occur anywhere in a
+# binary, so finding one proves nothing about the editor.
+#
+# `Tools/editor_stamp.py audit` enforces the file's completeness, and the build
+# runs it (target editor_literal_guard): a new string in the editor fails the
+# build until it is listed, and a line whose string has left the source fails it
+# too. That is what keeps this file honest — `literals` alone can only check the
+# lines it is given, so the manifest would otherwise rot quietly.
+#
+# A literal may be in the bundle in either of two forms, and `literals` accepts
+# both. Long strings stay as data. A short string that is only ever copied into a
+# juce::String is folded by the optimiser into instruction immediates
+# (`movl $0x54415453, 0x10(%r15)` is "STAT"), so the check reads the disassembly
+# and rebuilds those immediates too.
+
+VOXATL_CAPTIONS
+sans
+AUTO-PITCH
+SPECTRUM / ANALYSER
+DE-ESSER
+ENGINE
+DYNAMIC EQ
+PITCH ROLL
+latencyMode
+low
+LOW (10.7 ms)
+normal
+NORMAL (21.3 ms)
+SMOOTH (42.7 ms)
+oversample
+engage
+xf.0
+xf.1
+xf.2
+20 Hz
+xf.
+ENGAGE INPUT TO ANALYSE
+bands.
+0 dB
+freq
+gain
+key
+scale
+LOCK LOG
+ lock
+ locks
+TIME
+NOTE
+CENTS
+INTERVAL
+no targets yet: the log fills as the chain settles on notes
+faceSelect
+zoomIn
+zoomOut
+zoomReset
+VoxAtl
+settings
+Application Support
+VOXATL_EDITOR_SETTINGS
+editorWidth
+editor.log
+  tick 
+alive 
+closed after 
+copyLog
+eqCurve
+copied 
+ line(s) to the clipboard
+COPIED
+LOG
+Copy the last eight lines of the size log
+VoxAtl 
+  AU Vx01 VxAt  
+screen 
+ usable of 
+, scale 
+screen unknown
+window 
+--- last 
+ log line(s) ---
+log 
+log empty
+  matches this build
+  STALE: not from this build
+s  tick 
+  editor 
+editor 
+  window 
+  fits 
+none
+ at 
+%Y-%m-%d %H:%M:%S
+BAND 
+bypass
+LIM
+limiter
+pitchOn
+formantOn
+KEEP
+strength
+STRENGTH
+retuneMs
+RETUNE
+formantSemis
+FORMANT
+KEY
+SCALE
+LATENCY
+deessListen
+LISTEN
+deessOn
+deessFreq
+FREQ
+deessThr
+THRESH
+deessRange
+RANGE
+mbOn
+solo
+mix
+inGain
+outGain
+SOLO
+MIX
+OUT
+Load a VoxAtl preset (JSON)
+*.json
+VoxAtl preset
+Save the current panel as a VoxAtl preset
+VoxAtl-preset.json
+VOXATL
+·
+VOCAL SUITE
+PITCH 
+ DE-ESS 
+ DYNAMIC EQ 
+HIGH
+HI-MID
+LO-MID
+LOW
+TARGET
+BITE
+ Hz
+%H:%M:%S
+ st
+ kHz
+--- kHz
+x OS
+ ms
+LIVE
+IDLE
+chain running
+no signal
+—
+ LUFS-S
+PK 
+ / 
+LIM 
+ formant 
+ st 
+ 12 s window

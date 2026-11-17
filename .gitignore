@@ -1,0 +1,18 @@
+# Build output. Both scripts treat these as disposable — build-dmg.sh deletes and
+# rebuilds them, and the CI job's clean build starts by removing them — so they
+# are never part of the tree a commit describes. native/build* covers the
+# alternate trees too: build-nolto and build-legacy are output of the same kind.
+native/build*/
+dist/
+
+# JUCE is fetched, not vendored: native/README.md clones a pinned release into this
+# path. A repository must not swallow that checkout, and a clone must not try to
+# track a nested repository.
+native/third_party/JUCE/
+
+# Local scratch: screenshots taken while checking the panel, and the desktop app's
+# own project marker.
+.host-check/
+.freebuff/
+
+.DS_Store

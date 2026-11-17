@@ -1,0 +1,1341 @@
+# VoxAtl — native AU / VST3
+
+The browser panel's vocal chain, ported to C++ behind a JUCE plugin. `FORMATS
+AU VST3` builds both from these same sources: the AU is what Logic, GarageBand,
+Reaper, Live and Studio One load on macOS; the VST3 is what any host on macOS,
+Windows or Linux loads. Windows and Linux build from this tree with their own
+toolchain — nothing here is macOS-specific except the CMake output location.
+
+The audio is the same chain the panel runs, stage for stage: input trim, dry
+delay, NSDF pitch detection, scale-snapping tuner, granular shifter, split-band
+de-esser, STFT formant warp, four static bells, oversampled 4-band compressor
+with two floating bands, safety reset, bypass/mix, output trim, limiter, and a
+K-weighted LUFS readout.
+
+## Build
+
+JUCE is not vendored in git; fetch it once next to this file:
+
+```sh
+git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE third_party/JUCE
+```
+
+Then, from `native/`:
+
+```sh
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target VoxAtl_All -j 8
+```
+
+Products land in `build/VoxAtl_artefacts/Release/`; the build ad-hoc signs both
+bundles, because macOS 14 refuses to list an unsigned Audio Unit with its
+registrar (which is how `auval` and every host look for it):
+
+```
+AU/VoxAtl.component
+VST3/VoxAtl.vst3
+```
+
+Both carry the app's icon: `Tools/bundle_icon.py` copies `dist/icon/VoxAtl.icns`
+into `Contents/Resources` and names it in `CFBundleIconFile`, before the ad-hoc
+signing the build does, so Finder and hosts that read a bundle's icon show the
+mark rather than a blank page.
+
+Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
+minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
+target after it loses to the cache entry CMake has already made, which is how the
+bundles once shipped claiming macOS 14.0 — and `tools/build-dmg.sh` reads them back
+out of the Mach-O headers before it makes an image. For Intel Macs on 10.11–11,
+`bash tools/build-legacy.sh` builds the same sources for macOS 10.11, the oldest
+JUCE 8 will compile for; nothing here can produce a Snow Leopard (10.6) build,
+because JUCE 8 refuses it outright and the tree is C++17.
+
+Install them where the host looks:
+
+```sh
+cp -R build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3 ~/Library/Audio/Plug-Ins/VST3/
+cp -R build/VoxAtl_artefacts/Release/AU/VoxAtl.component ~/Library/Audio/Plug-Ins/Components/
+killall -9 AudioComponentRegistrar     # makes a host re-scan the AU
+
+# …or let the installer the disk image ships do the same thing, with the checks:
+tools/install-plugins.sh dist/plugins
+```
+
+That copy is only for the hand-build loop above. `tools/build-dmg.sh` installs the
+bundles it has just checked into the same two folders as its last step, so a
+packaged build needs no manual copy.
+
+The plugin reports its own latency (`shifter grain + 1 + formant stage`), so the
+host can compensate. With the default NORMAL latency mode and formant
+preservation on, that is 2049 samples at 48 kHz.
+
+### Proving a build came from these sources
+
+The plug-in links `juce_recommended_lto_flags`, so it compiles with `-O3 -flto`:
+`CMakeFiles/VoxAtl.dir/Source/PluginEditor.cpp.o` is LLVM bitcode, an object with
+no string table to search, while the same file compiled for the preview targets
+(no LTO) is a normal Mach-O object full of literals. Comparing the two proves
+nothing about whether the plug-in is current.
+
+The build bakes the editor sources' SHA-256 into the editor instead
+(`Tools/editor_stamp.py` writes `build/generated/EditorStamp.h`, which the editor
+publishes as its component ID), so a bundle can be checked against the sources on
+disk — sixty-four hex characters survive the optimiser where short literals may
+not:
+
+```sh
+python3 native/Tools/editor_stamp.py print     # the hash these sources have
+python3 native/Tools/editor_stamp.py check dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+```
+
+`tools/build-dmg.sh` runs that check on every image it writes and fails the run if
+a bundle does not contain the hash the sources have now. It then checks the
+editor's UI text for the same reason: `Tests/editor_literals.txt` lists the
+strings the editor must ship, so a bundle carrying the right hash but some other
+editor fails too.
+
+```sh
+python3 native/Tools/editor_stamp.py literals dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+```
+
+A string can be in a bundle in either of two forms, and the check accepts both.
+Long strings stay as data and a byte search finds them. A short literal that is
+only copied into a `juce::String` (`"SCALE"`, `"STATE"`) is folded by the optimiser
+into instruction immediates — `movl $0x54415453, 0x10(%r15)` spells `STAT` — so
+when the data search misses, `literals` reads the disassembly with `otool -tV` and
+rebuilds those immediates in address order, then looks for the text there:
+
+```
+literals dist/plugins/VoxAtl.component  all 71 present, 9 of them folded into immediates
+```
+
+Nine of the editor's strings ship only in that folded form, which is why they are
+worth checking rather than excusing: the guard used to record them as
+"not verifiable", and a bundle that had lost one of them would have passed. Those
+nine are named in the output rather than counted, so the list that no byte search
+can confirm is readable without finding it again by hand:
+
+```
+literals dist/plugins/VoxAtl.component  all 71 present, 9 of them folded into immediates
+folded   dist/plugins/VoxAtl.component  9 of 71 literals have no bytes in the data
+         section; they are only provable as instruction immediates:
+           *.json
+           LISTEN
+           OVERSAMPLE
+           RANGE
+           RETUNE
+           SCALE
+           STATE
+           THRESH
+           VOXATL_HEADER
+```
+
+That state is recorded in `Tests/editor_folded.txt`, and a bundle that folds a
+different set fails rather than quietly changing shape: a tenth string moved into
+immediates by a compiler change, or one moved back into the data section, is
+reported as `NEWLY FOLDED` or `UNFOLDED` and stops the run until someone looks and
+records it with `audit --update <bundles>`. The record is the only place the nine
+are written down, so it is also the thing to read when the question is "which of
+these can no bytes confirm".
+
+`audit` gives the same list, and is the one to reach for when the question is
+specifically which strings are immediates rather than whether the bundle is
+intact — it takes the bundles optionally, since its source-to-manifest comparison
+needs none of them:
+
+```sh
+python3 native/Tools/editor_stamp.py audit dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+```
+
+The reader does not assume one shape, and it does not read `otool`'s listing
+either: `otool -tV` is a text format whose columns and operand syntax have moved
+between Xcode releases, and a pattern that quietly stopped matching would turn
+every folded literal into a false miss. The section is read out of the Mach-O
+file instead — `LC_SEGMENT_64` gives the address and file range of
+`__TEXT,__text`, `LC_FUNCTION_STARTS` gives the function boundaries — and the
+bytes there are decoded as x86-64, which is also about twice as fast (about 2.6 s
+instead of 5.9 s per bundle).
+
+It walks that code as a small machine:
+an immediate stored straight into the object joins the stream once, a register is
+tracked through moves, shifts, ors and xors so a value built from pieces comes out
+intact when it is finally stored, and a RIP-relative operand is resolved through
+the Mach-O segments to the constant-pool bytes it points at (pool padding trimmed,
+so a string split across two entries still reads as one). The shipping build only
+happens to use the first of those, so `selftest` holds a fixture per shape and the
+`editor_literal_guard` build target runs it:
+
+```sh
+python3 native/Tools/editor_stamp.py selftest
+# ok    decoded: bytes assembled with a shift and an or, then moved through SSE
+# 10 of 10 checks passed
+```
+
+The fixtures come in both forms: the four shapes as a listing, and the same four
+as instruction bytes the decoder has to walk. `crosscheck` runs the decoder and
+the old listing reader over a built bundle and requires them to reach the same
+verdict for every literal, and `tools/build-dmg.sh` runs it on both bundles as
+part of packaging, so a decoder that drifts cannot take a literal quietly with it
+— byte equality is not the standard, since jump tables inside `__text` are
+resynchronised differently, but a literal the listing finds and the decoder does
+not would be a bug in the decoder:
+
+```sh
+python3 native/Tools/editor_stamp.py crosscheck dist/plugins/VoxAtl.component
+# agree    dist/plugins/VoxAtl.component  71 literals, 9 folded, decoder and listing alike
+```
+
+Both readers live in that one tool, and the packaging step stamps its verdict in
+`dist/.crosscheck` with the same three-file key the folded scan uses — the tool,
+`Tests/editor_folded.txt` and the editor sources, through `source_hash()`. Both
+readers are also held to the same rule about the bundles themselves: a bundle that
+does not carry this tree's `VOXATL_EDITOR_SHA` is reported `STALE` and fails the
+run, because it was compiled from other editor sources and cannot speak for the
+current one. The build guard skips such a bundle (it reads `dist/` before anything
+is packaged); packaging, which is about to ship it, refuses instead. Either way
+neither side certifies it — and the skip itself checks the same thing, so an older
+`dist/plugins` copied back in while no source moved is examined rather than passed
+over by a stamp that only remembers the readers. That is
+the point of sharing it: the build guard and the packaging mean the same thing by
+"the reader has changed", so neither can skip a crosscheck the other would have
+wanted, and the two stamps hold the same bytes. An unchanged key skips the run
+(it takes about 20 s on this Mac); `rm dist/.crosscheck` forces it back, while
+touching a file does not change its hash and so does not. A regenerated bundle
+does not force it either — the two readers are compared against each other on the
+same file, so the verdict only moves when one of them changes. If the editor's
+code changes shape enough that a decoder bug could hide in new byte patterns,
+delete the stamp with the rebuild.
+
+The manifest records the text the editor draws, not the spelling the compiler
+sees, so the audit decodes C++ escapes before comparing: the source's
+`"\xe2\x80\x94"` is listed as a plain — and searched for as the three raw bytes it
+becomes. A length rule about characters would let a one-character literal like
+that slip past, so "three characters or more" counts the source spelling.
+
+That leaves the manifest itself free to rot, since `literals` can only check the
+lines it is handed. Every string in `PluginEditor.cpp` of three characters or more
+therefore has to be listed one way or the other, and the build enforces it:
+
+```sh
+python3 native/Tools/editor_stamp.py audit
+# audit    PluginEditor.cpp  71 literals, all accounted for
+```
+
+`audit` fails on a literal the source has and the manifest lacks (`UNTRACKED`) and
+on a line whose string has left the source (`STALE`). The `editor_literal_guard`
+CMake target runs it on every plug-in build, so a new string fails the build until
+it is recorded and a deleted one cannot linger. That target also points `audit` at
+`dist/plugins` with `--if-present`, so once bundles have been packaged the folded
+record is checked on an ordinary build as well; before the first packaging run the
+guard prints `absent` and carries on.
+
+Folding both bundles costs about 6 s, so the guard does not repeat work it has
+already done, by two rules that cover different cases:
+
+- **`--stamp`** (in `build/editor_folded.stamp`) records the sha256 of the three
+  things the scan depends on — the tool, `Tests/editor_folded.txt` and the editor
+  sources (`source_hash()`, so both `PluginEditor.cpp` and `.h` count). When all
+  three are unchanged since a scan that passed, the scan is skipped and the guard
+  says so. An ordinary build then costs about 1 s. The stamp is written only
+  after a run that actually scanned a bundle and passed, so it can never claim a
+  proof that did not happen.
+- **`--skip-stale`** covers the case the stamp cannot: a bundle compiled from
+  *other* editor sources was folded from other text, so it is dropped with
+  `stale` instead of being scanned. The bundle answers this itself — the build
+  bakes `VOXATL_EDITOR_SHA` into the editor, and the guard checks whether the
+  bundle carries the hash of the sources in this tree right now — rather than
+  comparing timestamps, which said `stale` after a `touch` and could not tell a
+  re-copied old bundle from a fresh one. The record is deliberately *not* part of
+  this rule: a newer record is an assertion about the bundle, so the bundle is
+  exactly what should be checked against it, and skipping there would skip the
+  edit itself.
+
+`rm native/build/editor_folded.stamp` forces the scan back, and so does any edit
+to the record, the tool or the editor source. Strings shorter than three characters are ignored: `"-"`, `"C"` and `"."`
+occur anywhere in a binary, so finding one would prove nothing about the editor.
+
+`-DVOXATL_NO_LTO=ON`, in its own build directory, builds the same Release
+plug-in without link-time optimisation. Nothing shipped uses it: it exists so the
+strings the shipping build folds into machine-code immediates can be seen as data,
+which is how the `!` entries in `Tests/editor_literals.txt` were confirmed to be
+folded rather than missing:
+
+```sh
+cd native && python3 -m cmake -B build-nolto -S . -DCMAKE_BUILD_TYPE=Release -DVOXATL_NO_LTO=ON
+python3 -m cmake --build build-nolto --target VoxAtl_AU VoxAtl_VST3 -j 8
+```
+
+Its AU is 8.4 MB against the shipping 4.6 MB, and every literal that the shipping
+build lacks is present there.
+
+## Tests
+
+The DSP core has no JUCE dependency, so it compiles on its own:
+
+```sh
+cmake --build build --target chain_test && ./build/chain_test
+cmake --build build --target preset_test && ./build/preset_test_artefacts/Release/preset_test
+cmake --build build --target host_test && \
+  ./build/host_test_artefacts/Release/host_test ../dist/plugins/VoxAtl.component ../dist/plugins/VoxAtl.vst3
+cmake --build build --target editor_snapshot && \
+  ./build/editor_snapshot_artefacts/Release/editor_snapshot /tmp/voxatl-shots
+```
+
+`host_test` is a small host: it loads both bundles through JUCE's AudioUnit and
+VST3 formats (the same path a DAW takes), instantiates them, renders a 440 Hz
+tone, checks the latency they report, flips `bypass` by parameter, and prints
+every parameter with its host identity, name, current text, normalised value and
+step count.
+
+It then compares the two formats' parameter sets. They are not presented in the
+same order — the AU gives a parameter the hash of its ID string as its address
+(`juce_audio_plugin_client_AU_1.mm`: `AudioUnitParameterID paramHash =
+juceParamID.hashCode()`) and lists them in that order, while VST3 keeps the ID
+string — so order is not an invariant, but the names and step counts are: both
+expose the same 80 and the check fails if one drifts. The test also checks that
+every AU address really is the hash of its parameter ID, which is what keeps a
+saved automation lane attached to its control: the address follows the ID, not
+the position in the list, so adding or reordering parameters cannot renumber the
+ones a session already stores. The VST3 wrapper adds a `Bypass` of its own beside
+the plug-in's, which is the single entry the two do not share (80 rows against
+81).
+
+`editor_snapshot` renders the editor offscreen — no window, no host — writes one
+PNG per band face and audits the result mechanically: every child must sit inside
+its parent, no two controls may overlap, label and toggle text must fit its box,
+a slider needs room for its rotary above its value box, and no control may cross
+a section plate. It is the check that keeps the layout honest without a DAW.
+
+`plugin_editor_capture` is the one check that looks at the *shipped* editor rather
+than at our sources: it loads a built AU or VST3 through JUCE's host formats,
+opens the plug-in's own editor in a real window and captures it with AppKit.
+`Component::createComponentSnapshot` cannot do this — a hosted plug-in draws into
+a native view that JUCE does not own, so a snapshot of the JUCE component returns
+a flat rectangle — which is why this captures the window's content view instead.
+
+```sh
+native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/Contents/MacOS/plugin_editor_capture \
+    ~/Library/Audio/Plug-Ins/Components/VoxAtl.component dist/editor-snapshots/au-editor-live.png
+```
+
+The two live captures in `dist/editor-snapshots/` (`au-editor-live.png`,
+`vst3-editor-live.png`) came from the installed bundles and are byte-identical to
+each other, so the two formats really do paint the same editor.
+
+`chain_test` drives the chain with generated signals and reads its telemetry
+back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto A4 by the
+tuner, bypass equal to the input delayed by the reported latency (sample for
+sample), de-esser gain reduction and its sibilance readout, the limiter ceiling,
+band and floating-band compression, all three oversampling settings, silence,
+and a silent right channel.
+
+`preset_test` is the "presets survive" check: it loads a preset in the browser
+panel's saved shape, asserts every host parameter holds that value in the
+panel's units, exports it again and loads that too.
+
+## The parameter contract
+
+Host parameter IDs are the panel's own key paths, so one preset format serves
+both and nothing is rescaled:
+
+| Host ID | Range | Unit |
+|---|---|---|
+| `pitchOn`, `formantOn`, `deessOn`, `deessListen`, `mbOn`, `bypass`, `limiter` | 0/1 | — |
+| `key` | 0–11 | pitch class, C = 0 |
+| `scale` | choice | major, minor, chromatic, dorian, mixolydian, harmonic minor, penta major, penta minor |
+| `strength` | 0–1 | 1 = 100 % |
+| `retuneMs` | 0.35–200 (log) | ms |
+| `formantSemis` | −12–12, 0.1 step | semitones |
+| `latencyMode` | choice | low · normal · high |
+| `deessFreq` | 2500–12000 (log) | Hz |
+| `deessThr` | −60–0 | dB |
+| `deessRange` | 0–24 | dB |
+| `solo` | −1–3 | −1 = off |
+| `xf.0` `xf.1` `xf.2` | 40–16000 (log) | Hz |
+| `bands.0…5.{freq,q,gain,thr,ratio,atk,rel,makeup,on}` | 20–20000 Hz (log), Q 0.3–6, ±18 dB, −60–0 dB, 1–20, 0.1–120 ms, 5–1200 ms, −12–18 dB | the six compressor bands, one per split |
+| `xf.0…4` | 40–16000 Hz (log) | the five LR4 crossovers that split them |
+| `oversample` | choice | 1× · 2× · 4× |
+| `inGain`, `outGain` | ±24 | dB |
+| `mix` | 0–100 | % |
+
+`mask` is derived from `key` + `scale` and is deliberately not a parameter.
+`cueOn`, `cue` and `monitor` belong to the panel's on-screen monitoring aids,
+not the audio, and are ignored on import.
+
+### What a host can type into a parameter
+
+Hosts differ in what they let you type into a control — a nice name, a bare
+number, a number with its unit — so every parameter reads text and not only a
+number. Everywhere: the text is trimmed, names are matched without case, and a
+number is clamped to the parameter's range.
+
+The words quoted below are checked, not remembered: `readme_options_guard` reads
+this table as well as the one that follows, and holds every example to
+`Tests/param_ids.txt` — an option name has to be an entry of the parameters its
+row names, a unit one of the contract's units, a switch word one the switch
+parameters read. Rename `minor` in the plug-in and the build fails naming this
+row, instead of leaving a page that tells a host operator to type a word the
+plug-in falls back from.
+
+| Parameter | Typed text it accepts |
+|---|---|
+| `scale`, `latencyMode`, `oversample` | the option's own name — `minor`, `NORMAL`, `4x`; `latencyMode`'s `high` is what the panel calls SMOOTH — or a plain **zero-based index** (`2`) for a host that shows a number field. The index is clamped, so `99` is the last entry |
+| `key` | a note name (`C`, `C#`, `B`), or the number `0`–`11` |
+| `solo` | `off`, `B1`, `B2`, `B3`, `B4`, `B5`, `B6`, or the number `-1`–`5` |
+| every continuous parameter | the number, and the unit after it if you type one — `-34 dB`, `12 ms`, `0.5` all read as the number in front. A number is recognised by what the text starts with, so `twelve` is not one |
+| every on/off parameter | `on`, `off`, `yes`, `no`, `true`, `false` |
+
+### Every option, in order
+
+The exact spelling each option parameter accepts, and the index that spelling
+stands for. These lists are the `options` column of `Tests/param_ids.txt` — the
+same column `param_id_guard` holds the shipped plug-ins to on every build — and
+they are **checked against it on every build** by `Tools/readme_options.py`
+(`readme_options_guard`): it fails when a row names a parameter or a word the
+contract does not have, when an entry is reordered or dropped, and when an option
+parameter in the contract is missing from this table. The examples quoted in
+**What a host can type into a parameter** are read the same way — `minor`, `4x`,
+`B2`, `-34 dB`, `yes` — so the worked table a reader actually works from cannot
+drift from the list either. So a rename reaches the documentation as a failed
+build rather than as a page that tells you to type `miner` for `minor`.
+
+| Parameter | Options, in index order |
+|---|---|
+| `scale` | 0 `major` · 1 `minor` · 2 `chromatic` · 3 `dorian` · 4 `mixolydian` · 5 `harmonic minor` · 6 `penta major` · 7 `penta minor` |
+| `latencyMode` | 0 `low` · 1 `normal` · 2 `high` — what the panel calls SMOOTH |
+| `oversample` | 0 `1x` · 1 `2x` · 2 `4x` |
+| `key` | 0 `C` · 1 `C#` · 2 `D` · 3 `D#` · 4 `E` · 5 `F` · 6 `F#` · 7 `G` · 8 `G#` · 9 `A` · 10 `A#` · 11 `B` |
+| `solo` | −1 `off` · 0 `B1` · 1 `B2` · 2 `B3` · 3 `B4` · 4 `B5` · 5 `B6` |
+| `pitchOn`, `formantOn`, `deessOn`, `deessListen`, `mbOn`, `bypass`, `limiter`, `bands.0…5.on` | 0 `Off` · 1 `On` — the host's two words; the field also takes `yes`/`no` and `true`/`false` |
+
+Case does not matter (`NORMAL`, `4X`), neither does space around the text, and the
+number in front of each option is what a host's number field sends.
+
+An option name that names none of them is **reported, not silently replaced**.
+The text still falls to the first entry — that is what a host's own parser does
+and changing it would move a value nobody asked to move — but the plugin says so,
+once per distinct line so a host polling a parameter cannot fill a log with one
+typo:
+
+```
+VoxAtl: scale: "miner" is not an option; using "major"
+```
+
+The line names the parameter, the text and the entry it used instead. A preset
+carrying a mistyped option name loads anyway, and the warning comes back with it:
+the editor shows `applied 3 parameter(s); unknown option: scale="miner",
+oversample="8x" (kept the first entry)` in its alert, so the typo is visible
+where it was written rather than only in the sound.
+
+Text that matches nothing is not rejected and does not leave the parameter where
+it was: an option takes its **first entry**, a switch goes **off**, and a number
+takes the **bottom of its range** — so a nonsense label on `key` gives C, on
+`solo` it gives off, on `formantSemis` −12 st, and on `deessThr` −60 dB rather
+than 0 dB, which is that parameter's *loudest* end. The minimum is deliberate: a
+typo should land where a fresh parameter starts, never in the middle of a range
+where it can sound like a real setting. That said, a host's text field has no way
+to report a refused string, so a misspelt name still lands silently — the host's
+own read-out is where to check what was actually taken. `Tests/preset_test.cpp` pins each of those rules, including
+`2` on `scale`, ` 1 ` on `latencyMode`, `-34 dB` on `deessThr`, and `banana` on
+an option, a switch, `key`, `solo`, `formantSemis` and `deessThr`, so the table
+above is checked rather than assumed.
+
+LOAD PRESET / SAVE PRESET in the editor read and write exactly the JSON the web
+panel stores in `localStorage` under `voxatl.preset.user`, so a preset dialled in
+on the web panel opens in the plugin and back.
+
+### The parameters are a contract
+
+`Tests/param_ids.txt` records the whole parameter contract the plug-in ships, one
+`id<TAB>host name<TAB>min<TAB>max<TAB>unit<TAB>options` row per parameter (80 rows).
+`param_id_guard` checks the table against it on every build, and `VoxAtl_All`
+depends on that target, so building the plug-ins fails instead of shipping a
+rename, or a range or unit that moves under saved sessions:
+
+```
+parameters: 80 shipped, 0 new, none renamed, ranges and units unchanged
+```
+
+A missing ID is fatal because AU automation is keyed by a hash of the ID
+(`juce_AU_1.mm`), so renaming one moves its address and orphans every saved lane
+for it. Adding a parameter is safe — it cannot shift the others — so new IDs are
+reported rather than refused.
+
+An option list is the third part of the same promise, and it is recorded in the
+same manifest column: a choice stores its index, so renaming `chromatic` leaves
+every saved setting pointing at a word that now means something else — and the
+host shows no warning, because the number did not change.
+
+A range or a unit is a contract for the same reason: hosts store the plain value,
+not a normalised one, so narrowing `deessThr` from −60–0 dB would leave saved
+sessions asking for a value the parameter no longer has — the host clamps it
+without saying anything — and widening rescales what the stored number means.
+The browser preset bridge reads these same bounds, so a recalled preset changes
+with them. A moved range or unit prints both sides and fails the build:
+
+```
+range or unit changed for parameters that have shipped:
+  deessThr           -60..0 dB        -> -60..-6 dB
+```
+
+`tools/build-dmg.sh` additionally checks the image itself, which `param_ids`
+cannot: that checker is compiled from `ChainParams.h`, so it can never say what a
+bundle sitting in `dist/` contains. `host_test --ranges` loads the built bundles
+the way a host does and prints the text at the bottom and top of every
+parameter's range, and `Tools/param_ranges.py` compares that against the same
+manifest:
+
+```sh
+native/build/host_test_artefacts/Release/host_test --ranges \
+    dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/params.tsv
+python3 native/Tools/param_ranges.py native/Tests/param_ids.txt /tmp/params.tsv \
+    dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+```
+
+```
+ranges AudioUnit: 62 continuous and 18 option parameters compared
+ranges VST3: 62 continuous and 18 option parameters compared
+```
+
+The bundles are named too, and held to the same rule the literal guard and the
+decoder crosscheck use (`editor_stamp.bundle_carries_source_hash`): a bundle that
+does not carry this tree's `VOXATL_EDITOR_SHA` was compiled from other editor
+sources, so the ranges read out of it say nothing about the source in front of you.
+It is reported `STALE` and the run stops before the counts are printed — otherwise
+a leftover `dist/plugins` from an earlier build could be certified against a tree
+that had since moved, which is the one thing this check exists to rule out.
+
+The dump is guarded where it is produced, too. `host_test` takes the editor stamp
+from the build it is compiled in, so `--ranges` can compare a bundle's hash with
+this tree's before it prints a single row: a stale bundle is reported `STALE`, a
+stale one among fresh ones refuses the whole run, and the exit status is 1 either
+way — half a dump is indistinguishable from a good one to whoever reads the file.
+A dump taken by hand therefore promises exactly what one taken by
+`tools/build-dmg.sh` does, and passing the bundles to `param_ranges.py` stays as
+the second gate for a dump produced by an older `host_test`.
+
+A discrete parameter is checked by its option list instead of its bounds, since
+its endpoints are names ("Off", "C#", "1x") and its numbers say nothing: the dump
+samples each parameter at two resolutions and a list that comes out the same both
+times is the option list (`getNumSteps()` cannot be trusted — the AU wrapper
+reports two intervals for a two-way switch). A label that moves fails the build
+just as a range does; a saved session, an automation lane and a preset all store
+the *index*, so the same index showing a different word is silent. One convention
+is handled rather than reported: a percent parameter stores 0..1 while the host
+prints 0..100 %, so an endpoint matches at either scale.
+
+To record additions, or to accept an intentional break, rewrite the manifest
+deliberately:
+
+```sh
+native/build/param_ids native/Tests/param_ids.txt --update
+```
+
+Check it through the build rather than by hand right after editing
+`ChainParams.h`: the checker carries the table it was compiled with, and CMake
+rebuilds it as the guard's dependency.
+
+## Where the port differs on purpose
+
+- **Pitch detector lag buffer.** The worklet allocates 520 lag entries but can
+  index up to `window − 2` (1022) at high sample rates, so above ~64 kHz its
+  lags beyond 519 were silently dropped and it could not track below ~92 Hz at
+  96 kHz. The native detector sizes the buffer for the whole window.
+- **Coefficient stamps** also record the filter *type*, not just f / sr / q, so
+  one object can be reused for a different section without stale coefficients.
+- Everything else — window lengths, envelope times, the 0.45 confidence gate,
+  the 7-hop unvoiced hold, the 0.12-semitone hysteresis, the 0.891 limiter
+  ceiling, the 0.85 decays on inactive bands, the mean-of-two-spectra envelope
+  — is carried over unchanged.
+
+## Not included
+
+- No preset *bank file* beyond the host's own save/load: the eight factory
+  presets live in `Source/FactoryPresets.h` and reach hosts through the program
+  API described above, not as a bundled bank. The panel's LOAD PRESET still
+  takes a JSON object exported from it.
+- No AAX, AUv3, VST2 or CLAP, and no Windows/Linux binaries here: those are
+  built from this same tree on those platforms (`cmake --build ... --target
+  VoxAtl_VST3`).
+
+## Shipping
+
+The macOS disk image (`dist/VoxAtl.dmg`, built from the repo root) carries both
+bundles in `Plug-Ins/`, next to the browser panel, with copy instructions in its
+`READ ME FIRST.txt`. The image is only ever rebuilt from `dist/plugins/`, so a
+fresh `VoxAtl_All` build has to be copied there first — the root README has the
+exact sequence.
+
+The counts under *What was verified, and what could not be* are checked too,
+against the logs the packaging run writes rather than against anyone's memory:
+`Tools/readme_counts.py`
+reads the tail of the `chain_test`, `preset_test` and `host_test` logs and compares
+it with the sentence that quotes it, failing on a number that moved, on a log that
+reports failures, and on a sentence that has disappeared — a figure nothing repeats
+can drift back. It is only as good as the run: `tools/build-dmg.sh` runs those
+three tests itself, so the logs belong to the image being built.
+
+The root `README.md` states the same `host_test` result as well, in its own words
+in the line about the minimal host, and the same run holds that sentence to the
+same log: a figure stated in two places rots in whichever one is not being
+watched. The root README's figure for the panel's own self-test is the fourth
+log: `tools/selftest_check.py` runs `runDSPChecks` in headless Chrome, because the
+answer only exists in a browser and a count of `add(` calls says nothing about
+whether the checks pass. Each sentence is addressed from the repository root, so
+the tool takes the logs only:
+
+    python3 native/Tools/readme_counts.py /tmp/voxatl-chain_test.log \
+        /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log \
+        /tmp/voxatl-selftest_panel.log
+
+## What was verified, and what could not be
+
+- The build itself: `VoxAtl_All` and every test target compile with **0 warnings
+  from this tree** under JUCE's recommended warning flags (`-Wshadow`,
+  `-Wfloat-equal`, `-Wdeprecated-declarations` …). Getting there removed four
+  real smells rather than silencing them: coefficient/parameter caches now compare
+  bitwise through `dsp/SameValue.h` instead of `==` on floats, `DeEsser::configure`
+  no longer shadows its `freq` field with a parameter, the editor's processor
+  reference is `proc` (it shadowed `AudioProcessorEditor::processor`), and two
+  dead captures / a deprecated `Font` constructor are gone.
+
+- `build/chain_test`: **40 checks, 0 failures**. Pitch detection on a 440 Hz
+  tone, a 455 Hz tone pulled 58 cents onto A4 by the tuner (residual 0.35 cents),
+  bypass equal to the input delayed by the reported latency with zero error,
+  de-esser reduction of 12 dB at 7.5 kHz with the sibilance readout inside the
+  bite band, the limiter ceiling under +12 dB input, low-band and floating-band
+  reduction on a 180 Hz tone, all three oversampling settings, silence, and a
+  silent right channel. Two of them ask how cleanly the chain works, not how
+  much it does, and both are spectra — the file carries its own FFT and a
+  Blackman-Harris window because it links no JUCE. A 10 kHz tone is driven into
+  the top band and its alias floor read at each factor: −70.7 dB below the tone
+  at 1x, −74.3 at 2x, −92.9 at 4x, each one below the one before and 4x at least
+  12 dB below 1x. And a 1 kHz tone has the threshold of its own band swept across
+  it once per block, which must leave the staircase's image at the block rate at
+  least 30 dB under the tone (−36.7 dB as it stands); the trims and the band
+  constants move per sample over 8 ms, and without that it measured −21 dB. A
+  control left held is the reference in that test: it sits at −102 dB, so the
+  figure is the automation and not the measurement.
+- `build/preset_test_artefacts/Release/preset_test`: **0 failures**. A preset in
+  the panel's saved shape loads with all 80 parameters applied (`mask` skipped as
+  derived), each value checked in the panel's units, exported back to the panel's
+  JSON, and loaded again.
+- `auval -v aufx Vx01 VxAt` on the installed component: `AU VALIDATION
+  SUCCEEDED`.
+- Both bundles ad-hoc sign and verify; the VST3 exports `GetPluginFactory` and
+  carries the standard `.vst3/Contents/{Info.plist,MacOS,Resources}` layout.
+
+- `host_test`: **73 checks, 0 failures** on both bundles. Both instantiate at
+  48 kHz / 512 frames, report 2049 samples (42.7 ms) of latency, render audible
+  finite output, list all 80 parameters, keep the same parameter identities across
+  two instantiations, and — with `bypass` written through the host — hand back the
+  input delayed by exactly the reported latency (correlation 1.0000). The VST3
+  wrapper adds two host-side parameters of its own — `Bypass` and the `Program`
+  selector — so that bundle shows 82. Each also hands the host an editor of 980x690: the host sees a wrapper
+  component around the plug-in's native view, not our JUCE child components, so
+  the panel's contents are checked by `editor_snapshot` instead.
+- `build/rt_safety_test_artefacts/Release/rt_safety_test`: **no allocation, lock
+  or file call from `processBlock`** across 256 blocks, stereo and mono, with the
+  callback demonstrably running. The test interposes `operator new`/`delete`, the
+  malloc zone libc hands memory out from, `pthread_mutex_lock`/`trylock` and
+  `open`/`openat`/`fopen`, and records a call only when it comes from the audio
+  thread inside the callback — a message-thread allocation while a block renders
+  is not the defect. It found 72 allocations and 72 frees a callback: `pullParams`
+  built `bands.3.thr` and friends as a `juce::String`, converted them for the hash
+  map, and did it for every band, every block. Those pointers are now resolved
+  once in the constructor and the callback only loads them. The harness runs
+  `--selftest` over itself first, so a green run means the hooks work rather than
+  that they were never reached. `tools/build-dmg.sh` builds the test with the rest
+  and runs it as part of the gate, so a run cannot ship a callback that allocates
+  or locks; the image's `CHECKS.txt` records the verdict and how many blocks it
+  covered.
+- `host_test --state`: **22 checks, 0 failures** — the round trip a DAW performs
+  when it saves and reopens. Both wrappers are driven through
+  `getStateInformation` and `setStateInformation`, which nothing else in this
+  tree calls: every parameter is first moved onto a value it did not start at
+  (80 of 80 on the AU, 81 of 81 on the VST3), a second instance is loaded from
+  the same blob so the comparison is against what the saved state actually
+  contains rather than against what the test wrote, and every parameter must
+  come back with both the value and the printed text that state has.
+  Non-parameter state is the program: which factory program is loaded is not a
+  parameter, so it is written beside them (a `currentProgram` attribute of the
+  `<VoxAtl>` state root, which must be there and hold the program the instance
+  was on) and read back by `setStateInformation`. The test loads a program,
+  saves, then puts the instance back on `Default` before restoring, so the byte
+  comparison below cannot pass by the program never having moved. The wrappers'
+  own `getCurrentProgram()` answers are printed rather than required — the same
+  restore returned 2 through one and -1 through the other in two runs of this
+  check — and the wrapper's VST3 `Program` parameter is left out of the
+  parameter comparison for the same reason: it is the wrapper's view, synced on
+  its own schedule, not state the plug-in writes.
+  That blob is the other half of the claim: after the restore the plug-in must
+  write back exactly the bytes it was given (4339 vs 4339 on the AU, 4775 vs
+  4775 on the VST3) — which a lost program breaks, as it did when this field was
+  first added and the attribute was read as text but never adopted: the AU and
+  VST3 both failed on equal-sized, differing blobs. Where the envelope can be
+  opened, the `<VoxAtl>` state must also carry exactly 80 `PARAM` elements and
+  no other element, so an extra element fails the run instead of passing
+  unexamined.
+  `tools/build-dmg.sh` runs it, so no image ships without it. What the AU run
+  proves is the envelope round trip, not the plug-in's own restore: the AU
+  wrapper keeps a copy of every parameter in ClassInfo and puts them back
+  itself, which is why a build with a gutted `setStateInformation` still passes
+  there and fails on the VST3 with 66 of 81 parameters off.
+- `editor_snapshot`: **0 layout problems** on both band 1 and band 6, with a
+  980x690 PNG of each. It checks containment, control overlaps, text fit, text
+  boxes inside their sliders and controls crossing a plate edge; it found the
+  two editor bugs listed under *Editor*. Text fit is measured at the widest
+  string a face can print, not only the one on screen: each face is opened the
+  way a hand opens it (by taking its node), and every parameter it shows is
+  driven through its whole range — both ends, zero, the eighths between them,
+  fractional steps and values either side of each power of ten — with the value
+  box re-measured on every distinct string it prints, 59 strings over 808
+  readings across the six band faces and the knobs that are always on screen.
+  The middle of a range matters as much as its ends: a sign and a fraction only
+  appear in between, so `100.18 ms` (67 px in a 59 px box), `-23.9 dB` (55 in 50)
+  and `-11.9 st` (51 in 50) overflowed while both ends of those ranges fit. That
+  is why the knobs now print the unit and only the decimals the parameter's step
+  needs, trailing zeros stripped, and round the value to what a four-character
+  box can hold: `-24 dB`, `200 ms`, `12 st`, `100 ms`, and `12.00 kHz` for the
+  widest frequency (98% of its box). The host's own parameter text is unchanged.
+  Rounding is display only, and the audit holds it to that: `inGain` is driven to
+  -23.9 dB through host automation, redrawn with `updateText()`, clicked and
+  dragged 6 px through `Slider`'s own mouse handlers, and read back through
+  `getCurrentValueAsText()`; the parameter must still hold -23.9 dB (-22.70 dB
+  after the drag, never the rounded -24) while the box shows `-24 dB` and the
+  host reports `-22.70 dB`. The boxes are read-only for the same reason:
+  `setTextBoxStyle`'s second argument is `isReadOnly`, and the editor was passing
+  `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
+  — so a reader could have typed the rounded `-24 dB` back into a knob holding
+  `-23.9`. Both builders and the band-face builder now pass `true`.
+- A direct AudioToolbox probe (throwaway, not in the tree) confirmed the AU
+  accepts `AudioUnitSetParameter` with `noErr` and reads the value back, which is
+  what `auval` passing implies.
+
+The headless proof, and why this Mac cannot show it:
+
+- The tests run with or without a window server, and say which. `TestGuiLayer`
+  asks CoreGraphics for a session dictionary, which a process outside a GUI
+  session does not get, and prints `gui:   no window server, starting without
+  JUCE's GUI layer`; inside one it prints `gui:   a window server is reachable,
+  JUCE's GUI layer is up`. Note what the first line can and cannot prove:
+  `VOXATL_NO_GUI_INIT=1` forces the display-less branch and `VOXATL_HEADLESS=1`
+  sets it, so on a build machine the line shows that the branch ran — not that the
+  machine has no window server. The console owner is what shows that; see below.
+- `tools/headless_proof.sh` is the CI entry point. It refuses unless nobody owns
+  the console and runs `VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install`.
+  It also measures what a packaging attempt can leave behind: before the run it
+  records /etc/ssh (kind, mode, owner, size, mtime, and a sha256 where the file is
+  readable, so a generated host key shows up by its arrival even though its 0600
+  root contents cannot be read), the launchd overrides from `launchctl
+  print-disabled` plus the disabled*.plist hashes, and the LISTEN set from
+  `netstat`; it records the same three afterwards and prints every difference. A
+  pass requires the machine to be as it was, so a changed file, override or
+  listening port fails the run whatever the packaging did, and the commands that
+  put it back are written to `…/restore.sh` and printed by
+  `bash tools/headless_proof.sh --restore`. That is the check rather than a
+  memory: turning Remote Login on for such a machine leaves host keys and a
+  `com.openssh.sshd` override behind, and a run that stopped half way left both
+  there with nothing to say so. A machine that already carries them before a run
+  is reported as the baseline — a run inherits it, and cannot catch it.
+  Exit codes: 0 packaging finished, wrote the image, passed every gate it ran and
+  left the machine unchanged; 1 a gate failed for another reason; 2 refused to
+  start; 3 stopped at the parameter-ranges gate, which is not a pass (below); 4
+  the run changed the machine, or its state could not be re-read, so nothing here
+  is a pass. Snapshots are kept under /tmp/voxatl-headless-state, one directory
+  per run, with `last` pointing at the newest. There is deliberately no override
+  for the refusal: because `VOXATL_HEADLESS=1` forces the display-less branch, a
+  desk run would otherwise report a pass it cannot support.
+- What such a machine skips, and what exit 0 therefore means. `--no-install` is
+  deliberate: `auval` validates the *installed* Audio Unit, so `build-dmg.sh`
+  skips it — and skips the host test's functional pass — when told to leave the
+  plug-ins alone. `VOXATL_HEADLESS=1` skips one more, for the same reason: the
+  "shipped parameters against the recorded ranges" step runs `host_test --ranges`,
+  which opens the AU through the system's registrar, and a session with no console
+  login has none. That step is skipped rather than left to fail, so a headless run
+  reaches the image instead of stopping half way; every gate after it runs. The
+  skip is in the record — the line under that step says so, and `CHECKS.txt`'s
+  first line counts it as skipped and names it — so the image never reads as if
+  the parameter contract had been checked on that machine. The declared half of
+  the contract — every parameter present, ids unique — is still checked by the
+  chain test, and the editor literals and the README option table are checked
+  without a registrar; what a headless run cannot check is the ranges read back
+  out of a loaded plug-in, which is exactly why the record says so.
+
+  Exit 0 therefore means: the image was written, every gate that machine can run
+  passed, and the ones it cannot run are named as skipped. It does not mean the AU
+  was ever opened, and `CHECKS.txt` says which of the two happened.
+
+  Exit 3 is kept for the case where the gate ran anyway and failed for the one
+  reason a machine can be blamed for. It needs host_test's own evidence —
+  `no plugin type in …VoxAtl.component` in the packaging log with the component
+  still in `dist/plugins` — because `build-dmg.sh`'s message is the same whatever
+  the gate failed on. A bundle `host_test` calls `STALE` or `MISSING`, or a VST3
+  it cannot read, is a normal gate failure: exit 1, and the message says which of
+  those it was. Reaching exit 3 under `VOXATL_HEADLESS=1` means the skip did not
+  take effect.
+- The whole CI job is that one command, which is the point of the script.
+  `.github/workflows/headless-proof.yml` is that job, and it does five things
+  around the command:
+
+  - names the console owner and the build's tools before anything is built, so a
+    refusal or a missing tool fails in its own words;
+  - builds clean: `native/build`, `dist/plugins` and any `dist/VoxAtl.dmg` from
+    an earlier run are deleted and every target rebuilt — a self-hosted
+    workspace survives between runs and `build-dmg.sh` only configures CMake
+    when there is no cache, so without this a stale tree could be what the proof
+    reports on — and then lists every artefact the proof reads, so a build that
+    quietly produced nothing fails there and not inside the packaging run;
+  - runs the one command and gives each of its exit codes its own annotation (3
+    is reported as a gate that should have been skipped, not as a pass);
+  - reads the finished image back: it mounts `dist/VoxAtl.dmg` and checks the
+    plug-ins inside it with `lipo -archs` and each slice's `minos`, requiring
+    `x86_64 arm64` at macOS 12 for `Plug-Ins`, and `x86_64` at 10.11 for
+    `Plug-Ins-10.11` when the tree carried `dist/legacy`. `build-dmg.sh` already
+    reads those headers for the tree it just built; this reads them from the
+    artefact as it will be downloaded;
+  - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
+    `/tmp/voxatl-headless-packaging.log` on every outcome, and the state
+    snapshots as a second artifact when the job failed. That upload is
+    `always()`, not `success()`: a run that stops at the registrar gate wrote no
+    image, and the log is exactly what explains that. Nothing stale can be
+    shipped in its place, because the clean build deleted any earlier image
+    before the run started.
+
+  It asks for the `headless` label, so a machine has to be given that label
+  deliberately. Its preflight fails on a hosted runner, because such a runner
+  auto-logs a user in, has a window server, and so the script refuses it with
+  exit 2 rather than passing on a forced line — that refusal is the check doing
+  its job, and the fix is a machine with no console login, not a flag.
+
+  What a green run needs is the paragraph above: a machine with no console login,
+  which is what the `headless` label promises. The job then ends at exit 0 with an
+  image, the header check reads it back, and the image and the log arrive as one
+  artifact. A run that ends at 3 is red on purpose: it means the ranges gate was
+  reached although it should have been skipped, and 3 is not a pass.
+- **This Mac cannot demonstrate it.** `pawn` is logged in at the console
+  (`stat -f '%Su' /dev/console` names a user, and `gui/502` is a live login), and
+  such a session hands CoreGraphics a dictionary to every process that user
+  starts, ssh included. Reached over ssh the editor still printed `gui:   a
+  window server is reachable, JUCE's GUI layer is up` with `1 display(s)`, and
+  the script refuses to start here (exit 2) rather than pretend otherwise. Both
+  shapes were run over ssh to confirm this rather than assume it: the ordinary
+  packaging run died at `auval` (`FATAL ERROR: didn't find the component`, with
+  `auval -a` listing zero `VxAt` components), and the `--no-install` run the
+  proof itself makes died at the ranges step (`no plugin type in …`), because
+  both read that same console-session service. What is not exercised here is the
+  other end of the proof — a run whose registrar answers and whose image is
+  written; that needs a machine with no console login. ssh reaches the machine,
+  it does not remove the Aqua session already on it.
+
+What the host sees, precisely: neither AUv2 nor VST3 carries a *string* parameter
+ID — both formats number their parameters — so a DAW lists our names next to
+numbers it does not let us choose. Our string IDs (`bands.2.thr`, `xf.1`, …) stay
+the plug-in's internal identity: they are the keys of the preset JSON, the
+APVTS state and the editor. The AU derives its numbers by hashing those string
+IDs, so they are stable across builds.
+
+The host's program API is filled from `Source/FactoryPresets.h`: eight programs
+— `Default`, `Lead Vocal`, `Backing Vocal`, `Spoken Word`, `Podcast Warm`,
+`Bright Air`, `Tight Radio`, `Smooth Take`. `getNumPrograms()` reports eight,
+`getProgramName()` names them in that order, and `setCurrentProgram(i)` is a
+complete state change: it resets every parameter to its default and then applies
+that program's own values, so the sound does not depend on what was loaded
+before it. An out-of-range index is ignored rather than clamped: `setCurrentProgram(99)`
+loads nothing and leaves the plug-in on the program it had, rather than handing
+the host a different program under the number it asked for. Through VST3 the host
+drives the wrapper's own `Program` parameter, which the wrapper bounds by the
+list it published, so only the AU passes a raw index through — `host_test`
+checks that path on the AU.
+`changeProgramName()` is a no-op: the table is the source of truth, and a rename
+would not survive the next build. This is the list Logic's preset menu and the
+VST3 program list read; `auval` prints it (`ID: 0 Name: Default` … `ID: 7 Name:
+Smooth Take`), and `host_test` checks the count, the names and their order, that
+each program moves at least one parameter away from `Default`, that loading one
+twice gives the same values, and that a second instance lists the same programs.
+
+Both hosts are installed here — Logic Pro X 11.0.1 (build 6029) and GarageBand
+10.4.11 (build 5961) in `/Applications`, versions read from each app's
+`Info.plist`. Nothing in this section says a host is missing: what follows is
+about what has been *exercised*, not about what is installed. Each host's Audio
+Unit scan lists the plug-in (`au_componentDesc = aufx/Vx01/VxAt`,
+`au_name = VoxAtl: VoxAtl`, reported under `com.apple.logic10` and
+`com.apple.garageband10`). What Logic has beyond a listing is an instance: its
+open project carries a VoxAtl editor window — Logic's plug-in chrome (`Editor`,
+`Compare`, `View:`) around an `AXGroup` named `VoxAtl` — and that window is what
+the accessibility layer reports, not a picture of it. GarageBand's open project
+(`KUTESTER1.band`) contains no `VoxAtl` at all, so the plug-in has never been
+instantiated there. Nothing about playback, a parameter edit, a save or a reopen
+has been recorded in either host, and no latency figure either host prints has
+been read.
+
+### The passes that were attempted, 2026-11-16
+
+The build staged at 12:34 was installed with `tools/install-plugins.sh` and Logic
+Pro X was launched at 12:43 to do the insert-and-play pass. It never drew a
+window: this Mac's screen was locked (`CGSSessionScreenIsLocked = Yes`), Logic
+logged AppKit errors every few seconds, and it never answered its quit event — it
+had to be stopped with `SIGTERM`. No track, no insert, no editor, no save.
+GarageBand was not launched for that attempt; the same locked session would have
+met it.
+
+A second attempt at 14:53, unlocked, got as far as the host and no further:
+Logic Pro X launched and its Audio Unit scan again listed `aufx/Vx01/VxAt`.
+
+A third attempt at 16:25, also unlocked, settled the rest that this section can
+claim. Both hosts launch and stay up (GarageBand was launched for the first time
+in these attempts). Logic's open project holds a VoxAtl instance whose editor
+window the accessibility layer names (`AXGroup` `VoxAtl`, chrome `Editor` /
+`Compare` / `View:`); GarageBand's open project contains no `VoxAtl`, so it was
+never instantiated there. The plug-in was not inserted into either project: both
+were already open on work that is not this tree's, and this process cannot see the
+screen — `screencapture` still comes back as bare wallpaper because Screen
+Recording is not granted to it, so the accessibility layer answers and the pixels
+do not. Choosing an insert slot would have been pressing unlabelled controls
+blind. What that costs is the interactive column exactly: no latency reading as a
+host prints it, no preset recall observed across a project reopen, no picture of
+the editor in a host window. `native/AU-manual-checklist.md` is still the pass
+that closes them, and it needs either Screen Recording for this process or a
+person at the machine.
+
+What the launch did settle is the scan side. Logic's audio-unit scan of the
+installed bundle wrote `AUScan16-11-2026_12-43-27.plist` into
+`~/Library/Caches/AudioUnitCache/Logs` and recorded, at 12:43:29:
+
+    VoxAtl no need to start validator because of status success
+
+The 15:10 scan from the second attempt recorded the same line — `VoxAtl no need
+to start validator because of status success` — so every launch since has taken
+VoxAtl as valid without re-running the validator against the installed binary.
+
+Logic lists VoxAtl as valid — but from its own cache, without re-running the
+validator on the freshly installed binary, so that line is weaker evidence than
+`auval` and does not prove that this binary is the one Logic would host.
+
+`auval -v aufx Vx01 VxAt` against that same installed build passes every section:
+open times 53.3 ms cold and 7.9 ms warm, component version 1.0.0, mono and stereo
+(1-1, 2-2), render tests at 22050, 44100, 48000, 96000 and 192000 Hz, the
+recommended properties Latency, Tail Time and Bypass Effect all verified, and a
+custom UI section reporting `Cocoa Views Available: 1`
+(`JUCE_AUCocoaViewClass_1ff1a17967e6c64e`) — a host can ask for the editor, which
+says nothing about what it draws once opened.
+
+It publishes 80 parameters, each printed by name and ID: Key, Mix, Comp On, Solo,
+Crossover 1–5, Scale, Limiter, Oversample, Latency, Input, Output, Bypass, B1–B6
+On / Freq / Gain / Q / Ratio / Attack / Release / Thresh / Makeup, De-ess On /
+Freq / Thresh / Range, Pitch On, Strength, Formant, Keep Formants, Retune, Listen.
+One warning came with them and deserves a second look: `B1 Freq` "did not retain
+default value when set" even though the value read back equalled the default
+(0.282972).
+
+Latency as a host reads it: `host_test` gets 2049 samples from
+`getLatencySamples()` — 42.7 ms at 48 kHz, 46.5 ms at 44.1 kHz — and its bypass
+check confirms the bypassed signal arrives delayed by exactly that many samples
+(73 checks, 0 failures, AU and VST3). The `Latency` parameter is `normal`; what
+Logic itself prints for latency is unobserved.
+
+What the editor draws was checked without a host at all:
+`native/build/editor_snapshot` renders it offscreen, reports 0 layout problems at
+1145x767, and its labels match the 80 published names — KEY, RETUNE, STRENGTH,
+FORMANT, KEEP, SCALE, LATENCY, DE-ESSER FREQ/THRESH/RANGE, ENGINE SOLO/MIX/IN/OUT,
+DYNAMIC EQ FREQ/Q/GAIN/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL. So the
+names are right and the drawing is right; only a host window would prove the
+editor opens *in a host*.
+
+One number there does not line up: the header shows the host-reported 42.7 ms,
+while the LATENCY menu reads `NORMAL (21.3 ms)` — 1024 samples at 48 kHz against
+the 2049 samples the AU reports to its host. Either the label names one stage
+rather than the total, or it is stale; worth settling before anyone quotes it.
+
+`native/AU-manual-checklist.md` is the manual pass that closes the rest: the
+install steps that put this tree's build in `~/Library/Audio/Plug-Ins/Components`
+(including the ad-hoc signature a host needs before it will list an unsigned
+bundle), the insert path in each host, what every step should show, and a sheet
+for recording the result. Run it with Screen Recording granted to the process
+doing it: the session here is unlocked now, and every capture still comes back as
+bare wallpaper without that permission, which is the only thing keeping the
+interactive column short.
+
+## Preset bridge details
+
+Array-valued panel settings map onto dotted indices: `bands[2].thr` becomes
+`bands.2.thr`, `bands[5].freq` becomes `bands.5.freq`, `xf[4]` becomes `xf.4`.
+Two values need translating, and both directions are covered: `oversample` is
+stored as 1/2/4 in the panel and as a choice index in the host, and
+`latencyMode` stores the panel's value `high` (its label there is SMOOTH) rather
+than the label.
+
+The JSON is versioned: `formatVersion` is 2, and a file without the field is
+version 1 — the shape the panel writes. The loader upgrades a document before it
+applies anything (`migratePreset`): the keys the panel derives (`mask`) and keeps
+for its own monitoring (`cue`, `cueOn`, `monitor`) are dropped, the current
+version is stamped, and no value is reinterpreted, because a migration that
+guessed at what a number meant is where a preset would change sound between
+builds without anyone noticing. A document from a newer build is refused before
+migration rather than read with v2's rules, and a version that is not a number is
+a broken file rather than a newer one. `preset_test` pins the migration: the
+upgraded document declares version 2, drops those keys, keeps the values it was
+written with, migrates to itself on a second pass, and hands the same parameter
+values to the plug-in whether the file arrives as v1 or already upgraded.
+
+## Browser parity: the headless render test
+
+`native/Tests/render_compare.sh` renders the browser chain headlessly and diffs
+the plug-in's chain against it sample for sample. The worklet is a plain script
+with no imports, so JavaScriptCore's `jsc` shell runs it with three shims
+(`sampleRate`, `AudioWorkletProcessor`, `registerProcessor`) in place of the
+worklet globals — no browser and no Node needed:
+
+    python3 -m cmake --build build --target render_compare
+    native/Tests/render_compare.sh /tmp/vx-render
+
+`tools/render-web-chain.js` generates a 2 s recording (220 Hz with vibrato,
+three harmonics, a noise floor and fades) and writes it out next to the worklet's
+render; the C++ test reads that same file, so both chains see identical samples
+rather than two attempts at the same waveform. It then processes the recording
+through `VoiceChain` in the worklet's 128-frame render quantum and compares every
+sample, reporting the largest difference, where it is, the RMS difference and how
+many samples exceed 1e-4.
+
+Nine profiles separate the stages, so a mismatch points at one of them rather
+than at "the chain": `bypass` (dry path), `bare` (trims and limiter), `nomb`
+(de-esser only), `nopitch`, `nostrength` (shifter at unity), `nobands`,
+`noformant` and `default`. The suite currently passes all eight:
+bypass is bit-identical, `bare` and `nomb` are within 1.8e-7, and the full chain
+with the panel's defaults lands within **8.5e-5** of the browser render (about
+-64 dB against the signal's peak) — float32 rounding, not different maths.
+
+Written against the port as it stood, the test found four real differences, all
+fixed:
+
+- `multiband` was prepared at the base rate while the worklet configures it with
+  `sr * os`. Every crossover sat at half its intended frequency and every
+  attack/release ran twice as fast, so the plug-in applied 5.19 dB less gain
+  reduction than the browser (RMS 0.0817 vs 0.0449).
+- `Multiband::prepare` never passed the rate to the floating bands, so their
+  band-pass and envelope stayed tuned for 48 kHz while running at 96 kHz: another
+  3.17 dB.
+- `PitchShifter::read` truncated the delay to an integer before wrapping, while
+  taking the fraction from the un-truncated delay — it read one sample late with
+  the interpolation weights exchanged, which put the shifted path up to 2.5e-2
+  away from the browser's.
+- With that fixed, the remaining 1.5e-4 was the shifter doing in `float` what
+  the worklet does in `double`; matching the precision took it to 8.5e-5.
+
+Two things the test surfaced that are not plug-in bugs: `>> float` stops at the
+first float32 subnormal, which silently truncated a reference file (the comparator
+parses as `double`), and with `formantOn:false` the browser chain decays to ~1e-43
+after about 10 ms — the web panel's own formant-off path is producing silence,
+which the profile now pins to a number.
+
+## Editor
+
+`PluginEditor` builds its controls from the same parameter table: pitch, de-esser,
+compressor/master and one band face at a time (`BAND 1`…`6`), plus LOAD PRESET /
+SAVE PRESET, RESET, a gain-reduction bar per band, the pitch readout and the
+LUFS-S figure. Knobs are
+thin gold arcs in the panel's palette.
+
+The colours are the web panel's, taken from the custom properties at the top of
+`styles/app.css` rather than eyeballed: ink is its cool `#cfe3ef` (not the warm
+cream used before), captions are `--ink-dim` `#5c7f97`, the yellow, teal, orange
+and blue are `--yellow`, `--teal`, `--orange` and `--blue`. The background is
+`<body>`'s three-stop gradient, `#061925` → `#03101a` → `#02090f`, with its two
+radial glows painted over it (`paintChassis`). Every plate is one `.panel`
+(`paintPlate`): a 12px radius with a soft drop shadow, `#061a28` under a top-light
+gradient that fades out by a third of its height, a 1px `#12415c` border, a lit
+top edge and a shadow gathering along the bottom. The header is the panel's
+`.topbar`, a plate carrying the readouts with the gold hairline under them;
+switches are `.btn` chips that turn into the gold "live" pill when on, and text
+buttons use the `.btn` gradient (`#0e3147` → `#071c29`, `#1a4a65` hairline).
+Colour only: every position in the editor comes from the same layout constants as
+before, so the panel and the web page still line up control for control.
+
+The header is the mouth set as an app-icon mark: a 52x52 rounded tile filled
+with the logo gold, the mouth knocked out of it dark (32px tall, the tile's
+radius 13), with `VOXATL` smaller beside it at 24px in Permanent Marker and
+the strapline inline to its right in the same face at 12px. The header keeps one dim
+state line — key, scale, formant, latency, oversampling — right-aligned against
+the meter's edge, so the band reads mark, wordmark, state, meter. The tile
+carries the mark's one gold glow, as the CSS does, and no offset shadow.
+
+Pitch (with its cents), loudness and the de-esser's gain reduction sit in the
+rail's `STATE` plate below the preset buttons, in the same plate language as the
+section panels. That rail space was empty, and the two readout rows it carries
+were what made the header dense; the timer writes `pitchText`, `lufsText` and
+`deessText` and the plate paints them, so nothing new to lay out.
+
+`VOXATL_HEADER` switches the header for comparison: `lockup-a` draws the mark as
+an outlined dark tile with a gold rim, and `wordmark` the previous header, where
+the mouth drew the `O` inside a 30px wordmark with the readouts beneath it. The
+app-icon lockup is the default.
+
+The rack's static half — chassis, plates, their drop shadows, the wordmark and
+the section heads — is painted once into an image at the display's pixel
+density and blitted; only the readouts (status pill, the three header badges,
+the note plate, the de-esser's bite and GR, the roll's meta line and the footer
+meters) are repainted on the 30 Hz timer, together with the three live displays.
+Painting every plate live cost about 88 ms a frame on this Mac and the timer ran
+three times faster than the UI could paint, which is what made sliders drag
+behind the pointer; a full repaint now measures about 27-32 ms and a timer tick
+about 7 ms. `editor_snapshot` prints both numbers and fails if a tick outgrows
+the 33.3 ms it has.
+
+The header's latency badge shows what the host is compensating for
+(`getLatencySamples()`), not the chain's own smoothed figure, which is only
+published once audio has run through it — an editor opened on a stopped
+transport used to read `0.0 ms`.
+
+The PITCH ROLL keeps the panel's keyboard under the lanes: keys left to right
+as a real piano, gold for the notes in the chosen key and blue for the rest,
+with the tonic's ember underline and C labels on the naturals.
+
+The editor resizes: the whole rack is laid out on one 1240x831 grid and drawn
+through a single scale, so dragging the grip in the bottom-right corner (or a
+host resizing the window) gives the panel at another size rather than a reflow.
+The rack opens at the grid's 1240 px, or the largest that fits this screen,
+whichever is smaller: `widestOnScreen()` takes 94% of the display's usable area
+and converts the height bound through the aspect ratio. A host opens the plug-in
+window at the editor's size, and a rack taller than the screen used to open with
+its top above the menu bar, where the window cannot be grabbed or moved — on a
+1280x800 display the rack now opens at 1143x766 instead of 1240x831. The `1x`
+chip is that same fitted size, and zooming stops at it, so the buttons cannot
+put the window somewhere it cannot be dragged back from. `editor_snapshot`
+prints the opening size and checks every plate still lands inside the editor
+through the scale transform at it.
+
+The shape is locked to that grid's aspect ratio — the plates, the fader columns
+and the analyser keep their proportions — and the limits are half size
+(620x415) to double (2480x1662). The corner grip itself stays in editor
+coordinates, so it never scales with the rack. Two chips at the right end of
+the top bar, `-` and `+`, are the fallback for a host window that hides the
+grip: each steps the rack by a quarter of its width on the same path, clamped
+to those limits, and `1x` beside them goes straight back to the grid's own
+1240 px. `editor_snapshot` clicks them and checks the rack grows to 1550 px,
+returns to 1240, reaches 1938 px and comes back to 1240 from the `1x` chip.
+
+Every size the editor is given is logged, one line per change, to
+`~/Library/Application Support/VoxAtl/editor.log` beside the settings file:
+
+    1.0.0  2026-11-15 14:47:14  editor 1143x766  window 1143x762 at 148,63  fits 1143px  tick 42
+    1.0.0  2026-11-15 14:47:34  alive 20s  tick 600  editor 1143x766
+    1.0.0  2026-11-15 14:47:56  closed after 42s  tick 1260  editor 1143x766
+
+Every line leads with the build version, so a log written by an older plug-in is
+obvious at a glance rather than read as a report on this one. The version is in
+the window itself too, at the end of the wordmark's microcopy
+(`PITCH · DE-ESS · DYNAMIC EQ · v1.0.0`), so a host still serving an older copy
+says which build it is running without a log being opened; it is compiled from
+the same `VOXATL_VERSION` the report prints. `editor_snapshot` holds the header to
+it: the audit runs on a build machine with no display and no pasteboard as well
+as on a desktop — nothing it checks is fitted to a screen, and the report's text
+is checked where it is built rather than by reading a clipboard back, so only the
+handoff to the pasteboard is skipped (and said out loud in the log; the run starts
+with a `session:` line saying which kind of session it was). With no display at all it
+stands a 1440x815 laptop screen in, prints it, and holds the opening to it — the
+window has to sit inside 95% of that screen and above the rack's 620x415 — so the
+fitting is still checked on a build machine instead of being skipped. On a desk the
+same path is reachable with `VOXATL_STANDIN_SCREEN=1440x815`. JUCE's GUI layer is
+started only where CoreGraphics says a window server is reachable — the audit puts
+no window on a screen, so on a build machine it starts without one, and its first
+line (`gui:`) says which way it went. `VOXATL_NO_GUI_INIT=1` forces the same start
+on a desk, which is how it is checked. The header check
+holds the header to it: the microcopy is one value the header draws and the test reads, so a build
+whose version drops out of the window fails, and the string is measured in the
+header's own font against the 220 px box it has (130 px today), and then against
+the pixels: the audit reads the row it drew and measures the ink, which has to run
+the same length (129 px of ink today, held to ±8 px), start at the left edge of its
+box (0 px in today, held to 6) and be a 7 px line's height. It is checked against
+the caption above it rather than against a remembered y: VOCAL SUITE's ink and the
+microcopy's have to read as two separate bands with a 10 px gap (6–14), with the
+microcopy's first ink 3 px into its own box (1–5), so vertical drift fails the same
+way horizontal drift does. Its ink is held to a colour as well: every inked pixel's
+step off its own row of plate is fitted against the step the palette's ink asks for
+— #6d92a6 at 0xaa, spelled out in the test rather than read back from the editor, so
+a drifted colour cannot pass by being compared with itself — and the audit prints how much
+of that colour the rasteriser put down and how far the ink leans off the tone, since
+the length of the step is only the glyph coverage while its direction is the colour.
+Ink below 30% of the strength fails as too faint to read, ink past 110% fails as
+more than its own alpha, and ink more than 6% off the tint fails as the wrong colour.
+The VOCAL SUITE caption above it is held to its own palette tone the same way, through
+`headerSuiteColour()`: #f0cf6b at 0xff, 217 ink px at 68% of that colour's strength and
+0.1% off its tint today. Its strip starts at its box's own left edge, so the wordmark's
+gold — which overhangs its run by about a pixel — is not read as the caption's ink. The
+two lines therefore cannot be swapped for each other's colour, or for a neighbouring
+palette gold: #ffd23d reads 15% off, and the muted blue 38%. The three badges in the
+top bar — SR, oversampling, latency — are held the same way through
+`headerChipColour()` and `headerChipBox()`: 113, 69 and 90 ink px today, at 55%, 51%
+and 50% of #8fb0c4's strength and within 0.1% of its tint. Each is measured inside the
+chip's own border, which is stroked in a bluer grey, so a frame cannot pass for text,
+and a badge whose text is not drawn at all fails on its ink count instead. That frame
+is held to its own tone as well, through `headerChipBorderColour()`: #1a4a65 at 0x66,
+read on all four sides — each edge's line against the fill three pixels inside it,
+with the strips inset past the rounded corners so what is measured against is the
+chip and not the plate behind it. A 1 px stroke centred on the box edge covers two
+lines at half each, so a correct border reads 48-52% of the stroke the palette puts
+down across its four sides (held to 35-70%, which a different alpha moves), and its
+tint to within 10% (2-3% today, 8-bit quantisation on a one-pixel line). Each side
+is read on its own, so one edge recoloured fails alone: a gold top reads 256% at
+77% off the tone with the other three sides still at 48%, and a gold left edge the
+same the other way round. The four rounded corners are read too, and they need a
+different reference: three pixels inside a corner is still the corner, so each
+sample is compared with the chip's own fill taken 2.5 px in along the arc's
+radius, at the same angle. Because a 1 px stroke on an arc lands between pixels,
+the reading takes the most-stroked of the four pixels the arc point falls between
+rather than one rounded guess — a single guess reads the fill and finds nothing,
+and a guess rounded outward reads the plate and inverts. Corners read 67-75% of
+the stroke against the sides' 48-52% (an arc crosses its pixel more fully than a
+straight edge splits two rows), held to 50-90% and 12% tint, so a corner drawn
+only at the corners fails all four while the four sides stay at 48-52%: gold on
+the arcs alone reads 261-266% at 75-76% off the tone. The cover floor is proven
+the other way as well: the same arcs drawn at a tenth of the hairline's alpha read
+10-15% of the stroke and fail as faded, while the straight runs beside them stay
+at 48-52% — so it is the strength of the corner stroke being measured, not whether
+anything was drawn there (a couple of those corners fall far enough under the
+sample floor to be reported absent instead, which the next paragraph covers). The ceiling is proven the same way: the arcs at
+twice the hairline's alpha read 191-192% and fail as *heavier than its alpha* on
+all four corners of all three badges, with the straight runs still at 48-52% and
+the tint still inside its 12% (3%) — a cover reading in both directions, over the
+floor and over the ceiling, with the other two checks silent. The presence floor
+under both of those is exercised too: with the four corner arcs never stroked, all
+twelve corners read *not drawn: 0 sample(s) carry the stroke*, and at 1% alpha
+they read the same. A corner sample only counts when its colour step leans along
+the palette's tone — the cosine test is scale-invariant, so anti-aliasing (which
+only shortens the palette's own step) always passes while a neighbouring piece of
+chrome drawn in another hue does not. That gate is what makes the top-left corners
+reachable: without it the chip's boundary against the plate kept six or more
+samples alive there however invisible the arc was, and they could only ever fail
+as *faded*. A faint arc that is really drawn still lands in that branch — at a
+tenth of the hairline's alpha the corners read 10-15% and fail as faded — so the
+three branches stay distinct: absent, faint and heavy. The sides stay at 48-52%
+throughout. Inked in the
+plate's gold the frame reads 81% off its tint; at 0x20 alpha it reads 18% of the
+stroke; at 0x00 it reads 4% — each of those fails the audit.
+So a header that draws
+the label and loses the build, or draws the whole lot somewhere else, fails on the
+window it produced rather than on a crop somebody forgot to look at. `window` is the
+bounds the host handed the editor's peer, `fits` is the widest
+rack this screen can show, and `tick` is how many times the editor's timer has
+run. A heartbeat line follows every ten seconds for as long as the editor is
+alive, so a window that looks frozen shows its size line and then nothing, while
+a live editor keeps counting — that is the difference between a host window that
+never got a message loop and one that is painting but will not move. The closing line says how long the editor
+lived and how many ticks it got, so a session where the timer never ran is
+unmistakable. When a host opens the plug-in window somewhere
+unusable, that line says exactly what happened — the log is the report, not a
+guess. It trims itself at 64 KB to the last 200 entries, writes at most one size line
+per timer tick, and skips a size it has already written. The footer's `LOG` chip puts a
+report on the clipboard and says `COPIED` for a moment, so it needs no Terminal.
+The report starts with the build (`VoxAtl 1.0.0  AU Vx01 VxAt  <OS>`), the build
+that wrote the history (`log 1.0.0  matches this build`, or `log 0.9.4  STALE:
+not from this build` when the lines below came from another version — an empty
+log says `log empty`), the screen the window is on (usable and
+total size, and the display's scale factor) and the window's size and position in
+screen coordinates — then a `--- last N log line(s) ---` header and the eight most
+recent entries — it writes a `copied N line(s) to the clipboard` line
+too. `editor_snapshot` checks the current size is in it, that its tick count is
+above zero, that the clipboard gets the lines when the chip is clicked, and that
+the closing line appears when the editor is destroyed.
+
+The EQ curve binds its parameter pointers once, when the editor is built: asking
+the state for `bands.3.freq` by name on every resample point meant building four
+`juce::String`s per band, some thousands of allocations a frame. With the
+pointers held, the curve's repaint went from 4.4-4.8 ms to 2.8-2.9 ms.
+
+Its frame, dB rows and frequency labels never change between frames, so they are
+painted once into an image at the display's pixel density and blitted; only the
+spectrum, the curve, the crossover ticks and the nodes are redrawn. That took the curve's paint from 2.8-2.9 ms to 1.8-2.1 ms of a frame.
+
+The window takes the mouse. The six split bands are six nodes you grab: across for
+frequency, up and down for gain, with the five crossover ticks along the bottom
+dragging the splits, each held inside its neighbours' 1.35x gap so a split cannot
+invert the band it defines.
+Grabbing one selects it, so the face below follows the hand instead of having to be
+picked first; the wheel moves that node's Q, and a double-click on a band isolates
+its range. The drags are `EqCurve::dragHandle` and `EqCurve::dragCrossover`, which
+the mouse handlers and the audit both call — what the audit exercises is the path a
+hand takes. `editor_snapshot` aims at the six points and requires ink at each, drags
+band 2 onto band 3's frequency (315 to 2200 Hz today) and checks that the parameter
+followed, that the face selection followed with it, and that a split dragged at the
+right-hand edge stops at 667 Hz, where its neighbour allows it.
+
+The spectrum's bins sit on fixed log-frequency columns, so their x positions and
+in-range test are worked out once per size and sample rate, and its path storage is
+reused; only each bin's level is read per frame. Measuring the block showed where
+its cost was: reading the 426 levels and building the path took 0.008 ms, while
+stroking the 426-segment line took 0.13 ms. The stroke costs per segment, so the
+line is simplified to a Ramer-Douglas-Peucker polyline allowed to deviate by a
+quarter pixel - 17 points carry the same drawing for a tone, the stroke falls to
+0.060-0.075 ms, and the block with it from about 0.14 ms to 0.08 ms. Against the
+unsimplified drawing the whole editor differs in 278 of 878,215 pixels, worst
+channel 3 of 255: the faint line's antialiasing, not its shape. The simplifier may only spend a fraction of what
+the stroke costs, so its work budget is priced from the frame before: the ms the
+stroke took and the ms each distance test took are both measured, and the budget
+is half the former divided by the latter, clamped to between 4 and 64 distance
+tests per column. A
+smooth frame therefore keeps a small budget and a jagged one earns a big one, and
+neither can spend more than it saves. `editor_snapshot` prices both cases by
+feeding a tone and then seeded white noise: the tone's frame budgets 4,107 distance
+tests, spends 1,283 and costs 0.004 ms against a 0.034 ms stroke, drawing 17 points
+of 426; the noise frame budgets 24,926, spends 5,580, costs 0.036 ms against a
+0.318 ms stroke and draws 370 of 426. If a frame still runs out of budget, every
+point is kept rather than untested geometry dropped, so the line is never coarser
+than the unsimplified one.
+
+The width is remembered as a preference, in `VoxAtl.settings` under the user's
+Application Support folder, and written when the editor closes or the zoom chips
+are used. So the rack opens at the size it was last left at, in any project,
+until a host replaces it with a window size of its own. `editor_snapshot` leaves
+an editor at 1550 px, opens a fresh one and checks it comes back at 1550.
+
+The editor draws every word in one face, Permanent Marker (Apache 2.0), and it is
+the only font compiled into the plug-in: `BinaryData::PermanentMarkerRegular_ttf`,
+generated from `assets/fonts` by `juce_add_binary_data`. The web panel loads its
+own copies from `assets/fonts` with the licence files beside them — the same
+Permanent Marker for the page's `.logo` wordmark, since the two are meant to read
+as one product, plus Bangers (OFL 1.1) for the headings — but the plug-in embeds
+neither and needs no font installed on the machine.
+
+`editor_snapshot` writes a 2x crop of the header band, a 6x one of the mark,
+a 3x one of the rail's state plate (`editor-rail.png`),
+named for the header in use (`editor-header-appmark.png`,
+`editor-mark-appmark.png`, or `wordmark` / `lockup-a` under `VOXATL_HEADER`), so
+the glyph can be judged at the size it is drawn and against the panel's SVG.
+
+`editor_preview` opens the same editor in a real window, for looking at the panel
+without a DAW (it is a development target and is never shipped):
+
+    python3 -m cmake --build build --target editor_preview
+    open build/editor_preview_artefacts/Release/editor_preview.app
+
+Reading that window at 1:1 turned up four display faults, all fixed: the
+oversample menu printed `2xx` (its choice text already ends in x), ratio and
+strength read `2.50 :1` and `100.0 %` where the panel writes `2.50:1` and `100%`
+tight against the figure, the meter's six rows stopped 10px short of their box so
+it read as a striped hatch rather than six level bars, and with no note tracked
+the header printed a placeholder dash followed by `+0.0 c`, claiming a cents
+reading that did not exist. The OVERSAMPLE menu was also 212px wide for two
+characters and left the row stretched; it is 120px now.
+
+The section plate titles (`PITCH`, `DE-ESSER`, `COMPRESSOR | MASTER`, `BAND
+FACE`) are set in the same display face, in each plate's own accent colour, so
+the panel reads as one design with the wordmark. They are drawn through
+`drawDisplayLine`, which places the baseline from the glyphs' ink box: a display
+face's ascenders reach above the ascent `drawText` reserves, and the first
+attempt lost the tops of the letters.
+
+The panel is 980x690 and is laid out from one set of constants at the top of
+`PluginEditor.cpp` — plate position and height, title band, switch row, caption
+gap, knob height — which the painted plates and the controls both read. Each
+plate is therefore: title, one row of switches and menus (menus carry their
+caption to the left, on the same line), then a row of knobs whose captions, arcs
+and value boxes stack downward from one baseline. Nothing is positioned by guess:
+`editor_snapshot` renders the editor and fails on any overlap or overhang.
+
+Two bugs it caught, both fixed:
+
+- every ON switch and menu sat in the same 24px band as the painted section
+  title, so `PITCH`/`DE-ESSER`/`SOLO` captions were drawn under the controls;
+- `rebuildFace()` destroyed the band-face sliders before their
+  `SliderParameterAttachment`s, so changing the face menu touched a freed slider
+  and crashed. The attachments are now detached first.
