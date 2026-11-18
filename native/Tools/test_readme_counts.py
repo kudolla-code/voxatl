@@ -71,6 +71,14 @@ class UnanchoredFigureTest(unittest.TestCase):
         status, errors = self.run_tool(self.suites)
         self.assertEqual(0, status, errors)
 
+    def test_four_logs_are_rejected(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            status = readme_counts.main(
+                ["readme_counts.py", "chain", "preset", "host", "selftest"])
+        self.assertEqual(2, status)
+        self.assertIn("usage:", errors.getvalue())
+
     def test_unanchored_figures_fail(self):
         kept = [suite for suite in self.suites
                 if suite["name"] != "host_test --state"

@@ -586,7 +586,7 @@ three tests itself, so the logs belong to the image being built.
 The root `README.md` states the same `host_test` result as well, in its own words
 in the line about the minimal host, and the same run holds that sentence to the
 same log: a figure stated in two places rots in whichever one is not being
-watched. The root README's figure for the panel's own self-test is the fourth
+watched. The root README's figure for the panel's own self-test is the fifth
 log: `tools/selftest_check.py` runs `runDSPChecks` in headless Chrome, because the
 answer only exists in a browser and a count of `add(` calls says nothing about
 whether the checks pass. Each sentence is addressed from the repository root, so
@@ -594,7 +594,7 @@ the tool takes the logs only:
 
     python3 native/Tools/readme_counts.py /tmp/voxatl-chain_test.log \
         /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log \
-        /tmp/voxatl-selftest_panel.log
+        /tmp/voxatl-host_state.log /tmp/voxatl-selftest_panel.log
 
 ## What was verified, and what could not be
 

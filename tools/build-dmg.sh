@@ -861,9 +861,8 @@ step "checking the plug-ins were built from the editor sources in this tree"
     else
         logs="$logs - -"
     fi
-    # the self-test slot is always passed, "-" when it did not run, so the fifth
-    # argument is never mistaken for the fourth's older meaning (the self-test
-    # log with no state log)
+    # the self-test slot is always passed, "-" when it did not run, so the
+    # positions stay fixed rather than shifting when the state run is missing
     if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; else logs="$logs -"; fi
     missing=""
     for log in $logs; do

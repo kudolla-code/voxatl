@@ -20,9 +20,7 @@ and the panel's self-test in that order. A log named `-` is a suite that did not
 for the figure the READMEs state — the host test over the VST3 alone on a machine
 that cannot open the Audio Unit, say. It is reported as not run and its sentences
 are left alone, and the packaging run's record says why that figure is the desk
-run's. Four logs is read as the older caller — chain, preset, host and self-test,
-with no state log — so its state figure is reported as not run rather than silently
-taken from the self-test log.
+run's.
 
 A sentence that has disappeared is a failure too, for the same reason the option
 table's is: a number nothing repeats is a number that can drift back. A log that
@@ -190,15 +188,11 @@ def main(argv):
             return 2
         root = pathlib.Path(rest[at + 1])
         del rest[at:at + 2]
-    # Four arguments are the older caller, which passed the self-test log and no
-    # state log (this repository's build-dmg before host_test --state had a figure
-    # of its own). Five name state before self-test. A fourth log is never guessed
-    # at: read as the self-test it fails loudly against the state sentence if it was
-    # a state log, so a run cannot quietly hold the wrong figure.
+    # Five logs name state before self-test. The state and self-test slots are
+    # passed together, with `-` for one that did not run; a fourth log is never
+    # guessed at.
     if len(rest) == 5:
         names = ("chain", "preset", "host", "state", "selftest")
-    elif len(rest) == 4:
-        names = ("chain", "preset", "host", "selftest")
     elif len(rest) == 3:
         names = ("chain", "preset", "host")
     else:
