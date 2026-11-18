@@ -181,6 +181,8 @@ int main() {
             {"deessThr", {"-34 dB", -34.0f}},      // the number, not the unit
             {"retuneMs", {" 12 ms ", 12.0f}},
             {"deessThr", {"-999", -60.0f}},        // clamped to the range
+            {"deessThr", {"1e999", -60.0f}},        // overflow is not a value: the minimum
+            {"deessThr", {"nan", -60.0f}},          // ...nor is NaN text
             {"scale", {"banana", 0.0f}},           // nothing matches: first entry
             {"key", {"banana", 0.0f}},             // unreadable text is the minimum
             {"solo", {"banana", -1.0f}},           // ...which is "off" here
@@ -256,21 +258,21 @@ int main() {
               "the loader names both mistyped options: " + fifthError.toStdString());
     }
 
-    // ---- the preset shape is versioned, and a file from before the field
-    // existed still loads: that is version 1, the shape the panel has always
-    // written, and saving it back writes the shape this build declares
+    // ---- the panel's own shape loads as it always has: the keys it derives
+    // (mask) and keeps for its own monitoring (cue, cueOn, monitor) sit beside
+    // the values, and oversample is 1 / 2 / 4 rather than a choice index
     {
         VoxAtlAudioProcessor old;
         old.prepareToPlay(48000.0, 512);
-        // no formatVersion, the panel's derived keys present, oversample in the
-        // panel's 1 / 2 / 4 rather than as a choice index
+        // the keys the panel derives and monitors with beside the values, and
+        // oversample in the panel's 1 / 2 / 4 rather than as a choice index
         const juce::String oldJson = R"({"key":3,"scale":"minor","strength":0.45,"mix":35,
             "bands":[{"freq":60,"gain":2,"thr":-20,"on":true},{"freq":400,"gain":0}],
             "xf":[70,300,1500,5000,9000],"oversample":2,
             "mask":[1,0,1],"cueOn":true,"cue":0.5,"monitor":70})";
         juce::String oldReport;
         check(old.loadBrowserPreset(oldJson, oldReport),
-              "a preset written before formatVersion loads (" + oldReport.toStdString() + ")");
+              "a preset in the panel's own shape loads (" + oldReport.toStdString() + ")");
         check(near(value(old, "strength"), 0.45f), "it keeps its strength");
         check(near(value(old, "oversample"), 1.0f), "its oversample 2x reads as choice 1");
         check(near(value(old, "bands.0.gain"), 2.0f) && near(value(old, "bands.1.freq"), 400.0f),
@@ -278,17 +280,8 @@ int main() {
         check(oldReport.isEmpty(),
               "nothing about it is reported as unknown: " + oldReport.toStdString());
 
-        // saving writes the new shape, and that file reads back to the same values
+        // saving it back and loading that file holds the same values
         const juce::String upgraded = old.browserPresetJson();
-        const juce::var upgradedVar = juce::JSON::parse(upgraded);
-        auto* upgradedRoot = upgradedVar.getDynamicObject();
-        const juce::String versionText = upgradedRoot != nullptr
-                                             ? upgradedRoot->getProperty("formatVersion").toString()
-                                             : juce::String("-");
-        check(upgradedRoot != nullptr
-                  && int(upgradedRoot->getProperty("formatVersion")) == VoxAtlAudioProcessor::presetFormatVersion,
-              "saving writes formatVersion " + std::to_string(VoxAtlAudioProcessor::presetFormatVersion)
-                  + " (got '" + versionText.toStdString() + "')");
 
         VoxAtlAudioProcessor reloaded;
         reloaded.prepareToPlay(48000.0, 512);
@@ -298,72 +291,8 @@ int main() {
         check(near(value(reloaded, "strength"), 0.45f) && near(value(reloaded, "oversample"), 1.0f)
                   && near(value(reloaded, "mix"), 35.0f),
               "and holds the values the old file set");
-        check(reloadReport.isEmpty(), "a current-shape preset reports nothing: " + reloadReport.toStdString());
+        check(reloadReport.isEmpty(), "and reports nothing: " + reloadReport.toStdString());
 
-        // a shape from a newer build is refused before a single value is applied
-        VoxAtlAudioProcessor newer;
-        newer.prepareToPlay(48000.0, 512);
-        const float mixBefore = value(newer, "mix");
-        juce::String newerReport;
-        check(! newer.loadBrowserPreset(R"({"formatVersion":99,"mix":10})", newerReport),
-              "a preset from a newer shape is refused");
-        check(newerReport.contains("99") && newerReport.contains("newer"),
-              "and says which shape it was: " + newerReport.toStdString());
-        check(near(value(newer, "mix"), mixBefore),
-              "no parameter was applied before the refusal (mix stays " + std::to_string(value(newer, "mix")) + ")");
-
-        // a version that is not a number is a broken file, not a newer one
-        juce::String textReport;
-        check(! newer.loadBrowserPreset(R"({"formatVersion":"two","mix":10})", textReport),
-              "a non-numeric formatVersion is refused: " + textReport.toStdString());
-    }
-
-    // ---- the version is a migration step, not a label. A v1 document is
-    // upgraded before a value is applied: the keys the panel derives (mask) and
-    // the ones it keeps for its own monitoring (cue, cueOn, monitor) are gone
-    // from what the loader reads, and no value is reinterpreted on the way.
-    {
-        const juce::String v1Json = R"({"key":3,"scale":"minor","strength":0.45,"mix":35,
-            "mask":[1,0,1],"cueOn":true,"cue":0.5,"monitor":70})";
-        const juce::var v1 = juce::JSON::parse(v1Json);
-        const juce::var migrated = VoxAtlAudioProcessor::migratePreset(v1, 1);
-        auto* root = migrated.getDynamicObject();
-        check(root != nullptr, "a version-1 preset migrates to an object");
-        if (root != nullptr) {
-            check(int(root->getProperty("formatVersion")) == VoxAtlAudioProcessor::presetFormatVersion,
-                  "the migrated document declares formatVersion "
-                      + std::to_string(VoxAtlAudioProcessor::presetFormatVersion));
-            check(! root->hasProperty("mask") && ! root->hasProperty("cue")
-                      && ! root->hasProperty("cueOn") && ! root->hasProperty("monitor"),
-                  "and drops the keys the panel derives or keeps for itself");
-            check(near(float(double(root->getProperty("strength"))), 0.45f)
-                      && int(root->getProperty("mix")) == 35,
-                  "while keeping the values the file wrote");
-        }
-
-        // a current-shape document migrates to itself, so a preset cannot drift a
-        // little every time it is saved and loaded
-        const juce::var again = VoxAtlAudioProcessor::migratePreset(
-            migrated, VoxAtlAudioProcessor::presetFormatVersion);
-        check(juce::JSON::toString(again, true) == juce::JSON::toString(migrated, true),
-              "migrating a current-shape preset is a no-op");
-
-        // and the two routes land the same values: the file the panel wrote, and
-        // that same file already migrated
-        VoxAtlAudioProcessor fromV1, fromMigrated;
-        fromV1.prepareToPlay(48000.0, 512);
-        fromMigrated.prepareToPlay(48000.0, 512);
-        juce::String v1Report, migratedReport;
-        check(fromV1.loadBrowserPreset(v1Json, v1Report),
-              "the version-1 file loads (" + v1Report.toStdString() + ")");
-        check(fromMigrated.loadBrowserPreset(juce::JSON::toString(migrated, true), migratedReport),
-              "so does its migrated form (" + migratedReport.toStdString() + ")");
-        int differing = 0;
-        for (const auto& spec : voxatl::parameterSpecs())
-            if (! near(value(fromV1, spec.id.c_str()), value(fromMigrated, spec.id.c_str())))
-                ++differing;
-        check(differing == 0, "both routes land the same values (" + std::to_string(differing)
-                                  + " parameters differ)");
     }
 
     // ---- mono hosts: a single-channel block is run through both sides of the

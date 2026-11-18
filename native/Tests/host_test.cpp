@@ -1,7 +1,8 @@
 /* A minimal host: loads the built AU and VST3 through JUCE's plugin formats the
    way a DAW would, instantiates each, renders audio through it, checks the
-   latency it reports, drives it by parameter ID, and lists every parameter the
-   host can see (identity, name, current text, normalised value, steps).
+   latency it reports, drives it by parameter ID, lists every parameter the host
+   can see (identity, name, current text, normalised value, steps), and writes
+   each declared default back through the format to require the same bits.
 
    Usage: host_test [bundle ...] — with no arguments it looks in dist/plugins and
    in the build's own artefacts directory. Exit status is non-zero if any check
@@ -19,10 +20,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
 #include <string>
 #include <vector>
+
+#if JUCE_MAC
+#include <mach-o/dyld.h>
+#endif
 
 namespace {
 
@@ -223,6 +231,100 @@ bool carriesThisTreesEditorHash(const juce::File& bundle) {
     return false;
 }
 
+/* The code the host actually opened, as against the bundle it was handed.
+
+   An Audio Unit is chosen by description, not by path: the system registrar
+   answers with whichever installed copy declares that id, so a bundle named on
+   the command line can be ignored in favour of the one under ~/Library — a
+   dist/legacy build then reports the installed build's parameters, counts and
+   latency under its own name, and every check passes on code no host loaded.
+   The registrar will not say which file it read (JUCE writes the path it was
+   asked for into the description), but the process will: the image it loaded is
+   named by dyld. The path has to be the bundle's own binary, not merely a file
+   with the same bytes — two copies of one build are still two files, and a gate
+   that accepted the twin would be certifying a copy of the code under test. */
+
+/* Every VoxAtl image dyld has mapped in this process, in load order. Snapshot it
+   around createPluginInstance: the difference is the image *this* instantiation
+   opened, so a later check cannot be satisfied by a copy that was already there.
+   Both formats are listed because host_test can load the AU and the VST3 in one
+   run; the snapshot, not the format name, says which one is new. */
+juce::StringArray voxatlImagesInProcess() {
+    juce::StringArray out;
+   #if JUCE_MAC
+    const uint32_t images = _dyld_image_count();
+    for (uint32_t i = 0; i < images; ++i) {
+        const char* const name = _dyld_get_image_name(i);
+        if (name == nullptr) continue;
+        const auto path = juce::File(name).getFullPathName();
+        if (path.contains("/VoxAtl.component/") || path.contains("/VoxAtl.vst3/")) out.add(path);
+    }
+   #endif
+    return out;
+}
+
+juce::String whatWasLoadedInsteadOf(const juce::File& bundle,
+                                    const juce::StringArray& before,
+                                    const juce::StringArray& after) {
+   #if JUCE_MAC
+    const auto binaries = bundleBinaries(bundle);
+    auto belongsToBundle = [&binaries](const juce::String& path) {
+        const juce::File image(path);
+        for (const auto& binary : binaries)
+            if (image == binary) return true;
+        return false;
+    };
+
+    juce::StringArray added;
+    for (const auto& path : after)
+        if (! before.contains(path)) added.add(path);
+
+    if (! added.isEmpty()) {
+        juce::StringArray foreign;
+        for (const auto& path : added)
+            if (! belongsToBundle(path)) foreign.add(path);
+        if (foreign.isEmpty()) return {};
+        return foreign.joinIntoString(", ");
+    }
+
+    /* Nothing new: the instance reused code that was already mapped (a second
+       instance, or this format was loaded by an earlier argument). Then the only
+       proof left is that the named bundle's own binary is what was mapped. */
+    if (after.isEmpty()) return "no VoxAtl code is loaded in this process";
+    for (const auto& path : after)
+        if (belongsToBundle(path)) return {};
+    return after.joinIntoString(", ");
+   #else
+    juce::ignoreUnused(bundle, before, after);
+    return {};
+   #endif
+}
+
+/* The one check both modes make on a loaded instance: the image this call opened
+   is the bundle named, and a mismatch names the code that was loaded instead. */
+bool loadedTheBundleNamed(const juce::File& file, const juce::StringArray& before,
+                          const juce::StringArray& after) {
+    if (const auto instead = whatWasLoadedInsteadOf(file, before, after); instead.isNotEmpty()) {
+        check(false, "the host loaded " + instead.toStdString() + ", not "
+                         + file.getFullPathName().toStdString()
+                         + " (an Audio Unit loads from its installed copy, so name that path)");
+        return false;
+    }
+    // Name the image dyld mapped, not just the bundle asked for: the pass line
+    // should be evidence of which file ran, and a copy with the same contents
+    // still has a different path.
+    juce::String loaded;
+   #if JUCE_MAC
+    for (const auto& path : after)
+        for (const auto& binary : bundleBinaries(file))
+            if (juce::File(path) == binary) loaded = path;
+   #endif
+    check(true, "the host loaded "
+                    + (loaded.isNotEmpty() ? loaded : file.getFullPathName()).toStdString()
+                    + ", the bundle named");
+    return true;
+}
+
 /* The range as the shipped bundle reports it, one row per parameter: the
    endpoint texts a host shows (they carry the unit) and the IDs/names needed to
    tie them back to Tests/param_ids.txt. `--ranges` prints these rows instead of
@@ -238,11 +340,18 @@ void dumpRanges(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat
         std::exit(1);
     }
     juce::String error;
+    const auto imagesBefore = voxatlImagesInProcess();
     std::unique_ptr<juce::AudioPluginInstance> instance =
         manager.createPluginInstance(*types[0], kSampleRate, kBlock, error);
+    const auto imagesAfter = voxatlImagesInProcess();
     if (instance == nullptr) {
         std::fprintf(stderr, "cannot instantiate %s: %s\n", file.getFullPathName().toRawUTF8(),
                      error.toRawUTF8());
+        std::exit(1);
+    }
+    if (const auto instead = whatWasLoadedInsteadOf(file, imagesBefore, imagesAfter); instead.isNotEmpty()) {
+        std::fprintf(stderr, "cannot dump %s: the host loaded %s instead — name the installed copy\n",
+                     file.getFullPathName().toRawUTF8(), instead.toRawUTF8());
         std::exit(1);
     }
     instance->setPlayConfigDetails(2, 2, kSampleRate, kBlock);
@@ -355,20 +464,73 @@ std::unique_ptr<juce::XmlElement> findPluginState(juce::XmlElement& envelope) {
     return nullptr;
 }
 
+/* Removes the program a state names, in place: what a build older than
+   currentProgram wrote is the same tree without that attribute. The VST3
+   wrapper's base64 child is decoded, stripped and put back; the AU keeps a
+   ClassInfo plist this host cannot open, so it answers false there and the caller
+   says so rather than pretending the case was covered. */
+// Set by whichever format can carry the old-format case, so the run as a whole
+// says whether it was covered through a host wrapper at all.
+static bool oldStateExercised = false;
+
+bool oldStateBytes(juce::XmlElement& envelope, juce::MemoryBlock& out) {
+    auto looksLikeState = [](juce::XmlElement* xml) {
+        return xml != nullptr && xml->getNumChildElements() > 0
+               && xml->getChildElement(0)->hasTagName("PARAM");
+    };
+    for (int i = 0; i < envelope.getNumChildElements(); ++i) {
+        juce::MemoryBlock decoded;
+        if (! decoded.fromBase64Encoding(envelope.getChildElement(i)->getAllSubText().trim())
+            || decoded.getSize() == 0)
+            continue;
+        std::unique_ptr<juce::XmlElement> inner(
+            juce::AudioProcessor::getXmlFromBinary(decoded.getData(), int(decoded.getSize())));
+        if (! looksLikeState(inner.get()) || ! inner->hasAttribute("currentProgram"))
+            continue;
+        inner->removeAttribute("currentProgram");
+        juce::MemoryBlock reencoded;
+        juce::AudioProcessor::copyXmlToBinary(*inner, reencoded);
+
+        /* Rebuilt rather than edited in place: setText() appends a text node to an
+           element that already has one, so writing the new bytes over the old ones
+           leaves both and the envelope still decodes to the state it had. */
+        juce::XmlElement rebuilt(envelope.getTagName());
+        for (int a = 0; a < envelope.getNumAttributes(); ++a)
+            rebuilt.setAttribute(envelope.getAttributeName(a), envelope.getAttributeValue(a));
+        for (int c = 0; c < envelope.getNumChildElements(); ++c) {
+            auto* copy = new juce::XmlElement(*envelope.getChildElement(c));
+            rebuilt.addChildElement(copy);
+            if (c == i) {
+                copy->deleteAllChildElements();
+                copy->addTextElement(reencoded.toBase64Encoding());
+            }
+        }
+        juce::AudioProcessor::copyXmlToBinary(rebuilt, out);
+        return true;
+    }
+    return false;
+}
+
 void testStateRoundTrip(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& format,
                         const juce::File& file) {
     std::printf("\n== %s through %s: saved state\n", file.getFileName().toRawUTF8(),
                 format.getName().toRawUTF8());
     juce::OwnedArray<juce::PluginDescription> types;
     format.findAllTypesForFile(types, file.getFullPathName());
-    check(! types.isEmpty(), "the bundle offers a plugin type");
+    check(! types.isEmpty(), "the bundle offers a plugin type through "
+                             + format.getName().toStdString()
+                             + " (an Audio Unit is visible only inside a login session: the "
+                               "registrar answers only there)");
     if (types.isEmpty()) return;
 
     juce::String error;
+    const auto imagesBefore = voxatlImagesInProcess();
     std::unique_ptr<juce::AudioPluginInstance> instance =
         manager.createPluginInstance(*types[0], kSampleRate, kBlock, error);
+    const auto imagesAfter = voxatlImagesInProcess();
     check(instance != nullptr, "instantiated by the host (" + error.toStdString() + ")");
     if (instance == nullptr) return;
+    if (! loadedTheBundleNamed(file, imagesBefore, imagesAfter)) return;
     instance->setPlayConfigDetails(2, 2, kSampleRate, kBlock);
     instance->prepareToPlay(kSampleRate, kBlock);
 
@@ -386,6 +548,7 @@ void testStateRoundTrip(juce::AudioPluginFormatManager& manager, juce::AudioPlug
        before the parameters are moved: setCurrentProgram resets them all. */
     const int programCount = instance->getNumPrograms();
     const int programBeforeSave = programCount > 2 ? 2 : 0;
+    const juce::String programNameBeforeSave = instance->getProgramName (programBeforeSave);
     instance->setCurrentProgram(programBeforeSave);
     int movable = 0;
     // A different value on every parameter, none of them the one it started at,
@@ -500,9 +663,19 @@ void testStateRoundTrip(juce::AudioPluginFormatManager& manager, juce::AudioPlug
        just below: the instance is on Default when the state is put back, and the
        plug-in writes that state out again, so a program that did not return
        writes a different blob than the one it was given. */
-    std::printf("  %s answers getCurrentProgram() = %d after the restore (the state was saved on %d);\n"
-                "  the wrapper's answer is its own bookkeeping, and the blob is what is compared\n",
-                format.getName().toRawUTF8(), instance->getCurrentProgram(), programBeforeSave);
+    /* The program a host shows after a reopen is what the plug-in answers when
+       asked: the AU serves kAudioUnitProperty_PresentPreset from a cached preset
+       the wrapper refreshes when the processor reports a program change, and the
+       VST3 keeps a Program parameter. Both are required here, not printed: a
+       restore that left them stale is what showed the wrong preset in a host. */
+    check(instance->getCurrentProgram() == programBeforeSave,
+          "the wrapper reports the program the state was saved on ("
+              + std::to_string(instance->getCurrentProgram()) + " vs "
+              + std::to_string(programBeforeSave) + ")");
+    check(instance->getProgramName(instance->getCurrentProgram()) == programNameBeforeSave,
+          "and names it what it was called when saved ('"
+              + instance->getProgramName(instance->getCurrentProgram()).toStdString()
+              + " vs '" + programNameBeforeSave.toStdString() + "')");
 
     // Non-parameter state is whatever else the blob holds. This host cannot
     // interpret the wrapper's envelope, so the claim it can make is the strongest
@@ -514,6 +687,88 @@ void testStateRoundTrip(juce::AudioPluginFormatManager& manager, juce::AudioPlug
     check(again == saved, "and the blob it writes back after the restore is the blob it was given ("
                               + std::to_string(again.getSize()) + " vs "
                               + std::to_string(saved.getSize()) + " bytes)");
+
+    /* ---- a session saved before the state named its program -----------------
+       A build older than currentProgram wrote the same parameters and no program
+       attribute. Those blobs are what a user reopens, so the contract is pinned
+       here rather than only in the loader: every parameter comes back, the answer
+       does not depend on the program this instance happened to be showing, and
+       re-saving writes Default in so the next load says the same. */
+    juce::MemoryBlock legacy;
+    bool cut = false;
+    if (auto envelope = std::unique_ptr<juce::XmlElement>(
+            juce::AudioProcessor::getXmlFromBinary(saved.getData(), int(saved.getSize())))) {
+        cut = oldStateBytes(*envelope, legacy);
+    }
+    if (! cut)
+        std::printf("  the old-format case is not exercised through %s: its state is opaque here\n",
+                    format.getName().toRawUTF8());
+
+    auto stateText = [](const juce::MemoryBlock& blob) {
+        auto envelope = std::unique_ptr<juce::XmlElement>(
+            juce::AudioProcessor::getXmlFromBinary(blob.getData(), int(blob.getSize())));
+        auto state = envelope != nullptr ? findPluginState(*envelope) : nullptr;
+        return state != nullptr ? state->toString() : juce::String();
+    };
+
+    if (cut) {
+        oldStateExercised = true;
+        const juce::String oldState = stateText(legacy);
+        check(! oldState.isEmpty() && ! oldState.contains("currentProgram"),
+              "the state handed to the instance has the parameters and no program ("
+                  + std::to_string(oldState.length()) + " characters)");
+        const int strayA = programCount > 3 ? 3 : 0;
+        const int strayB = programCount > 5 ? 5 : 0;
+
+        instance->setCurrentProgram(strayA);
+        instance->setStateInformation(legacy.getData(), int(legacy.getSize()));
+        check(instance->getCurrentProgram() == 0,
+              "and it comes back on Default, not the program it was showing ("
+                  + std::to_string(instance->getCurrentProgram()) + " vs " + std::to_string(strayA) + ")");
+        const auto fromOld = snapshotParameters(*instance, true);
+        juce::MemoryBlock rewrittenA;
+        instance->getStateInformation(rewrittenA);
+
+        int oldMisses = 0;
+        std::string firstOldMiss;
+        for (size_t i = 0; i < expected.size() && i < fromOld.size(); ++i)
+            if (std::fabs(expected[i].value - fromOld[i].value) > 1e-4f) {
+                ++oldMisses;
+                if (firstOldMiss.empty())
+                    firstOldMiss = expected[i].identity.toStdString() + ": "
+                                   + std::to_string(expected[i].value) + " in the state, "
+                                   + std::to_string(fromOld[i].value) + " after it loaded";
+            }
+        check(fromOld.size() == expected.size(),
+              "a state written before the program existed exposes the same parameters");
+        check(oldMisses == 0, "and every one of them loads intact ("
+                                  + std::to_string(oldMisses) + " off"
+                                  + (firstOldMiss.empty() ? "" : ", first: " + firstOldMiss) + ")");
+
+        // The same bytes, onto an instance showing a different program: what comes
+        // back must not depend on the one it was showing.
+        instance->setCurrentProgram(strayB);
+        instance->setStateInformation(legacy.getData(), int(legacy.getSize()));
+        juce::MemoryBlock rewrittenB;
+        instance->getStateInformation(rewrittenB);
+        const juce::String stateA = stateText(rewrittenA);
+        check(! stateA.isEmpty() && stateA == stateText(rewrittenB),
+              "and what it restores is the same whichever program was loaded before ("
+                  + std::to_string(strayA) + " vs " + std::to_string(strayB) + ")");
+
+        const juce::String programWritten = [&] {
+            auto envelope = std::unique_ptr<juce::XmlElement>(
+                juce::AudioProcessor::getXmlFromBinary(rewrittenA.getData(), int(rewrittenA.getSize())));
+            auto state = envelope != nullptr ? findPluginState(*envelope) : nullptr;
+            return state != nullptr ? state->getStringAttribute("currentProgram")
+                                    : juce::String("(no state element)");
+        }();
+        check(programWritten == "0",
+              "and re-saving it writes Default in, so the next load agrees ("
+                  + programWritten.toStdString() + ")");
+        std::printf("  an old state loads on %s, the instance was on %d before it\n",
+                    instance->getProgramName(0).toRawUTF8(), strayB);
+    }
 
     // And what the blob contains: the plug-in's own state, found inside the
     // wrapper's envelope where the format allows it. It holds a parameter per
@@ -555,7 +810,153 @@ void testStateRoundTrip(juce::AudioPluginFormatManager& manager, juce::AudioPlug
     instance->releaseResources();
 }
 
-void testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& format, const juce::File& file) {
+/* The rates and block sizes a DAW hands over. Everything else in this test runs
+   at 48 kHz in 512-frame blocks; a host's buffer setting and the interface decide
+   both, and a session can change either under a live instance.
+
+   Each configuration gets its own instance, created at that rate and block size,
+   because that is what a host does when it opens a session at those settings —
+   and because re-preparing one instance across the whole matrix is a different
+   scenario, exercised on its own below. The latency is not recomputed here: a
+   host test that copied the plug-in's latency rule would be checking the copy.
+   What it requires is that one rate reports one latency whatever the block size,
+   that the figure grows with the rate rather than staying at the 48 kHz one, and
+   that after a rate change the live instance reports what a clean one does. */
+void testRates(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& format,
+               const juce::File& file) {
+    std::printf("\n== %s through %s: rates and block sizes\n", file.getFileName().toRawUTF8(),
+                format.getName().toRawUTF8());
+    juce::OwnedArray<juce::PluginDescription> types;
+    format.findAllTypesForFile(types, file.getFullPathName());
+    if (types.isEmpty()) return;
+
+    const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+    const int strides[] = {1, 2, 3, 7, 16, 64, 128, 256, 512, 1024};
+    int latencyByRate[6] = {};
+
+    /* One buffer of the size the instance was prepared for, filled with a 440 Hz
+       tone. Returns whether it stayed finite and the peak it reached; the caller
+       runs it past the reported latency first, so the peak is the tone and not
+       the shifter filling. */
+    auto play = [](juce::AudioPluginInstance& io, double rate, int block, int blocks) {
+        juce::AudioBuffer<float> buffer(2, block);
+        juce::MidiBuffer midi;
+        double phase = 0.0;
+        const double inc = 2.0 * juce::MathConstants<double>::pi * 440.0 / rate;
+        bool finite = true;
+        float peak = 0.0f;
+        for (int b = 0; b < blocks; ++b) {
+            for (int i = 0; i < block; ++i) {
+                const float v = float(0.25 * std::sin(phase));
+                phase += inc;
+                buffer.setSample(0, i, v);
+                buffer.setSample(1, i, v);
+            }
+            io.processBlock(buffer, midi);
+            for (int i = 0; i < block; ++i) {
+                const float v = buffer.getSample(0, i);
+                if (! std::isfinite(v)) finite = false;
+                peak = std::max(peak, std::fabs(v));
+            }
+        }
+        return std::make_pair(finite, peak);
+    };
+
+    for (int r = 0; r < 6; ++r) {
+        const double rate = rates[r];
+        int rough = 0, silent = 0, drifting = 0, firstBad = 0, latency = 0;
+        double quietest = 1.0;
+        for (int block : strides) {
+            juce::String error;
+            std::unique_ptr<juce::AudioPluginInstance> opened =
+                manager.createPluginInstance(*types[0], rate, block, error);
+            if (opened == nullptr) {
+                check(false, "an instance at " + std::to_string(int(rate)) + " Hz in blocks of "
+                                 + std::to_string(block) + " (" + error.toStdString() + ")");
+                return;
+            }
+            opened->setPlayConfigDetails(2, 2, rate, block);
+            opened->prepareToPlay(rate, block);
+            const int reported = opened->getLatencySamples();
+            if (latency == 0) latency = reported;
+            else if (reported != latency) {
+                ++drifting;
+                if (firstBad == 0) firstBad = block;
+            }
+            /* Past the latency, then eight more blocks, so a block of one frame
+               is measured on the tone rather than on the shifter's filling. */
+            const auto run = play(*opened, rate, block, latency / block + 8);
+            if (! run.first) {
+                ++rough;
+                if (firstBad == 0) firstBad = block;
+            }
+            if (run.second < 1.0e-3f) {
+                ++silent;
+                if (firstBad == 0) firstBad = block;
+            }
+            quietest = std::min(quietest, double(run.second));
+            opened->releaseResources();
+        }
+        latencyByRate[r] = latency;
+        if (latency <= 0) ++drifting;
+        check(rough == 0 && silent == 0 && drifting == 0,
+              std::to_string(int(rate)) + " Hz in blocks 1..1024: finite, audible and one latency "
+                  "whatever the block size (" + std::to_string(latency) + " samples, quietest peak "
+                  + std::to_string(quietest) + ", first bad block size " + std::to_string(firstBad)
+                  + ", " + std::to_string(drifting) + " different latencies)");
+    }
+    check(latencyByRate[5] > latencyByRate[0] && latencyByRate[3] > latencyByRate[1],
+          "the reported latency follows the rate rather than the 48 kHz figure ("
+              + std::to_string(latencyByRate[0]) + " at 44.1 kHz, " + std::to_string(latencyByRate[1])
+              + " at 48, " + std::to_string(latencyByRate[3]) + " at 96, "
+              + std::to_string(latencyByRate[5]) + " at 192)");
+
+    // ---- a live instance: a rate change and a repeated prepareToPlay --------
+    // The other half of what a session does to a plug-in that is already running:
+    // a project opened at another rate, a buffer resized, a device reopened.
+    juce::String error;
+    std::unique_ptr<juce::AudioPluginInstance> live =
+        manager.createPluginInstance(*types[0], 44100.0, 512, error);
+    check(live != nullptr, "an instance for the mid-session changes (" + error.toStdString() + ")");
+    if (live == nullptr) return;
+
+    live->setPlayConfigDetails(2, 2, 44100.0, 512);
+    live->prepareToPlay(44100.0, 512);
+    play(*live, 44100.0, 512, latencyByRate[0] / 512 + 8);
+    live->releaseResources();
+    live->setPlayConfigDetails(2, 2, 96000.0, 512);
+    live->prepareToPlay(96000.0, 512);
+    check(live->getLatencySamples() == latencyByRate[3],
+          "a rate change mid-session reports the 96 kHz latency ("
+              + std::to_string(live->getLatencySamples()) + " vs "
+              + std::to_string(latencyByRate[3]) + " from a clean instance)");
+    const auto changed = play(*live, 96000.0, 512, latencyByRate[3] / 512 + 8);
+    check(changed.first && changed.second > 1.0e-3f,
+          "and keeps producing audio (peak " + std::to_string(changed.second) + ")");
+
+    live->prepareToPlay(96000.0, 512);
+    live->prepareToPlay(96000.0, 512);
+    const auto twice = play(*live, 96000.0, 512, latencyByRate[3] / 512 + 8);
+    check(twice.first && twice.second > 1.0e-3f,
+          "a repeated prepareToPlay leaves the instance working (peak "
+              + std::to_string(twice.second) + ")");
+
+    live->setPlayConfigDetails(2, 2, 48000.0, 128);
+    live->prepareToPlay(48000.0, 128);
+    /* The figure is printed, not required: JUCE's VST3 client keeps the latency it
+       was last told until the restart the change requests has run, and this test has
+       no message loop to run it. The matrix above already holds the plug-in's own
+       figure for 48 kHz, and the check before this one holds the first change. */
+    std::printf("  latency after the mid-session change to 48 kHz / 128 frames: %d samples "
+                "(a fresh instance at that setting reports %d)\n",
+                live->getLatencySamples(), latencyByRate[1]);
+    const auto smaller = play(*live, 48000.0, 128, latencyByRate[1] / 128 + 8);
+    check(smaller.first && smaller.second > 1.0e-3f,
+          "and leaves it working (peak " + std::to_string(smaller.second) + ")");
+    live->releaseResources();
+}
+
+bool testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& format, const juce::File& file) {
     std::printf("\n== %s\n", file.getFileName().toRawUTF8());
     check(format.fileMightContainThisPluginType(file.getFullPathName()),
           format.getName().toStdString() + " claims the bundle");
@@ -563,7 +964,7 @@ void testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& f
     juce::OwnedArray<juce::PluginDescription> types;
     format.findAllTypesForFile(types, file.getFullPathName());
     check(types.size() >= 1, "found " + std::to_string(types.size()) + " plugin type(s)");
-    if (types.isEmpty()) return;
+    if (types.isEmpty()) return false;
 
     auto* desc = types[0];
     std::printf("  name: %s   manufacturer: %s   version: %s   format: %s\n",
@@ -571,10 +972,16 @@ void testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& f
                 desc->version.toRawUTF8(), desc->pluginFormatName.toRawUTF8());
 
     juce::String error;
+    const auto imagesBefore = voxatlImagesInProcess();
     std::unique_ptr<juce::AudioPluginInstance> instance =
         manager.createPluginInstance(*desc, kSampleRate, kBlock, error);
+    const auto imagesAfter = voxatlImagesInProcess();
     check(instance != nullptr, "instantiated by the host (" + error.toStdString() + ")");
-    if (instance == nullptr) return;
+    if (instance == nullptr) return false;
+    /* A stale bundle would otherwise be measured against the installed copy's
+       parameters under its own name, so nothing below runs on code that is not
+       the bundle this was asked to test. */
+    if (! loadedTheBundleNamed(file, imagesBefore, imagesAfter)) return false;
 
     instance->setPlayConfigDetails(2, 2, kSampleRate, kBlock);
     instance->prepareToPlay(kSampleRate, kBlock);
@@ -614,6 +1021,49 @@ void testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& f
         const bool ok = spec != nullptr && countByName(*instance, juce::String(spec->name)) == 1;
         check(ok, std::string("host lists ") + probe + " as '" + (spec ? spec->name : "?") + "'");
     }
+
+    /* auval's parameter test in the format's own terms: it reads the declared
+       default, sets it, reads it back and compares the two exactly, warning
+       "did not retain default value when set" when they differ. A skewed range
+       whose two directions do not invert moves a default by a ULP — `B1 Freq`
+       55 Hz came back 54.999985 — and a host that writes the default then saves
+       the parameter stores that drift. Compare bits, not a tolerance: the two
+       values print the same to six decimals, which is why the warning looked
+       like a false alarm and is not one. The defaults themselves are declared
+       on round-trip-stable values in PluginProcessor.cpp; this is the gate that
+       notices when a future range or default breaks that. */
+    int defaultsMoved = 0, nonFiniteDefaults = 0;
+    juce::String firstMoved;
+    for (auto* p : params) {
+        const float declared = p->getDefaultValue();
+        if (! std::isfinite(declared)) {
+            // Equal NaN bits would pass the comparison below, but a NaN default
+            // is not one a host can accept; do not write it into the instance.
+            ++nonFiniteDefaults;
+            if (firstMoved.isEmpty())
+                firstMoved = p->getName(64).trim() + " advertises a non-finite default";
+            continue;
+        }
+        p->setValueNotifyingHost(declared);
+        const float readBack = p->getValue();
+        std::uint32_t before = 0, after = 0;
+        std::memcpy(&before, &declared, sizeof before);
+        std::memcpy(&after, &readBack, sizeof after);
+        if (before != after || ! std::isfinite(readBack)) {
+            ++defaultsMoved;
+            if (firstMoved.isEmpty())
+                firstMoved = p->getName(64).trim()
+                             + " declared 0x" + juce::String::toHexString((juce::int64) before).paddedLeft('0', 8)
+                             + " came back 0x" + juce::String::toHexString((juce::int64) after).paddedLeft('0', 8);
+        }
+    }
+    check(defaultsMoved == 0 && nonFiniteDefaults == 0,
+          "every declared default survives set-then-read-back bit for bit ("
+              + std::to_string(params.size()) + " checked"
+              + (nonFiniteDefaults == 0 ? "" : ", " + std::to_string(nonFiniteDefaults) + " non-finite")
+              + (defaultsMoved == 0 ? "" : ", " + std::to_string(defaultsMoved) + " moved")
+              + (firstMoved.isEmpty() ? "" : ", first: " + firstMoved.toStdString())
+              + ")");
 
     // ---- programs: what Logic's preset menu and the VST3 program list show.
     // A stub that reports one program named "Default" leaves both menus with
@@ -836,6 +1286,7 @@ void testOne(juce::AudioPluginFormatManager& manager, juce::AudioPluginFormat& f
     listParameters(*instance);
     exposedByFormat.push_back({format.getName(), parameterRows(*instance)});
     instance->releaseResources();
+    return true;
 }
 
 } // namespace
@@ -908,7 +1359,10 @@ int main(int argc, char** argv) {
         }
         if (ranges) dumpRanges(manager, *chosen, file);
         else if (stateMode) testStateRoundTrip(manager, *chosen, file);
-        else testOne(manager, *chosen, file);
+        else if (testOne(manager, *chosen, file)) {
+            // the rate matrix only means something on the bundle that was verified
+            testRates(manager, *chosen, file);
+        }
     }
 
     // The two formats do not present the list in the same order: the AU gives a
@@ -963,6 +1417,11 @@ int main(int argc, char** argv) {
                   + " parameter-table names are exposed by both formats ("
                   + std::to_string(missingInA) + " / " + std::to_string(missingInB) + " missing)");
     }
+
+    if (stateMode)
+        check(oldStateExercised,
+              "a state written before the program existed was loaded through a host wrapper, "
+              "not only through the plug-in's own code path");
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

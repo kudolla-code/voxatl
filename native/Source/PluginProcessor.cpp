@@ -1,8 +1,10 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
+#include "dsp/SameValue.h"
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <set>
 #include <string>
@@ -13,6 +15,24 @@ juce::NormalisableRange<float> rangeFor(const voxatl::ParamSpec& s) {
     juce::NormalisableRange<float> r(s.min, s.max, s.interval > 0.0f ? s.interval : 0.0f);
     if (s.logarithmic && s.min > 0.0f) r.setSkewForCentre(std::sqrt(s.min * s.max));
     return r;
+}
+
+/* A host sends a parameter normalised, and AudioParameterFloat maps it through
+   the range's float pow()/exp() pair; on a skewed range that pair does not
+   always invert. `B1 Freq`'s 55 Hz came back 54.999985 after a set, so anything
+   that wrote the parameter left the default it advertises — auval's "did not
+   retain default value when set". Declaring the default on a fixed point of the
+   pair makes set-then-read return the same bits. Sixteen passes is far more than
+   any default needs; if one ever fails to settle, host_test's declared-default
+   check fails on the value the loop stopped at. */
+float roundTripStable(const juce::NormalisableRange<float>& range, float value) {
+    float v = range.snapToLegalValue(value);
+    for (int pass = 0; pass < 16; ++pass) {
+        const float back = range.snapToLegalValue(range.convertFrom0to1(range.convertTo0to1(v)));
+        if (voxatl::sameValue(back, v)) return v;
+        v = back;
+    }
+    return v;
 }
 
 juce::String valueToText(const voxatl::ParamSpec& s, float v) {
@@ -110,7 +130,15 @@ float textToValue(const voxatl::ParamSpec& s, const juce::String& text) {
     // (deessThr became 0 dB, its loudest setting). The minimum is where the
     // parameter starts, and it is what a host's read-out then shows.
     if (!startsWithNumber(typed)) return s.min;
-    return juce::jlimit(s.min, s.max, typed.getFloatValue());
+    const float parsed = typed.getFloatValue();
+    /* jlimit passes NaN straight through — both of its comparisons are false —
+       so a text value that parses as NaN would reach the parameter and silence
+       the chain. An exponent overflow such as "1e999" arrives as infinity.
+       Neither is a number this parameter can hold, so both take the same route
+       as any other unreadable text: the minimum, which is where the parameter
+       starts and what a host's read-out then shows. */
+    if (!std::isfinite(parsed)) return s.min;
+    return juce::jlimit(s.min, s.max, parsed);
 }
 
 } // namespace
@@ -149,8 +177,9 @@ VoxAtlAudioProcessor::VoxAtlAudioProcessor()
                       auto attributes = juce::AudioParameterFloatAttributes()
                                             .withStringFromValueFunction([s](float v, int) { return valueToText(s, v); })
                                             .withValueFromStringFunction([s](const juce::String& t) { return textToValue(s, t); });
+                      const auto range = rangeFor(s);
                       layout.add(std::make_unique<juce::AudioParameterFloat>(
-                          pid, name, rangeFor(s), s.def, attributes));
+                          pid, name, range, roundTripStable(range, s.def), attributes));
                       break;
                   }
               }
@@ -386,23 +415,26 @@ void VoxAtlAudioProcessor::setStateInformation(const void* data, int sizeInBytes
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         if (xml->hasTagName(apvts.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
-            // Read before the replace, which overwrites the root this property
-            // lives on. A state written before the field existed has no program
-            // in it, and leaves the one the host is showing alone rather than
-            // claiming the host is on Default.
+            // Read before the replace, which overwrites the root it lives on.
             const juce::var stored = tree.getProperty("currentProgram");
             apvts.replaceState(tree);
-            // An XML attribute arrives as text while a property written straight
-            // onto the tree is a number, so both are read as an index; anything
-            // that is not a whole number inside the program list is left alone
-            // rather than guessed at.
-            if (! stored.isVoid()) {
-                const juce::String text = stored.toString().trim();
-                const int index = text.getIntValue();
-                if (text.isNotEmpty() && text.containsOnly("0123456789")
-                    && index < voxatl::factoryPresetCount())
-                    currentProgram = index;
-            }
+            /* An attribute arrives as text and a property written onto the tree as
+               a number, so both are read as an index. A state that names no usable
+               program — written before the field existed, or naming an index this
+               build does not have — loads as Default: the values did not come from
+               the program the instance was showing, and the same bytes have to
+               give the same answer, so the fallback is a value. */
+            const juce::String text = stored.toString().trim();
+            const int index = text.getIntValue();
+            const bool usable = text.isNotEmpty() && text.containsOnly("0123456789")
+                                && index < voxatl::factoryPresetCount();
+            currentProgram = usable ? index : 0;
+            /* The AU refreshes its cached AUPreset only when the processor reports
+               a program change (juce_audio_plugin_client_AU_1.mm:
+               programChangedFlag → refreshCurrentPreset); without this it kept
+               answering -1/"Untitled" to kAudioUnitProperty_PresentPreset after a
+               reopen. The VST3 wrapper's Program parameter follows the same call. */
+            updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
     }
 }
@@ -432,25 +464,6 @@ void VoxAtlAudioProcessor::flattenVar(const juce::var& v, const juce::String& pr
     }
 }
 
-juce::var VoxAtlAudioProcessor::migratePreset(const juce::var& document, int fromVersion) {
-    auto* source = document.getDynamicObject();
-    if (source == nullptr) return document;
-    juce::DynamicObject::Ptr upgraded(new juce::DynamicObject());
-    for (const auto& prop : source->getProperties()) {
-        const juce::String name = prop.name.toString();
-        // Version 1 is the panel's own shape: it writes the keys it derives and
-        // the monitoring aids beside the values. A v2 document does not carry
-        // them, so they are dropped here rather than skipped later — one place
-        // decides what the current shape is.
-        if (fromVersion < 2
-            && (name == "mask" || name == "cue" || name == "cueOn" || name == "monitor"))
-            continue;
-        upgraded->setProperty(prop.name, prop.value);
-    }
-    upgraded->setProperty("formatVersion", presetFormatVersion);
-    return juce::var(upgraded.get());
-}
-
 bool VoxAtlAudioProcessor::loadBrowserPreset(const juce::String& json, juce::String& error) {
     juce::var parsed;
     const auto result = juce::JSON::parse(json, parsed);
@@ -459,35 +472,7 @@ bool VoxAtlAudioProcessor::loadBrowserPreset(const juce::String& json, juce::Str
         return false;
     }
 
-    // The shape the file was written in. No field at all means it predates the
-    // field: version 1, which is what the panel has always written and what the
-    // rules below are — the panel's derived keys are skipped and oversample
-    // arrives as 1 / 2 / 4. A newer shape is refused before anything is applied,
-    // because a parameter this build does not have could be a different thing
-    // under the same name, and half a preset is worse than none.
-    int version = 1;
-    {
-        const juce::var declared = parsed.getDynamicObject()->getProperty("formatVersion");
-        if (!declared.isVoid()) {
-            if (!declared.isInt() && !declared.isDouble()) {
-                error = "formatVersion is not a number: " + juce::JSON::toString(declared, true);
-                return false;
-            }
-            version = int(declared);
-        }
-    }
-    if (version < 1) {
-        error = "formatVersion " + juce::String(version) + " is not a shape this plug-in has written";
-        return false;
-    }
-    if (version > presetFormatVersion) {
-        error = "preset format version " + juce::String(version) + " is newer than this plug-in writes ("
-                + juce::String(presetFormatVersion) + "): open it in a newer VoxAtl";
-        return false;
-    }
-
     std::vector<std::pair<juce::String, juce::var>> leaves;
-    parsed = migratePreset(parsed, version);
     flattenVar(parsed, {}, leaves);
 
     int applied = 0;
@@ -497,8 +482,6 @@ bool VoxAtlAudioProcessor::loadBrowserPreset(const juce::String& json, juce::Str
         if (path.startsWith("mask") || path == "cueOn" || path == "monitor" || path == "cue"
             || path.startsWith("cue."))
             continue; // derived, or the panel's cue speed and monitoring aids
-        if (path == "formatVersion")
-            continue; // read above; not a parameter
         const auto it = pointers.find(path.toStdString());
         if (it == pointers.end()) {
             skipped.add(path);
@@ -546,9 +529,6 @@ bool VoxAtlAudioProcessor::loadBrowserPreset(const juce::String& json, juce::Str
 
 juce::String VoxAtlAudioProcessor::browserPresetJson() const {
     juce::DynamicObject::Ptr root(new juce::DynamicObject());
-    // the first thing in the file, so a reader can decide what it is holding
-    // before it has to interpret anything else in it
-    root->setProperty("formatVersion", presetFormatVersion);
     const auto specs = voxatl::parameterSpecs();
     for (const auto& s : specs) {
         const float v = raw(s.id.c_str());
@@ -605,6 +585,9 @@ void VoxAtlAudioProcessor::setCurrentProgram(int index) {
     resetToDefaults();
     for (const auto& value : presets[(size_t) index].values)
         setParameterValue(value.id, value.value);
+    // So the host's own preset display (Logic's menu, the AU's PresentPreset)
+    // follows a program chosen inside the editor rather than the one it last set.
+    updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
 }
 
 const juce::String VoxAtlAudioProcessor::getProgramName(int index) {

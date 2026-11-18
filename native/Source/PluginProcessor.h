@@ -50,25 +50,10 @@ public:
     /* The browser panel's preset JSON (src/app.js `params`) maps onto this
        plugin's parameters one-for-one: nested objects become dotted IDs, and
        `mask`, `cue`, `cueOn` and `monitor` are ignored because they are derived
-       or belong to the panel's monitoring aids.
-
-       The shape is versioned: `formatVersion` says which one a file was written
-       in. A file without the field predates it and is version 1 — the shape the
-       panel has always written, which the loader reads with the same rules. A
-       file from a newer shape is refused before a value is applied, because a
-       name it does not know may mean something else by a value it does. */
-    static constexpr int presetFormatVersion = 2;
-
-    /* A parsed preset brought up to the shape this build reads, before any value
-       is applied, so the loader reads one shape rather than a history of them.
-       Version 1 is what the panel writes: no `formatVersion` field, and the keys
-       it derives (mask) or keeps for its own monitoring (cue, cueOn, monitor)
-       stored beside the values. Upgrading drops those and stamps the version;
-       it does not touch a value, because a migration that guessed at what a
-       number meant is where a preset would change sound between builds without
-       anyone noticing. Versions newer than this build are refused before this
-       is called, not migrated down. */
-    static juce::var migratePreset(const juce::var& document, int fromVersion);
+       or belong to the panel's monitoring aids. The panel's `oversample` is
+       1 / 2 / 4 where the parameter is a choice index, which the loader converts.
+       There is no shape version to migrate: the panel's files and this build's
+       are read by the same rules, so a version field would name nothing. */
     bool loadBrowserPreset(const juce::String& json, juce::String& error);
     juce::String browserPresetJson() const;
 
