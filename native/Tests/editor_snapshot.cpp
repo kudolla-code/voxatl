@@ -10,6 +10,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/dsp/VoiceChain.h" /* targetLatency: what the menu must read */
 
 #include "TestGuiLayer.h"
 
@@ -58,6 +59,18 @@ void report(const std::string& what) {
     ++problems;
     std::printf("  PROBLEM  %s\n", what.c_str());
 }
+
+/* What a parameter reports while a host listens: b = a gesture began, c = a value
+   changed, e = a gesture ended. The editor writes its parameters directly, so the
+   begin/end calls it makes are only visible here. */
+struct GestureLog final : juce::AudioProcessorParameter::Listener {
+    struct Event { char kind; int index; };
+    std::vector<Event> events;
+    void parameterValueChanged (int index, float) override
+    { events.push_back ({'c', index}); }
+    void parameterGestureChanged (int index, bool starting) override
+    { events.push_back ({starting ? 'b' : 'e', index}); }
+};
 
 float singleLineWidth(const juce::Font& font, const juce::String& text) {
     if (text.isEmpty()) return 0.0f;
@@ -465,6 +478,40 @@ int main(int argc, char** argv) {
                     usingStandIn ? ("the " + std::to_string(standInW) + "x" + std::to_string(standInH)
                                     + " stood-in screen").c_str() : "the real screen");
     }
+    // The LATENCY menu must name the figure the host is told. It once printed the
+    // shifter's grain alone — 21.3 ms for NORMAL at 48 kHz — while the chain
+    // reported 2049 samples (42.7 ms) with KEEP on; both now come from
+    // targetLatency, and this reads the built menu back to prove it.
+    {
+        juce::ComboBox* latencyCombo = nullptr;
+        for (auto* cb : collect<juce::ComboBox>(*editor))
+            if (cb->getName() == "latencyMode") latencyCombo = cb;
+        if (latencyCombo == nullptr) {
+            report("the editor has no LATENCY menu");
+        } else {
+            const double sr = processor.sampleRateNow() > 0.0 ? processor.sampleRateNow() : 48000.0;
+            auto* keepParam = processor.state().getRawParameterValue("formantOn");
+            const bool formantOn = keepParam == nullptr || keepParam->load() > 0.5f;
+            if (latencyCombo->getNumItems() != 3)
+                report("the LATENCY menu lists " + std::to_string(latencyCombo->getNumItems())
+                       + " modes, not 3");
+            for (int i = 0; i < latencyCombo->getNumItems(); ++i) {
+                const juce::String text = latencyCombo->getItemText(i);
+                const double shown = text.fromFirstOccurrenceOf("(", false, false)
+                                         .upToFirstOccurrenceOf(" ", false, false).getDoubleValue();
+                const int samples = voxatl::VoiceChain::targetLatency(
+                    sr, latencyCombo->getItemId(i) - 1, formantOn);
+                const double want = double(samples) / sr * 1000.0;
+                if (shown <= 0.0 || std::fabs(shown - want) > 0.06)
+                    report("LATENCY item \"" + text.toStdString() + "\" reads "
+                           + std::to_string(shown) + " ms but that mode is "
+                           + std::to_string(want) + " ms at " + std::to_string(int(sr)) + " Hz");
+                else
+                    std::printf("  latency menu: %s = %d samples\n", text.toStdString().c_str(), samples);
+            }
+        }
+    }
+
     // the rack opens at the grid's size or the largest that fits this screen,
     // whichever is smaller; the layout audit below is the grid's own audit
     const int openedW = editor->getWidth(), openedH = editor->getHeight();
@@ -911,14 +958,7 @@ int main(int argc, char** argv) {
             // sources build — begin on taking the node, the drag steps, end on
             // release — and listens to the parameters the editor writes.
             {
-                struct GestureLog final : juce::AudioProcessorParameter::Listener {
-                    struct Event { char kind; int index; };   // b = begin, c = change, e = end
-                    std::vector<Event> events;
-                    void parameterValueChanged (int index, float) override
-                    { events.push_back ({'c', index}); }
-                    void parameterGestureChanged (int index, bool starting) override
-                    { events.push_back ({starting ? 'b' : 'e', index}); }
-                } log;
+                GestureLog log;
 
                 auto params = processor.getParameters();
                 for (auto* p : params) p->addListener(&log);
@@ -1597,7 +1637,55 @@ int main(int argc, char** argv) {
         } else {
             zoomIn->onClick();
             const int left = editor->getWidth();
+
+            // ---- a window closed with a drag still open must not leave the host
+            // holding a gesture: a mouseUp that never arrives is exactly what the
+            // face's destructor is for. The drag is opened here, the editor is
+            // destroyed, and the listener is taken off only afterwards — so the
+            // ends it saw can only be the destructor's.
+            GestureLog destroyLog;
+            auto params = processor.getParameters();
+            for (auto* p : params) p->addListener(&destroyLog);
+            if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
+                const int band = 4;
+                const auto grab = ed->eqHandlePoint(band);
+                ed->eqPressHandle(band);
+                ed->eqDragHandle(band, { grab.x - 6.0f, grab.y - 9.0f });
+            } else {
+                report("the editor is not the editor type the destroy-during-drag check expects");
+            }
+            int endsBefore = 0;
+            for (const auto& e : destroyLog.events) if (e.kind == 'e') ++endsBefore;
+            if (endsBefore != 0)
+                report("the drag closed " + std::to_string(endsBefore)
+                       + " gesture(s) before the window was destroyed");
             editor.reset();                       // the destructor writes the preference
+            for (auto* p : params) p->removeListener(&destroyLog);
+
+            std::vector<std::string> shapes(params.size());
+            for (const auto& e : destroyLog.events)
+                if (e.index >= 0 && e.index < int(shapes.size()))
+                    shapes[(size_t) e.index] += e.kind;
+
+            int gestures = 0, changes = 0;
+            for (size_t i = 0; i < shapes.size(); ++i) {
+                const auto& shape = shapes[i];
+                changes += int(std::count(shape.begin(), shape.end(), 'c'));
+                if (shape.empty()) continue;
+                ++gestures;
+                if (shape.front() != 'b' || shape.back() != 'e'
+                    || std::count(shape.begin(), shape.end(), 'b') != 1
+                    || std::count(shape.begin(), shape.end(), 'e') != 1)
+                    report("destroying the editor closed parameter " + std::to_string(i)
+                           + " as \"" + shape + "\", not one begin, its changes, one end");
+            }
+            if (gestures == 0)
+                report("the drag opened no gesture, so destroying the editor cannot be checked for closing one");
+            if (changes == 0)
+                report("the drag changed no value, so there was no edit for the destroyed editor to close");
+            std::printf("eq gesture: destroying the editor closed %d open gesture(s) over %d change(s)\n",
+                        gestures, changes);
+
             editor.reset(processor.createEditor());
             const int reopened = editor != nullptr ? editor->getWidth() : 0;
             std::printf("memory: left at %d px, a new editor opened at %d px\n", left, reopened);

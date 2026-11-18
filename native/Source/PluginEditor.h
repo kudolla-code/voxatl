@@ -251,6 +251,11 @@ private:
                    juce::Rectangle<int> area);
     void addChoice(const juce::String& id, const juce::String& label,
                    juce::Rectangle<int> area);
+    /* Rewrites the LATENCY menu when the sample rate or KEEP moves, so each mode
+       is named by the figure the host is told. */
+    void updateChoiceLabels();
+    double labelSampleRate {-1.0};
+    bool labelFormantOn {true};
     void rebuildFace();
     void setFaceOpen(bool open);
     /* one step on the zoom ladder: the same grid at another size, clamped to the
@@ -307,6 +312,9 @@ private:
 
     std::vector<std::unique_ptr<juce::Slider>> sliders;
     std::vector<std::unique_ptr<juce::Label>> sliderLabels;
+    /* the attachments own the host gesture as well as the value: SliderAttachment
+       opens one on drag start and closes it on release, so dragging a knob or a
+       fader reaches the host as one edit rather than a stream of changes */
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderAttachments;
     std::vector<std::unique_ptr<juce::ToggleButton>> toggles;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> toggleAttachments;

@@ -2,6 +2,7 @@
 
 #include "BinaryData.h"
 #include "EditorStamp.h" /* generated: the editor sources' SHA-256 */
+#include "dsp/VoiceChain.h" /* targetLatency: the figure the host is told */
 
 #include <cstdlib> /* getenv, for the test's settings-file override */
 #include <fstream> /* the size log is written in binary, so no line-ending translation */
@@ -274,6 +275,13 @@ int textWidth(const juce::Font& font, const juce::String& text) {
     return int(std::ceil(layout.getWidth()));
 }
 
+/* The LATENCY menu names each mode by the figure the host is told, not by the
+   shifter's grain alone. With KEEP on the formant stage adds its own 1024 frames
+   (2048 from 88.2 kHz up), so NORMAL at 48 kHz is 2049 samples -- 42.7 ms. The
+   label used to print 21.3 ms, which is the chain with KEEP off, so it disagreed
+   with the chip beside it. The figure is computed by VoiceChain::targetLatency,
+   the same call that sets the latency reported to the host, so they cannot
+   drift apart again. */
 juce::String displayChoice(const juce::String& id, const juce::String& value, int index,
                            double sampleRate, bool formantOn) {
     if (id == "latencyMode") {
@@ -1913,7 +1921,10 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
         if (t.midi > 0.5f) {
             if (auto* param = proc.state().getParameter("key")) {
                 const float pitchClass = float(int(std::lround(t.midi)) % 12);
+                // one click, one complete gesture, so the host can undo it
+                param->beginChangeGesture();
                 param->setValueNotifyingHost(param->convertTo0to1(pitchClass));
+                param->endChangeGesture();
             }
         }
     };
@@ -2013,8 +2024,12 @@ float VoxAtlAudioProcessorEditor::value(const char* id) const {
 }
 
 void VoxAtlAudioProcessorEditor::setBool(const char* id, bool on) {
-    if (auto* param = proc.state().getParameter(id))
+    // a toggle click is a complete change, not an open gesture
+    if (auto* param = proc.state().getParameter(id)) {
+        param->beginChangeGesture();
         param->setValueNotifyingHost(on ? 1.0f : 0.0f);
+        param->endChangeGesture();
+    }
 }
 
 void VoxAtlAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& label,
@@ -2144,6 +2159,32 @@ void VoxAtlAudioProcessorEditor::addChoice(const juce::String& id, const juce::S
     comboAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         proc.state(), id, *combo));
     combos.push_back(std::move(combo));
+}
+
+/* The LATENCY menu's figures depend on the sample rate and on KEEP, and the menu
+   is built once, so it is rewritten when either moves. changeItemText leaves the
+   selection and the ComboBoxAttachment alone, which setItemListEntries would
+   not. */
+void VoxAtlAudioProcessorEditor::updateChoiceLabels() {
+    const auto* spec = specFor("latencyMode");
+    if (spec == nullptr) return;
+    const double now = proc.sampleRateNow();
+    const double sr = now > 0.0 ? now : 48000.0;
+    auto* keep = proc.state().getRawParameterValue("formantOn");
+    const bool formantOn = keep == nullptr || keep->load() > 0.5f;
+    if (std::abs(sr - labelSampleRate) < 0.5 && formantOn == labelFormantOn) return;
+    labelSampleRate = sr;
+    labelFormantOn = formantOn;
+
+    for (auto& combo : combos) {
+        if (combo->getName() != "latencyMode") continue;
+        int index = 0;
+        for (const auto& c : voxatl::displayChoices(*spec)) {
+            combo->changeItemText(index + 1, displayChoice("latencyMode", juce::String(c), index, sr, formantOn));
+            ++index;
+        }
+        break;
+    }
 }
 
 void VoxAtlAudioProcessorEditor::rebuildFace() {
@@ -2671,6 +2712,9 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     roll.push(t);
 
     const double sr = proc.sampleRateNow();
+    // the LATENCY menu names each mode by the figure above it, so it follows the
+    // sample rate and KEEP rather than staying frozen at construction
+    updateChoiceLabels();
     srText = sr > 0.0 ? juce::String(sr / 1000.0, 1) + " kHz" : juce::String("--- kHz");
     osText = juce::String(t.oversample) + "x OS";
     // the chip shows what the host is compensating for. The chain's own figure
