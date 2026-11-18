@@ -615,10 +615,10 @@ the tool takes the logs only:
   reduction on a 180 Hz tone, all three oversampling settings, silence, and a
   silent right channel. Pitch and confidence, the formant stage's contribution
   to latency, the bypass null and each oversampling setting are checked at
-  44.1, 48, 88.2, 96 and 192 kHz, not just at 48. Every rate and block size a
-  host can hand over is covered: 44.1, 48, 88.2, 96, 176.4 and 192 kHz in blocks
-  of 1, 2, 3, 7, 16, 64, 128, 256,
-  512 and 1024 frames, each required to stay finite, audible, within 5 % of 440 Hz
+  44.1, 48, 88.2, 96 and 192 kHz — not just at 48 — and every rate and block
+  size a host can hand over is covered: 44.1, 48, 88.2, 96, 176.4 and 192 kHz
+  in blocks of 1, 2, 3, 7, 16, 64, 128, 256, 512 and 1024 frames, each required
+  to stay finite, audible, within 5 % of 440 Hz
   and reporting its own latency — 1966 samples at 44.1 kHz, 2049 at 48, 3931 at
   88.2, 4097 at 96 and above, where the shifter's grain is clamped. A chain
   re-prepared from 44.1 to 96 kHz mid-session, and one prepared twice at the same
