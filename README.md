@@ -66,7 +66,7 @@ writes `dist/VoxAtl.dmg`. It then verifies every signature, runs
 spectrum's simplification) and the panel's layout check, and prints
 the image's SHA-256.
 
-`VOXATL_HEADLESS=1` runs every check the way a build machine does: the editor
+`VOXATL_HEADLESS=1` runs the checks the way a build machine does: the editor
 audit, the host test and the typed-text test start without JUCE's GUI layer
 (`native/Tests/TestGuiLayer.h`), and the audit fits its window to a stood-in
 1440x815 screen. The DSP chain test links no JUCE at all, and the panel's layout
@@ -198,10 +198,21 @@ units, and LOAD / SAVE in the plugin editor's top bar read and write exactly the
 JSON the panel keeps in `localStorage`, so a preset dialled in here opens there
 and back.
 
-A minimal host (`native/Tests/host_test.cpp`) loads both bundles the way a DAW
-does — AudioUnit and VST3 through JUCE's plugin formats — instantiates them,
-renders audio, flips `bypass` by parameter, and lists all 80 parameters: 73
-checks, 0 failures. Both formats also expose eight factory programs — `Default`,
+A minimal host (`native/Tests/host_test.cpp`) loads both bundles through JUCE's
+AudioUnit and VST3 formats the way a DAW does — the AudioUnit from its installed
+copy, the VST3 from the build's own bundle — and fails if the code it opened is
+not the file it was handed. It instantiates them, renders audio, flips `bypass` by
+parameter, and lists all 80 parameters: 101 checks, 0 failures. On both formats it
+also writes every parameter's declared default through the host and reads it back
+bit for bit, so a skewed range whose two directions do not invert cannot ship a
+default that moves when a host sets it.
+That includes the rates and block sizes a session can be opened at — 44.1, 48, 88.2,
+96, 176.4 and 192 kHz in blocks of 1 to 1024 frames — and a rate change and a
+repeated `prepareToPlay` on a live instance.
+It also opens a gesture on a parameter, writes three values and closes it, and
+requires the callbacks to arrive as one begin, the changes, then one end — so a
+drag reaches a host as one undoable edit rather than a stream of separate changes.
+Both formats also expose eight factory programs — `Default`,
 `Lead Vocal`, `Backing Vocal`, `Spoken Word`, `Podcast Warm`, `Bright Air`,
 `Tight Radio`, `Smooth Take` — through the host's program API, which is what
 Logic's preset menu and the VST3 program list read; loading one resets every
@@ -238,8 +249,11 @@ bash tools/install-plugins.sh dist/legacy
 ```
 
 That build is what a Mac on 10.11–11 needs, and the image carries a copy of it
-once it has been made: `Plug-Ins-10.11` sits beside `Plug-Ins`, and the installer
-takes a folder, so on the older Mac run
+once it has been made *and loaded*: `Plug-Ins-10.11` sits beside `Plug-Ins`, but
+only when the packaging run installed it, validated it with `auval` and ran
+`host_test` against it on a Mac that can execute it — a folder of Intel binaries
+nothing has opened is not shipped, not even when `dist/legacy` exists. The
+installer takes a folder, so on the older Mac run
 
 ```sh
 bash "Install Plug-Ins.command" "Plug-Ins-10.11"

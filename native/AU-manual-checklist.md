@@ -30,6 +30,51 @@ Both hosts group their Audio Units menus by the manufacturer code, so look for
 shows that at the top level it is the same entry — the registration itself is
 `VxAt`.)
 
+## The scan and cache record, read without a screen
+
+Gathered on 2026-11-18 from the machine, not from a host window:
+
+- **Validated from cache.** Logic's newest scan log,
+  `~/Library/Caches/AudioUnitCache/Logs/AUScan18-11-2026_09-46-45.plist`, says at
+  09:46:47 `VoxAtl no need to start validator because of status success`: the
+  host reused a cached success and skipped the validator, so that launch did not
+  freshly revalidate the component. GarageBand reads the same shared cache;
+  the `AUScan` series is the only per-plug-in scan log here.
+- **Present in the shared cache.** `~/Library/Caches/AudioUnitCache/com.apple.audiounits.cache`
+  (rewritten 09:46, after the 04:39 install) carries a `VoxAtl` entry under
+  `VxAt` / `Vx01`.
+- **No instance count.** Neither that cache nor any of the ten `AUScan` logs has
+  an instance-count field (a text search of each finds none). They record
+  presence and validation, not whether a track holds an instance; only a project
+  file can show an insert.
+- **What the AU publishes.** `auval -v aufx Vx01 VxAt` on the installed
+  `~/Library/Audio/Plug-Ins/Components/VoxAtl.component` ends
+  `AU VALIDATION SUCCEEDED.`, reports 80 global parameters and passes its
+  `Latency` property check.
+
+The 80 parameter names, in published order:
+
+```
+Key, Mix, Comp On, Solo, Crossover 1, Crossover 2, Crossover 3, Crossover 4,
+Crossover 5, Scale, B5 Makeup, Limiter, B1 Q, B2 Q, B3 Q, B4 Q, B5 Q, B6 Q,
+B3 Ratio, De-ess Freq, Oversample, B4 Makeup, B1 Ratio, De-ess Thresh, B6 Ratio,
+Bypass, Input, B3 Makeup, Output, B1 Freq, B1 Gain, B2 Freq, B2 Gain, B3 Freq,
+B3 Gain, B4 Ratio, B4 Freq, B4 Gain, B1 On, B2 On, B3 On, B4 On, B5 On, B6 On,
+B5 Freq, B5 Gain, B6 Freq, B6 Gain, B2 Makeup, B2 Ratio, De-ess On, Pitch On,
+B1 Makeup, Strength, Formant, Keep Formants, B1 Attack, B1 Release, B1 Thresh,
+B2 Attack, B2 Release, B2 Thresh, B3 Attack, B3 Release, B3 Thresh, B4 Attack,
+B4 Release, B4 Thresh, B5 Attack, B5 Release, B5 Thresh, B6 Attack, B6 Release,
+B6 Thresh, Retune, B6 Makeup, De-ess Range, Latency, B5 Ratio, Listen
+```
+
+It reports latency to a host as 2049 samples (42.7 ms) at 48 kHz — 1966 at
+44.1 kHz, 3931 at 88.2 kHz, 4097 at 96 kHz and above (`host_test`; `auval`
+checks the property but does not print the figure).
+
+This is scan/cache and API evidence, **not a GUI observation**: it shows the
+host accepted the component and can instantiate it, not that anyone saw its
+window or heard its output. The sheet below stays empty on that distinction.
+
 ## Step 0 — install this tree's build first
 
 The copy already installed here is older than the tree: the binary in
@@ -88,10 +133,11 @@ are smoothed per sample; that check was red when this list was written.
        parameter matches the panel.
 8. [ ] Click **BYPASS** on the panel, then release it. **Expected:** dry, then
        processed again — this also proves the parameter reaches the audio thread.
-9. [ ] Read the latency: the panel's LATENCY figure, against the 2049 samples
-       (42.7 ms) expected at 48 kHz in NORMAL mode. Logic compensates
-       automatically, so the check is that the figure is the expected one and
-       that a dry/wet comparison shows no comb filtering.
+9. [ ] Read the latency: the panel's LATENCY chip and the LATENCY menu, against
+       the 2049 samples (42.7 ms) expected at 48 kHz in NORMAL mode with KEEP on.
+       **Expected:** the menu reads `NORMAL (42.7 ms)`, the same figure as the
+       chip. Logic compensates automatically, so the check is that both figures
+       are the expected one and that a dry/wet comparison shows no comb filtering.
 10. [ ] **Save** (⌘S), **quit** Logic, reopen the project. **Expected:** every
         parameter comes back, the editor reopens at the same size, the slot still
         reads `VoxAtl: VoxAtl`.
@@ -127,6 +173,11 @@ GarageBand exposes Audio Unit **effects** only, which is what this plug-in is
 9. [ ] **Share → Export Song to Disk** and listen to the exported file.
 
 ## Record the result
+
+The 2026-11-17 attempt was blocked before the AU was inserted: the session had no
+Screen Recording permission, so neither host could be seen or driven. This sheet
+is blank on purpose — that pass did not run, it did not pass. Leave the cells
+empty until a run that actually inserts the plug-in fills them in.
 
 Fill this in — `ok` or `fail` per cell, with the exact message for any failure —
 and this file can quote the run instead of asking for one.

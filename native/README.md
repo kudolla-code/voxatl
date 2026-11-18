@@ -276,7 +276,8 @@ The DSP core has no JUCE dependency, so it compiles on its own:
 cmake --build build --target chain_test && ./build/chain_test
 cmake --build build --target preset_test && ./build/preset_test_artefacts/Release/preset_test
 cmake --build build --target host_test && \
-  ./build/host_test_artefacts/Release/host_test ../dist/plugins/VoxAtl.component ../dist/plugins/VoxAtl.vst3
+  ./build/host_test_artefacts/Release/host_test \
+    "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" ../dist/plugins/VoxAtl.vst3
 cmake --build build --target editor_snapshot && \
   ./build/editor_snapshot_artefacts/Release/editor_snapshot /tmp/voxatl-shots
 ```
@@ -285,7 +286,13 @@ cmake --build build --target editor_snapshot && \
 VST3 formats (the same path a DAW takes), instantiates them, renders a 440 Hz
 tone, checks the latency they report, flips `bypass` by parameter, and prints
 every parameter with its host identity, name, current text, normalised value and
-step count.
+step count. The Audio Unit is named by its installed path because that is the
+copy the registrar loads: an AU asked for by a build-tree path silently opens
+`~/Library` instead. `host_test` therefore snapshots the VoxAtl images dyld has
+mapped before and after instantiating, requires the image this load added to be
+the named bundle's own binary, and prints that binary's full path — or, on
+failure, the path of the copy that was loaded instead. Install the bundles first
+(`tools/install-plugins.sh dist/plugins`).
 
 It then compares the two formats' parameter sets. They are not presented in the
 same order — the AU gives a parameter the hash of its ID string as its address
@@ -487,7 +494,8 @@ manifest:
 
 ```sh
 native/build/host_test_artefacts/Release/host_test --ranges \
-    dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/params.tsv
+    "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" \
+    dist/plugins/VoxAtl.vst3 > /tmp/params.tsv
 python3 native/Tools/param_ranges.py native/Tests/param_ids.txt /tmp/params.tsv \
     dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
 ```
@@ -599,23 +607,37 @@ the tool takes the logs only:
   reference is `proc` (it shadowed `AudioProcessorEditor::processor`), and two
   dead captures / a deprecated `Font` constructor are gone.
 
-- `build/chain_test`: **40 checks, 0 failures**. Pitch detection on a 440 Hz
+- `build/chain_test`: **102 checks, 0 failures**. Pitch detection on a 440 Hz
   tone, a 455 Hz tone pulled 58 cents onto A4 by the tuner (residual 0.35 cents),
   bypass equal to the input delayed by the reported latency with zero error,
   de-esser reduction of 12 dB at 7.5 kHz with the sibilance readout inside the
   bite band, the limiter ceiling under +12 dB input, low-band and floating-band
   reduction on a 180 Hz tone, all three oversampling settings, silence, and a
-  silent right channel. Two of them ask how cleanly the chain works, not how
+  silent right channel. Pitch and confidence, the formant stage's contribution
+  to latency, the bypass null and each oversampling setting are checked at
+  44.1, 48, 88.2, 96 and 192 kHz, not just at 48. Every rate and block size a
+  host can hand over is covered: 44.1, 48, 88.2, 96, 176.4 and 192 kHz in blocks
+  of 1, 2, 3, 7, 16, 64, 128, 256,
+  512 and 1024 frames, each required to stay finite, audible, within 5 % of 440 Hz
+  and reporting its own latency — 1966 samples at 44.1 kHz, 2049 at 48, 3931 at
+  88.2, 4097 at 96 and above, where the shifter's grain is clamped. A chain
+  re-prepared from 44.1 to 96 kHz mid-session, and one prepared twice at the same
+  size and then at a smaller one, are three further checks. Two of the rest ask
+  how cleanly the chain works, not how
   much it does, and both are spectra — the file carries its own FFT and a
   Blackman-Harris window because it links no JUCE. A 10 kHz tone is driven into
   the top band and its alias floor read at each factor: −70.7 dB below the tone
   at 1x, −74.3 at 2x, −92.9 at 4x, each one below the one before and 4x at least
-  12 dB below 1x. And a 1 kHz tone has the threshold of its own band swept across
-  it once per block, which must leave the staircase's image at the block rate at
-  least 30 dB under the tone (−36.7 dB as it stands); the trims and the band
-  constants move per sample over 8 ms, and without that it measured −21 dB. A
-  control left held is the reference in that test: it sits at −102 dB, so the
-  figure is the automation and not the measurement.
+  12 dB below 1x. And a 1 kHz tone has its trim and its own band's threshold swept
+  across it once per block; the test reads the image those steps leave one block
+  rate either side of the tone and requires it 32 dB under the tone (−39.8 dB for
+  the trim, −37.5 dB for the threshold). The same sweeps put that image at −25.9
+  and −23.6 dB with every constant applied as a step, which is the failure the
+  bound is for: per-sample smoothing over 8 ms is what takes it down, and 4 ms
+  still clears the bound at −34.2 dB, so the test asks for the mechanism rather
+  than for the time constant. A control left held is the reference: it sits at
+  −109.7 dB at the block rate, so the figure is the automation and not the
+  measurement.
 - `build/preset_test_artefacts/Release/preset_test`: **0 failures**. A preset in
   the panel's saved shape loads with all 80 parameters applied (`mask` skipped as
   derived), each value checked in the panel's units, exported back to the panel's
@@ -625,31 +647,61 @@ the tool takes the logs only:
 - Both bundles ad-hoc sign and verify; the VST3 exports `GetPluginFactory` and
   carries the standard `.vst3/Contents/{Info.plist,MacOS,Resources}` layout.
 
-- `host_test`: **73 checks, 0 failures** on both bundles. Both instantiate at
+- `host_test`: **101 checks, 0 failures** on both bundles. Both instantiate at
   48 kHz / 512 frames, report 2049 samples (42.7 ms) of latency, render audible
-  finite output, list all 80 parameters, keep the same parameter identities across
+  finite output, list all 80 parameters, write every declared default through the
+  host and read it back bit for bit, keep the same parameter identities across
   two instantiations, and — with `bypass` written through the host — hand back the
-  input delayed by exactly the reported latency (correlation 1.0000). The VST3
+  input delayed by exactly the reported latency (correlation 1.0000). It also
+  covers the rates and block sizes a session can be opened at — the six above in
+  blocks of 1, 2, 3, 7, 16, 64, 128, 256, 512 and 1024 frames, each configuration
+  opened as its own instance, every one finite and audible and reporting one
+  latency for the rate (1966 / 2049 / 3931 / 4097 samples), the figure following
+  the rate rather than staying at the 48 kHz one — and then a live instance taking
+  a rate change to 96 kHz, a repeated `prepareToPlay`, and a smaller block size,
+  still producing audio. A gesture is
+  checked as one edit: the test opens one on a parameter, writes three values and
+  closes it, and requires the host-side callbacks to arrive as a single begin, the
+  changes, then a single end, all naming that parameter — so a host records a drag
+  as one undoable move rather than a stream of separate changes. (A hosted AU's
+  editor is a wrapper around the plug-in's native view, so the drag itself is not
+  driven from here; the editor's own controls are what call these, and
+  `editor_snapshot` drives them.) The VST3
   wrapper adds two host-side parameters of its own — `Bypass` and the `Program`
   selector — so that bundle shows 82. Each also hands the host an editor of 980x690: the host sees a wrapper
   component around the plug-in's native view, not our JUCE child components, so
   the panel's contents are checked by `editor_snapshot` instead.
 - `build/rt_safety_test_artefacts/Release/rt_safety_test`: **no allocation, lock
-  or file call from `processBlock`** across 256 blocks, stereo and mono, with the
-  callback demonstrably running. The test interposes `operator new`/`delete`, the
-  malloc zone libc hands memory out from, `pthread_mutex_lock`/`trylock` and
-  `open`/`openat`/`fopen`, and records a call only when it comes from the audio
-  thread inside the callback — a message-thread allocation while a block renders
-  is not the defect. It found 72 allocations and 72 frees a callback: `pullParams`
+  or file call from `processBlock`** across 176,479 blocks, stereo and mono, with
+  the callback demonstrably running. 768 of them are 48 kHz in 512-frame blocks;
+  the other 175,711 re-prepare the same live instance at 44.1, 48, 88.2, 96, 176.4
+  and 192 kHz in blocks of 1, 2, 3, 7, 16, 64, 128, 256, 512 and 1024 — what an
+  interface or buffer change does to a running session — because a rate rebuilds
+  every time constant from the rate and a one-frame block is where any "at least a
+  grain" assumption would show up as work done inside the callback. 512 of them
+  run while a second thread moves `mix`, `outGain`, a band threshold and a
+  crossover through `setValueNotifyingHost` — a fader, an automation lane, the
+  editor's knob — so
+  the smoothing path is exercised the way a host exercises it, on values the
+  audio thread does not own. A sweep that never arrived would be as vacuous as
+  hooks that never fired, so that phase also requires the block peak to swing:
+  about 1.6 million moves, peak 0.007 to 0.894. The test interposes
+  `operator new`/`delete`, the malloc zone libc hands memory out from,
+  `pthread_mutex_lock`/`trylock` and `open`/`openat`/`fopen`, and records a call
+  only when it comes from the audio thread inside the callback — a message-thread
+  allocation while a block renders is not the defect. It found 72 allocations and 72 frees a callback: `pullParams`
   built `bands.3.thr` and friends as a `juce::String`, converted them for the hash
   map, and did it for every band, every block. Those pointers are now resolved
-  once in the constructor and the callback only loads them. The harness runs
-  `--selftest` over itself first, so a green run means the hooks work rather than
-  that they were never reached. `tools/build-dmg.sh` builds the test with the rest
-  and runs it as part of the gate, so a run cannot ship a callback that allocates
-  or locks; the image's `CHECKS.txt` records the verdict and how many blocks it
-  covered.
-- `host_test --state`: **22 checks, 0 failures** — the round trip a DAW performs
+  once in the constructor and the callback only loads them. `tools/build-dmg.sh`
+  builds the test with the rest and runs it as part of the gate: `--selftest`
+  first, which calls every hook from inside a callback and fails unless each one
+  records, so the run that follows cannot pass by measuring nothing. The image's
+  `CHECKS.txt` records both that the hooks were proven and what the run found,
+  with how many blocks it covered. The headless job runs the same binary before
+  the packaging run, so a broken harness or a regression fails in a minute rather
+  than at the end of a packaging run, and its "what the image records" step
+  refuses a record that carries no verdict.
+- `host_test --state`: **35 checks, 0 failures** — the round trip a DAW performs
   when it saves and reopens. Both wrappers are driven through
   `getStateInformation` and `setStateInformation`, which nothing else in this
   tree calls: every parameter is first moved onto a value it did not start at
@@ -663,11 +715,20 @@ the tool takes the logs only:
   was on) and read back by `setStateInformation`. The test loads a program,
   saves, then puts the instance back on `Default` before restoring, so the byte
   comparison below cannot pass by the program never having moved. The wrappers'
-  own `getCurrentProgram()` answers are printed rather than required — the same
-  restore returned 2 through one and -1 through the other in two runs of this
-  check — and the wrapper's VST3 `Program` parameter is left out of the
-  parameter comparison for the same reason: it is the wrapper's view, synced on
-  its own schedule, not state the plug-in writes.
+  own `getCurrentProgram()` answers are required, not printed: each must return
+  the program the state was saved on, and name it what it was called then. That
+  used to be the one real difference between the formats — the AU answered -1
+  while the VST3 answered 2 for the same restore. The AU serves
+  `kAudioUnitProperty_PresentPreset` from a cached `AUPreset` in the AU SDK's
+  base object, and JUCE's AU wrapper refreshes it only when the processor
+  reports a program change (`juce_audio_plugin_client_AU_1.mm`: the listener's
+  `programChangedFlag` calls `refreshCurrentPreset()`), so a restore that only
+  set the member left a host asking a reopened session which preset it was on
+  with no answer. `setStateInformation` now sends that notification, and
+  `setCurrentProgram` sends it too, so a program chosen inside the editor also
+  reaches the host's preset display. The wrapper's VST3 `Program` parameter is
+  still left out of the parameter comparison: it is the wrapper's view, synced
+  on its own schedule, not state the plug-in writes.
   That blob is the other half of the claim: after the restore the plug-in must
   write back exactly the bytes it was given (4339 vs 4339 on the AU, 4775 vs
   4775 on the VST3) — which a lost program breaks, as it did when this field was
@@ -676,6 +737,20 @@ the tool takes the logs only:
   opened, the `<VoxAtl>` state must also carry exactly 80 `PARAM` elements and
   no other element, so an extra element fails the run instead of passing
   unexamined.
+  A session saved before `currentProgram` existed is the same tree without that
+  attribute, and those are not hypothetical: they are what a user reopens. The
+  test cuts one from the saved blob (decode the VST3 wrapper's `IComponent`
+  child, remove the attribute, put the bytes back), loads it onto an instance
+  that was on program 3, and requires three things: all 80 parameters come back
+  with the values that state holds, the same bytes loaded onto an instance that
+  was on program 5 produce an identical state, and re-saving writes
+  `currentProgram="0"` — Default — so the next load agrees. The fallback is a
+  value rather than "leave the program this instance was showing": the values in
+  an old state did not come from that program, and naming it beside them would
+  label the sound with a preset it is not. The AU's envelope is a ClassInfo plist
+  this host cannot open, so the case is exercised through the VST3 wrapper (the
+  loader is shared) and the run says so on the AU's line; a final check fails the
+  run if no wrapper covered it at all.
   `tools/build-dmg.sh` runs it, so no image ships without it. What the AU run
   proves is the envelope round trip, not the plug-in's own restore: the AU
   wrapper keeps a copy of every parameter in ClassInfo and puts them back
@@ -739,68 +814,84 @@ The headless proof, and why this Mac cannot show it:
   there with nothing to say so. A machine that already carries them before a run
   is reported as the baseline — a run inherits it, and cannot catch it.
   Exit codes: 0 packaging finished, wrote the image, passed every gate it ran and
-  left the machine unchanged; 1 a gate failed for another reason; 2 refused to
-  start; 3 stopped at the parameter-ranges gate, which is not a pass (below); 4
-  the run changed the machine, or its state could not be re-read, so nothing here
-  is a pass. Snapshots are kept under /tmp/voxatl-headless-state, one directory
-  per run, with `last` pointing at the newest. There is deliberately no override
+  left the machine unchanged; 1 a gate failed; 2 refused to start; 4 the run
+  changed the machine, or its state could not be re-read, so nothing here is a
+  pass. Snapshots are kept under
+  `~/Library/Application Support/VoxAtl/headless-proof`, one directory per run,
+  with `last` pointing at the newest and the ten newest kept — not in /tmp, which
+  macOS clears, so a restore script still points at copies that exist after a
+  reboot. There is deliberately no override
   for the refusal: because `VOXATL_HEADLESS=1` forces the display-less branch, a
   desk run would otherwise report a pass it cannot support.
-- What such a machine skips, and what exit 0 therefore means. `--no-install` is
-  deliberate: `auval` validates the *installed* Audio Unit, so `build-dmg.sh`
-  skips it — and skips the host test's functional pass — when told to leave the
-  plug-ins alone. `VOXATL_HEADLESS=1` skips one more, for the same reason: the
-  "shipped parameters against the recorded ranges" step runs `host_test --ranges`,
-  which opens the AU through the system's registrar, and a session with no console
-  login has none. That step is skipped rather than left to fail, so a headless run
-  reaches the image instead of stopping half way; every gate after it runs. The
-  skip is in the record — the line under that step says so, and `CHECKS.txt`'s
-  first line counts it as skipped and names it — so the image never reads as if
-  the parameter contract had been checked on that machine. The declared half of
-  the contract — every parameter present, ids unique — is still checked by the
-  chain test, and the editor literals and the README option table are checked
-  without a registrar; what a headless run cannot check is the ranges read back
-  out of a loaded plug-in, which is exactly why the record says so.
+- What such a machine can and cannot check, and what exit 0 therefore means.
+  `--no-install` is deliberate: `auval` validates the *installed* Audio Unit, so
+  `build-dmg.sh` skips it when told to leave the plug-ins alone, and hands the host
+  test the VST3 alone rather than skipping it: the AU half of that test needs the
+  registrar, the VST3 half does not, and a run that skipped both would report a
+  pass over a plug-in no host had loaded.
+
+  The parameter ranges are not skipped either. An Audio Unit is reached through
+  the Audio Component registrar, and that answers only inside a login session:
+  this machine has none, and installing the bundle does not help, because the
+  registrar it would have to appear in is the session's. A bundle that was never
+  installed is invisible to it for the same reason, so `--no-install` on a desk
+  cannot read the AU's ranges either. A VST3 is loaded from its own bundle and
+  needs no such service, so the run reads the shipped ranges from the VST3 — all
+  80 parameters compared with `Tests/param_ids.txt` — and `CHECKS.txt` records the
+  AU's as skipped. The gate itself runs on this machine as it does on a desk, over
+  the format that can be opened.
 
   Exit 0 therefore means: the image was written, every gate that machine can run
-  passed, and the ones it cannot run are named as skipped. It does not mean the AU
-  was ever opened, and `CHECKS.txt` says which of the two happened.
+  passed — the parameter ranges, the host test and the state round trip among them,
+  over the VST3 — and the Audio Unit was never opened. `CHECKS.txt` says both, the
+  AU skips counted in its first line, and the workflow's "what the image records"
+  step fails a run whose record does not name the VST3 ranges, a clean host test,
+  a clean state round trip, or the real-time safety verdict with its block count,
+  so a green job cannot mean the contract went unread, the plug-in went unloaded
+  or the callback went unchecked.
 
-  Exit 3 is kept for the case where the gate ran anyway and failed for the one
-  reason a machine can be blamed for. It needs host_test's own evidence —
-  `no plugin type in …VoxAtl.component` in the packaging log with the component
-  still in `dist/plugins` — because `build-dmg.sh`'s message is the same whatever
-  the gate failed on. A bundle `host_test` calls `STALE` or `MISSING`, or a VST3
-  it cannot read, is a normal gate failure: exit 1, and the message says which of
-  those it was. Reaching exit 3 under `VOXATL_HEADLESS=1` means the skip did not
-  take effect.
+  A bundle `host_test` calls `STALE` or `MISSING`, or a VST3 it cannot read, is a
+  gate failure — exit 1 — and `build-dmg.sh`'s message says which of those it was.
 - The whole CI job is that one command, which is the point of the script.
-  `.github/workflows/headless-proof.yml` is that job, and it does five things
+  `.github/workflows/headless-proof.yml` is that job, and it does seven things
   around the command:
 
   - names the console owner and the build's tools before anything is built, so a
     refusal or a missing tool fails in its own words;
-  - builds clean: `native/build`, `dist/plugins` and any `dist/VoxAtl.dmg` from
-    an earlier run are deleted and every target rebuilt — a self-hosted
-    workspace survives between runs and `build-dmg.sh` only configures CMake
-    when there is no cache, so without this a stale tree could be what the proof
-    reports on — and then lists every artefact the proof reads, so a build that
-    quietly produced nothing fails there and not inside the packaging run;
-  - runs the one command and gives each of its exit codes its own annotation (3
-    is reported as a gate that should have been skipped, not as a pass);
-  - reads the finished image back: it mounts `dist/VoxAtl.dmg` and checks the
-    plug-ins inside it with `lipo -archs` and each slice's `minos`, requiring
-    `x86_64 arm64` at macOS 12 for `Plug-Ins`, and `x86_64` at 10.11 for
-    `Plug-Ins-10.11` when the tree carried `dist/legacy`. `build-dmg.sh` already
-    reads those headers for the tree it just built; this reads them from the
-    artefact as it will be downloaded;
+  - starts from nothing: `native/build`, `dist/plugins` and any `dist/VoxAtl.dmg`
+    from an earlier run are deleted, because a self-hosted workspace survives
+    between runs and `build-dmg.sh` reuses the build tree it finds, so without
+    this a stale one could be what the proof reports on. It builds nothing
+    itself: the packaging run configures into the empty directory and builds
+    what it needs — one build rather than two, and one target list rather than
+    two that can drift;
+  - asks, before the packaging run, whether the VST3 it just built opens:
+    `host_test --ranges` against it, reported as a notice and never as a failure,
+    because the packaging run's gate is the authority. The AU cannot be asked
+    about from a build tree at all — the registrar loads an installed copy, and
+    `host_test` refuses a dump whose loaded path is not the bundle it was given;
+  - builds and runs `rt_safety_test` before the packaging run, on the same tree
+    and the same binary the packaging run will use. It fails the job rather than
+    warning, because a callback that allocates is a defect: a broken harness or a
+    regression costs a minute here instead of the whole run;
+  - runs the one command and annotates a failure with the exit code that explains
+    it;
+  - reads the finished image back: it mounts `dist/VoxAtl.dmg`, verifies the app
+    and the plug-ins with `codesign --verify --deep --strict`, and checks the two
+    bundles in `Plug-Ins` with `lipo -archs` and `vtool -show-build`, requiring
+    both slices at macOS 12; `Plug-Ins-10.11`, when the image carries it, must
+    verify the same way and be `x86_64` at 10.11. `build-dmg.sh` already reads those headers for the tree it
+    just built; this reads them from the artefact as it will be downloaded. Only
+    the headers are read for the 10.11 folder, because its presence is already
+    the stronger claim: the image receives it only from a packaging run that
+    installed it, validated it with `auval` and ran `host_test` against it, and
+    such a run stops rather than ships it when either fails;
   - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
     `/tmp/voxatl-headless-packaging.log` on every outcome, and the state
     snapshots as a second artifact when the job failed. That upload is
-    `always()`, not `success()`: a run that stops at the registrar gate wrote no
-    image, and the log is exactly what explains that. Nothing stale can be
-    shipped in its place, because the clean build deleted any earlier image
-    before the run started.
+    `always()`, not `success()`: a run that fails at a gate wrote no image, and
+    the log is exactly what explains that. Nothing stale can be
+    shipped in its place, because the run starts with no image on disk.
 
   It asks for the `headless` label, so a machine has to be given that label
   deliberately. Its preflight fails on a hosted runner, because such a runner
@@ -810,9 +901,8 @@ The headless proof, and why this Mac cannot show it:
 
   What a green run needs is the paragraph above: a machine with no console login,
   which is what the `headless` label promises. The job then ends at exit 0 with an
-  image, the header check reads it back, and the image and the log arrive as one
-  artifact. A run that ends at 3 is red on purpose: it means the ranges gate was
-  reached although it should have been skipped, and 3 is not a pass.
+  image, the header check reads it back, the record is held to naming the ranges
+  it read, and the image and the log arrive as one artifact.
 - **This Mac cannot demonstrate it.** `pawn` is logged in at the console
   (`stat -f '%Su' /dev/console` names a user, and `gui/502` is a live login), and
   such a session hands CoreGraphics a dictionary to every process that user
@@ -822,10 +912,10 @@ The headless proof, and why this Mac cannot show it:
   shapes were run over ssh to confirm this rather than assume it: the ordinary
   packaging run died at `auval` (`FATAL ERROR: didn't find the component`, with
   `auval -a` listing zero `VxAt` components), and the `--no-install` run the
-  proof itself makes died at the ranges step (`no plugin type in …`), because
-  both read that same console-session service. What is not exercised here is the
-  other end of the proof — a run whose registrar answers and whose image is
-  written; that needs a machine with no console login. ssh reaches the machine,
+  proof itself made died at the ranges step (`no plugin type in …`) — that was the
+  gate asking the registrar, which is why it now reads the VST3 there. What is not
+  exercised here is the other end of the proof — a run that gets past the console
+  gate and writes the image; that needs a machine with no console login. ssh reaches the machine,
   it does not remove the Aqua session already on it.
 
 What the host sees, precisely: neither AUv2 nor VST3 carries a *string* parameter
@@ -856,18 +946,51 @@ twice gives the same values, and that a second instance lists the same programs.
 
 Both hosts are installed here — Logic Pro X 11.0.1 (build 6029) and GarageBand
 10.4.11 (build 5961) in `/Applications`, versions read from each app's
-`Info.plist`. Nothing in this section says a host is missing: what follows is
-about what has been *exercised*, not about what is installed. Each host's Audio
-Unit scan lists the plug-in (`au_componentDesc = aufx/Vx01/VxAt`,
-`au_name = VoxAtl: VoxAtl`, reported under `com.apple.logic10` and
-`com.apple.garageband10`). What Logic has beyond a listing is an instance: its
-open project carries a VoxAtl editor window — Logic's plug-in chrome (`Editor`,
-`Compare`, `View:`) around an `AXGroup` named `VoxAtl` — and that window is what
-the accessibility layer reports, not a picture of it. GarageBand's open project
-(`KUTESTER1.band`) contains no `VoxAtl` at all, so the plug-in has never been
-instantiated there. Nothing about playback, a parameter edit, a save or a reopen
-has been recorded in either host, and no latency figure either host prints has
-been read.
+`Info.plist`. Each host's Audio Unit scan lists the plug-in
+(`au_componentDesc = aufx/Vx01/VxAt`, `au_name = VoxAtl: VoxAtl`, reported under
+`com.apple.logic10` and `com.apple.garageband10`). That is a listing, not an
+instance: GarageBand's open project (`KUTESTER1.band`) contains no `VoxAtl` at
+all, and on 2026-11-17 Logic held a blank `Untitled 1` with one `Audio 1` track
+and no plug-in on it either.
+
+The pass attempted on 2026-11-17 got no further than that. The screen was
+unlocked and both hosts were running (Logic pid 93179, GarageBand pid 97416), but
+this process still cannot see either one: a TextEdit window reported
+`onscreen=yes` at 141,62 is missing from every frame it captures too, so this is
+not a Logic problem, and `tccd` attributes each `screencapture` request to
+`com.freebuff.desktop` (pid 11782, the same process as the first attempt, so a
+Screen Recording grant made while it was running has not taken effect).
+
+Driving the host by label failed the same way. Logic 11.0.1 has no Plug-in
+Manager menu item, so the click was aimed through System Events at the path
+Apple documents (Logic Pro > Settings > Plug-in Manager, behind Enable Complete
+Features); System Events read the menu bar and the Track menu's items, but
+reports zero windows for either host, and the AX driver in `dist/hostpass/` is
+unsigned, so `tccd` refuses it as `<ID of InvalidCode>` and no element could be
+read or pressed. Nothing was inserted, no editor was opened, no parameter name
+or latency figure was read from either host, and no project was saved or
+reopened; both hosts were left as they were found. The record sheet in
+`native/AU-manual-checklist.md` is blank on purpose: the 2026-11-17 pass was
+blocked before the AU was inserted by the missing Screen Recording permission, so
+it is an unrun pass, not a passed one.
+
+The scan log and `auval` report below carry the rest: the 15:10 scan predates
+today's 18:55 install, so it does not speak for the binary now on disk.
+
+Read without a screen, the 2026-11-18 record says what the host did and nothing
+more. Logic's newest scan log (`AUScan18-11-2026_09-46-45.plist`, rewritten
+after that morning's 04:39 install) says at 09:46:47 `VoxAtl no need to start
+validator because of status success` — a cached success, so that launch skipped
+the validator rather than passing it afresh. GarageBand reads the same shared
+cache, `~/Library/Caches/AudioUnitCache/com.apple.audiounits.cache`, which carries a
+`VoxAtl` entry under `VxAt`/`Vx01` and, like every `AUScan` log, no instance
+count. Neither file can show the plug-in on a track; that would take a project
+file. What the AU publishes is separate and does answer: `auval -v aufx Vx01
+VxAt` on the installed copy ends `AU VALIDATION SUCCEEDED.` with 80 published
+parameters and its latency property passing, and `host_test` reads 2049 samples
+(42.7 ms) at 48 kHz. This is scan/cache and API evidence, not a GUI observation:
+it says the host accepted and can instantiate the component, not that its window
+was seen or its output heard.
 
 ### The passes that were attempted, 2026-11-16
 
@@ -884,10 +1007,25 @@ Logic Pro X launched and its Audio Unit scan again listed `aufx/Vx01/VxAt`.
 
 A third attempt at 16:25, also unlocked, settled the rest that this section can
 claim. Both hosts launch and stay up (GarageBand was launched for the first time
-in these attempts). Logic's open project holds a VoxAtl instance whose editor
-window the accessibility layer names (`AXGroup` `VoxAtl`, chrome `Editor` /
-`Compare` / `View:`); GarageBand's open project contains no `VoxAtl`, so it was
-never instantiated there. The plug-in was not inserted into either project: both
+in these attempts). Nothing shows a VoxAtl in GarageBand: its process has no copy
+of the component mapped and its window tree is not exposed, so it cannot be said
+to be running one. For Logic the machine shows less than "an instance on a track
+with its editor open", and what it does show is worth stating exactly. The Audio
+Unit binary is mapped in Logic's process — `lsof` lists
+`/Users/pawn/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl`
+— so the component is loaded there. The project it has open is
+`~/Music/Logic/Untitled 1.logicx`, and that file does not carry an insert: its
+`MetaData.plist` says `NumberOfTracks => 0`, and its `ProjectData` (written
+17:40:45) contains no `aufx`/`VxAt` identifier anywhere. Anything loaded in
+memory is therefore unsaved, and no track holding it can be shown from the file.
+The window server lists twelve windows for Logic and none at the editor's size,
+and the accessibility tree exposes its menu bars but no window elements at all
+(each `AXWindows` entry is the application element itself, with no children), so
+no editor window can be named or observed today. The plug-in's own
+`editor.log` records an editor alive from 12:11:42 to 17:38:42 at 1143x766,
+ending two minutes before that 17:40:45 save, but the log does not record which
+process hosted it, so it does not attribute the window to Logic. The plug-in was
+not inserted into either project by this tree: both
 were already open on work that is not this tree's, and this process cannot see the
 screen — `screencapture` still comes back as bare wallpaper because Screen
 Recording is not granted to it, so the accessibility layer answers and the pixels
@@ -924,14 +1062,19 @@ It publishes 80 parameters, each printed by name and ID: Key, Mix, Comp On, Solo
 Crossover 1–5, Scale, Limiter, Oversample, Latency, Input, Output, Bypass, B1–B6
 On / Freq / Gain / Q / Ratio / Attack / Release / Thresh / Makeup, De-ess On /
 Freq / Thresh / Range, Pitch On, Strength, Formant, Keep Formants, Retune, Listen.
-One warning came with them and deserves a second look: `B1 Freq` "did not retain
-default value when set" even though the value read back equalled the default
-(0.282972).
+One warning came with them, and it was real: `B1 Freq` "did not retain default
+value when set". The AU wrapper maps the host's normalised value through the
+range's skewed float `pow()`/`exp()` pair, which does not always invert — 55 Hz
+came back 54.999985 after a set, so anything that wrote the parameter left the
+default it advertises. `roundTripStable()` in `PluginProcessor.cpp` now declares
+each continuous default on a value that pair maps to itself, moving 55 Hz by
+1.5e-5 Hz (still `55.00 Hz`); the default then returns bit for bit.
+`auval -v aufx Vx01 VxAt` on the installed build reports no warnings at all.
 
 Latency as a host reads it: `host_test` gets 2049 samples from
 `getLatencySamples()` — 42.7 ms at 48 kHz, 46.5 ms at 44.1 kHz — and its bypass
 check confirms the bypassed signal arrives delayed by exactly that many samples
-(73 checks, 0 failures, AU and VST3). The `Latency` parameter is `normal`; what
+(101 checks, 0 failures, AU and VST3). The `Latency` parameter is `normal`; what
 Logic itself prints for latency is unobserved.
 
 What the editor draws was checked without a host at all:
@@ -942,10 +1085,15 @@ DYNAMIC EQ FREQ/Q/GAIN/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL. So the
 names are right and the drawing is right; only a host window would prove the
 editor opens *in a host*.
 
-One number there does not line up: the header shows the host-reported 42.7 ms,
-while the LATENCY menu reads `NORMAL (21.3 ms)` — 1024 samples at 48 kHz against
-the 2049 samples the AU reports to its host. Either the label names one stage
-rather than the total, or it is stale; worth settling before anyone quotes it.
+The LATENCY menu used to disagree with the header: it read `NORMAL (21.3 ms)`
+while the host was told 2049 samples, because the label counted the shifter's
+grain alone and left out the formant stage's 1024 frames — 1025 samples is the
+chain with KEEP off, so the reported latency was right and the label was wrong.
+Both now come from `VoiceChain::targetLatency`, the same call that sets the
+latency handed to the host: at 48 kHz with KEEP on the menu reads
+`NORMAL (42.7 ms)`, with KEEP off `NORMAL (21.4 ms)`, and it is rewritten when
+the sample rate or KEEP moves. `editor_snapshot` reads the menu back and fails
+if any mode's figure differs from `targetLatency` for that mode.
 
 `native/AU-manual-checklist.md` is the manual pass that closes the rest: the
 install steps that put this tree's build in `~/Library/Audio/Plug-Ins/Components`
@@ -1257,7 +1405,10 @@ the mouse handlers and the audit both call — what the audit exercises is the p
 hand takes. `editor_snapshot` aims at the six points and requires ink at each, drags
 band 2 onto band 3's frequency (315 to 2200 Hz today) and checks that the parameter
 followed, that the face selection followed with it, and that a split dragged at the
-right-hand edge stops at 667 Hz, where its neighbour allows it.
+right-hand edge stops at 667 Hz, where its neighbour allows it. It also listens to
+the host-side gesture callbacks: a band drag must arrive as one begin, its changes,
+then one end, a click that takes a node without moving it must send nothing, and an
+editor destroyed mid-drag must close the gesture it left open.
 
 The spectrum's bins sit on fixed log-frequency columns, so their x positions and
 in-range test are worked out once per size and sample rate, and its path storage is
