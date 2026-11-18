@@ -36,9 +36,11 @@ public:
         ready = true;
         on = p.mbOn;
         solo = (p.solo >= 0 && p.solo < kBandCount) ? p.solo : -1;
-        // 8 ms: measured in chain_test, 4 ms left the block-rate image at -32 dB
-        // and 15 ms bought 3 dB more for twice the lag. 8 ms puts a threshold
-        // where the host wrote it while the staircase stops being a staircase.
+        // 8 ms. chain_test reads the block-rate image of a swept threshold:
+        // -33.2 dB with 4 ms of this smoothing, -37.5 with 8 and -40.5 with 15,
+        // so each doubling of the lag buys 3-4 dB there. 8 ms is where the
+        // staircase stops being one without the control lagging behind the
+        // host's writes.
         smooth = float(1.0 - std::exp(-1.0 / (0.008 * sr)));
         for (int i = 0; i < kBandCount; ++i) {
             const BandParams& b = p.bands[(size_t) i];
@@ -58,16 +60,6 @@ public:
         // A fresh instance starts where its parameters are, not sliding towards
         // them: the first block after prepare() should be the one asked for.
         if (first) snapTargets();
-    }
-
-    /* Jump every smoothed constant to the value just configured. */
-    void snapTargets() {
-        for (int i = 0; i < kBandCount; ++i) {
-            Band& band = bands[(size_t) i];
-            band.thrLin = band.thrLinT;
-            band.makeupLin = band.makeupLinT;
-            band.k = band.kT;
-        }
     }
 
     void processFrame(float l, float r) {
@@ -101,8 +93,6 @@ public:
         }
         bl[(size_t) (kBandCount - 1)] = restL;
         br[(size_t) (kBandCount - 1)] = restR;
-        bxL = bl;
-        bxR = br;
 
         float outLeft = 0.0f, outRight = 0.0f;
         for (int i = 0; i < kBandCount; ++i) {
@@ -111,19 +101,19 @@ public:
             if (!b.on) {
                 grDb[(size_t) i] *= 0.85f;
                 if (pass) {
-                    outLeft += bxL[(size_t) i];
-                    outRight += bxR[(size_t) i];
+                    outLeft += bl[(size_t) i];
+                    outRight += br[(size_t) i];
                 }
                 continue;
             }
-            const float e = env[(size_t) i].process(std::max(std::fabs(bxL[(size_t) i]), std::fabs(bxR[(size_t) i])));
+            const float e = env[(size_t) i].process(std::max(std::fabs(bl[(size_t) i]), std::fabs(br[(size_t) i])));
             float gr = 0.0f;
             if (e > b.thrLin) gr = float(8.685889638065035 * std::log(e / b.thrLin) * b.k);
             grDb[(size_t) i] = gr;
             const float g = gr > 0.0f ? b.makeupLin * std::exp(-0.11512925464970229f * gr) : b.makeupLin;
             if (pass) {
-                outLeft += bxL[(size_t) i] * g;
-                outRight += bxR[(size_t) i] * g;
+                outLeft += bl[(size_t) i] * g;
+                outRight += br[(size_t) i] * g;
             }
         }
 
@@ -142,6 +132,16 @@ public:
     std::array<float, kBandCount> grDb {};
 
 private:
+    /* Jump every smoothed constant to the value just configured. */
+    void snapTargets() {
+        for (int i = 0; i < kBandCount; ++i) {
+            Band& band = bands[(size_t) i];
+            band.thrLin = band.thrLinT;
+            band.makeupLin = band.makeupLinT;
+            band.k = band.kT;
+        }
+    }
+
     struct Band {
         float thr {-30.0f}, ratio {2.0f}, atk {8.0f}, rel {120.0f}, makeup {0.0f};
         bool on {true};
@@ -159,7 +159,6 @@ private:
     std::array<Band, kBandCount> bands {};
     float smooth {1.0f};
     std::array<float, kCrossoverCount> xf {};
-    std::array<float, kBandCount> bxL {}, bxR {};
 };
 
 } // namespace voxatl

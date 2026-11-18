@@ -20,6 +20,19 @@
    first calls after prepareToPlay are warm-up — a chain may build tables once —
    so the hooks are armed only afterwards.
 
+   Every check but one drives a fixed parameter set. The last phase moves four
+   of them from another thread while the callback runs — a fader, an automation
+   lane, the editor's knob — because the smoothing path is what reads a value
+   the audio thread does not own, and an allocation or a lock there would only
+   show up under a write. It also requires the moves to reach the chain: a sweep
+   that never arrived would be as vacuous as hooks that never fired.
+
+   A last phase re-prepares the same live instance at every rate (44.1 to 192 kHz)
+   and block size (1 to 1024 frames) a host hands over, with the supervision armed
+   throughout: a rate rebuilds the resampler and every time constant from the rate,
+   and a one-frame block is where an "at least a grain" assumption would surface as
+   work done inside the callback.
+
    What this cannot see, so a green run is not read as more than it is: the
    aligned allocation entry points called directly from C (posix_memalign,
    aligned_alloc), anything that waits without a pthread mutex (os_unfair_lock,
@@ -47,6 +60,7 @@
 #include <malloc/malloc.h>
 #include <new>
 #include <pthread.h>
+#include <thread>
 
 namespace {
 
@@ -438,7 +452,16 @@ int main(int argc, char** argv) {
         proc.processBlock(mono, midi);
     }
 
-    constexpr int blocks = 128;
+    constexpr int blocks = 128;        // a fixed parameter set
+    constexpr int sweptBlocks = 256;   // with another thread moving four of them
+
+    auto* mixParam = proc.state().getParameter("mix");
+    auto* outGainParam = proc.state().getParameter("outGain");
+    auto* thrParam = proc.state().getParameter("bands.3.thr");
+    auto* xfParam = proc.state().getParameter("xf.1");
+    std::atomic<bool> stopSweep {false};
+    std::atomic<int> sweepMoves {0};
+
     g_eventCount.store(0);
     g_armed.store(true);
     for (int i = 0; i < blocks; ++i) {
@@ -447,7 +470,115 @@ int main(int argc, char** argv) {
         proc.processBlock(mono, midi);
         t_callbackDepth = 0;
     }
+
+    /* The host does not hand over a fixed set: a fader, an automation lane or
+       the editor's knob moves a value while the callback reads it. A ramp on
+       both sides, because the ramp is what the smoothing slides along. */
+    std::thread mover([&] {
+        int i = 0;
+        while (! stopSweep.load(std::memory_order_relaxed)) {
+            const float v = 0.5f + 0.4f * float(std::sin(2.0 * 3.14159265358979 * double(i % 512) / 512.0));
+            for (auto* p : { mixParam, outGainParam, thrParam, xfParam }) {
+                if (p == nullptr) continue;
+                p->setValueNotifyingHost(v);
+                sweepMoves.fetch_add(1, std::memory_order_relaxed);
+            }
+            ++i;
+        }
+    });
+
+    /* The moves have to be visible in what leaves the chain, or this phase says
+       nothing: a block peak that never moves is a sweep that never arrived. */
+    float sweptLo = 1.0e9f, sweptHi = 0.0f;
+    for (int i = 0; i < sweptBlocks; ++i) {
+        t_callbackDepth = 1;
+        proc.processBlock(stereo, midi);
+        proc.processBlock(mono, midi);
+        t_callbackDepth = 0;
+        float blockPeak = 0.0f;
+        for (int ch = 0; ch < stereo.getNumChannels(); ++ch)
+            for (int s = 0; s < blockSize; ++s)
+                blockPeak = std::max(blockPeak, std::fabs(stereo.getSample(ch, s)));
+        sweptLo = std::min(sweptLo, blockPeak);
+        sweptHi = std::max(sweptHi, blockPeak);
+    }
+    stopSweep.store(true);
+    mover.join();
     g_armed.store(false);
+
+    /* ---- the same callback at every rate and block size a host hands over ----
+       Everything above runs at 48 kHz in 512-frame blocks. A rate change rebuilds
+       the resampler and every time constant from the rate, and a block of one frame
+       is where anything assuming "at least a grain" of input would show up as work
+       done inside the callback. One live instance is re-prepared at each setting in
+       turn — what a session does when its interface or buffer size changes — and
+       the supervision is armed for every block after the warm-up. */
+    const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+    const int strides[] = {1, 2, 3, 7, 16, 64, 128, 256, 512, 1024};
+    int matrixBlocks = 0;
+    for (double rate : rates) {
+        int eventsAtRate = 0, rough = 0, silent = 0, firstBad = 0;
+        double quietest = 1.0;
+        for (int block : strides) {
+            proc.setPlayConfigDetails(2, 2, rate, block);
+            proc.prepareToPlay(rate, block);
+            juce::AudioBuffer<float> buf(2, block);
+            juce::MidiBuffer m;
+            double phase = 0.0;
+            const double inc = 2.0 * juce::MathConstants<double>::pi * 220.0 / rate;
+            auto fill = [&] {
+                for (int i = 0; i < block; ++i) {
+                    const float v = 0.2f * float(std::sin(phase));
+                    phase += inc;
+                    buf.setSample(0, i, v);
+                    buf.setSample(1, i, v);
+                }
+            };
+            /* Warm-up, as above: a chain may build its tables on the first blocks. */
+            for (int b = 0; b < 8; ++b) {
+                fill();
+                t_callbackDepth = 1;
+                proc.processBlock(buf, m);
+                t_callbackDepth = 0;
+            }
+            const int eventsBefore = g_eventCount.load();
+            g_armed.store(true);
+            float peak = 0.0f;
+            bool finite = true;
+            /* Past the reported latency and then far enough for the shifter to
+               fill, so the peak is the tone rather than its ramp: below the latency
+               a one-frame block is silence, not a fault, and eight frames past it is
+               still a ramp. A tenth of a second is plenty and costs one block. */
+            const int past = (proc.getLatencySamples() + rate / 10) / block + 8;
+            for (int b = 0; b < past; ++b) {
+                fill();
+                t_callbackDepth = 1;
+                proc.processBlock(buf, m);
+                t_callbackDepth = 0;
+                for (int i = 0; i < block; ++i) {
+                    const float v = buf.getSample(0, i);
+                    if (! std::isfinite(v)) finite = false;
+                    peak = std::max(peak, std::fabs(v));
+                }
+            }
+            g_armed.store(false);
+            matrixBlocks += past;
+            eventsAtRate += g_eventCount.load() - eventsBefore;
+            if (eventsAtRate != 0 || ! finite || peak < 1.0e-3f) {
+                if (firstBad == 0) firstBad = block;
+                if (! finite) ++rough;
+                if (peak < 1.0e-3f) ++silent;
+            }
+            quietest = std::min(quietest, double(peak));
+        }
+        const bool clean = eventsAtRate == 0 && rough == 0 && silent == 0;
+        std::printf("%s  %d Hz in blocks 1..1024 on a re-prepared instance: no allocation, lock or "
+                    "file call from the callback, finite and audible (quietest peak %.3f, first bad "
+                    "block size %d, %d call(s))\n",
+                    clean ? "ok  " : "FAIL", int(rate), quietest, firstBad, eventsAtRate);
+    }
+
+    const int runBlocks = (blocks + sweptBlocks) * 2 + matrixBlocks;
 
     const int total = g_eventCount.load();
 
@@ -456,15 +587,19 @@ int main(int argc, char** argv) {
     for (int ch = 0; ch < stereo.getNumChannels(); ++ch)
         for (int i = 0; i < blockSize; ++i) peak = std::max(peak, std::fabs(stereo.getSample(ch, i)));
     const bool ran = peak > 0.0f;
-    std::printf("%s  the callback ran (%d blocks, stereo and mono; peak %.3f)\n",
-                ran ? "ok  " : "FAIL", blocks * 2, (double) peak);
+    std::printf("%s  the callback ran (%d blocks, %d of them while a host thread moved parameters; peak %.3f)\n",
+                ran ? "ok  " : "FAIL", runBlocks, sweptBlocks * 2, (double) peak);
+
+    const bool swept = sweepMoves.load() > 0 && sweptHi > sweptLo * 1.5f;
+    std::printf("%s  and the moves reached the chain (%d setValueNotifyingHost calls; block peak %.3f to %.3f)\n",
+                swept ? "ok  " : "FAIL", sweepMoves.load(), (double) sweptLo, (double) sweptHi);
 
     int perKind[kKindCount] = {};
     for (int k = 0; k < kKindCount; ++k) perKind[k] = g_perKind[k].load();
 
     if (total == 0) {
         std::printf("ok    no allocation, lock or file call was made from processBlock\n");
-        return ran ? 0 : 1;
+        return ran && swept ? 0 : 1;
     }
 
     std::printf("FAIL  processBlock is not real-time safe: %d call(s) from the audio thread\n", total);
@@ -479,7 +614,7 @@ int main(int argc, char** argv) {
     }
     if (total > kMaxEvents) std::printf("  ... %d more not listed\n", total - kMaxEvents);
     std::printf("  %d allocation(s), %d release(s), %d lock(s), %d file call(s) in %d blocks\n",
-                perKind[kAlloc], perKind[kRelease], perKind[kLock], perKind[kFile], blocks * 2);
+                perKind[kAlloc], perKind[kRelease], perKind[kLock], perKind[kFile], runBlocks);
     std::printf("  each of these can wait behind another thread in a host, which is heard as a\n"
                 "  dropout on the machines where it does\n");
     return 1;

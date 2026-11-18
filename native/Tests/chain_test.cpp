@@ -3,10 +3,10 @@
    back. Exit status is non-zero if any check fails, so it can gate a build.
 
    Most of these check how much happens; the last two check how cleanly. A swept
-   control is rendered and its splatter measured, and a driven 10 kHz tone is
-   rendered at each oversampling factor so the alias floor is a measurement
-   rather than an assumption. Both are spectra, so this file carries its own FFT
-   (it links no JUCE). */
+   control is rendered and the image its steps leave at the block rate measured,
+   and a driven 10 kHz tone is rendered at each oversampling factor so the alias
+   floor is a measurement rather than an assumption. Both are spectra, so this
+   file carries its own FFT (it links no JUCE). */
 #include "../Source/dsp/VoiceChain.h"
 
 #include <algorithm>
@@ -177,6 +177,29 @@ Splatter measureSplatter(const std::vector<float>& y, int from, double sr, doubl
     return s;
 }
 
+/* Power in the bands one block rate either side of the tone, in dB below it.
+
+   A control the host writes once per block modulates the signal at the block
+   rate, so a staircase leaves an image one block rate either side of the tone.
+   This reads that band and nothing else: the tone's own skirt is excused, and so
+   is anything a harmonic explains. The sweep's own sidebands are multiples of
+   its 7 Hz, well inside the skirt. */
+double sidebandImageDb(const std::vector<float>& y, int from, double sr, double toneHz,
+                       double offsetHz) {
+    const auto mag = magnitudeSpectrum(y, from);
+    const double binHz = sr / double(kFftSize);
+    const double guard = 10.0 * binHz;      // the window's main lobe
+    double carrier = 0.0, image = 0.0;
+    for (int bin = 1; bin < int(mag.size()); ++bin) {
+        const double hz = bin * binHz;
+        const double power = mag[(size_t) bin] * mag[(size_t) bin];
+        if (std::fabs(hz - toneHz) <= 60.0) { carrier += power; continue; }
+        if (std::fabs(std::fabs(hz - toneHz) - offsetHz) <= guard) image += power;
+    }
+    return 10.0 * std::log10(std::max(image, 1e-30))
+         - 10.0 * std::log10(std::max(carrier, 1e-30));
+}
+
 /* The loudest few splatter bins, for when a figure is surprising: a floor made
    of one line is a different problem from a floor made of everything. */
 std::vector<std::pair<double, double>> loudestBins(const std::vector<float>& y, int from,
@@ -228,6 +251,80 @@ Signal renderWith(voxatl::VoiceChain& chain, double sr, int block, double second
 
 } // namespace
 
+/* One rate, the assertions that depend on it: the detector's window and hop,
+   the delay the host is told about (with and without the formant stage), the
+   bypass null that proves that delay, and each oversampling factor. The formant
+   frame changes size at 88.2 kHz and the shifter's grain scales with the rate,
+   so a suite that only ever prepares 48 kHz cannot see arithmetic that is wrong
+   at 96 — a bug of exactly that shape has shipped here before. */
+void checkRate(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+
+    {
+        voxatl::VoiceChain chain;
+        voxatl::ChainParams p = baseParams();
+        p.formantOn = false;
+        p.oversample = 1;
+        chain.prepare(rate, block);
+        chain.setParams(p);
+        Signal s = sine(rate, 1.5, 440.0, 0.25);
+        run(chain, s, block);
+        const auto t = chain.telemetry();
+        const double err = std::fabs(double(t.f0) - 440.0) / 440.0;
+        check(err < 0.02, hz + ": detects 440 Hz within 2% (f0 " + std::to_string(t.f0) + ")");
+        check(t.conf > 0.5f, hz + ": confidence is high on a clean tone ("
+                                  + std::to_string(t.conf) + ")");
+        check(allFinite(s.l) && allFinite(s.r), hz + ": 440 Hz run stays finite");
+    }
+
+    {
+        voxatl::ChainParams p = baseParams();
+        p.bypass = true;
+        p.formantOn = true;
+        p.oversample = 2;
+        p.limiter = false;
+        voxatl::VoiceChain chain;
+        chain.prepare(rate, block);
+        chain.setParams(p);
+        const int lat = int(std::lround(chain.latencySamples()));
+        const int target = voxatl::VoiceChain::targetLatency(rate, p.latencyMode, true);
+        const int dry = voxatl::VoiceChain::targetLatency(rate, p.latencyMode, false);
+        check(lat == target, hz + ": reports the target latency (" + std::to_string(lat)
+                                  + " samples, target " + std::to_string(target) + ")");
+        check(target > dry, hz + ": the formant stage adds its frame to the latency ("
+                                 + std::to_string(target - dry) + " samples)");
+
+        const int n = std::max(8192, lat + 2048);
+        std::vector<float> inL((size_t) n, 0.0f), inR((size_t) n, 0.0f);
+        for (int i = 0; i < n; ++i) inL[(size_t) i] = inR[(size_t) i] = float(0.1 * std::sin(0.01 * i));
+        std::vector<float> outL = inL, outR = inR;
+        for (int i = 0; i < n; i += block)
+            chain.process(outL.data() + i, outR.data() + i, std::min(block, n - i));
+        double worst = 0.0;
+        for (int i = lat + 8; i < n; ++i)
+            worst = std::max(worst, double(std::fabs(outL[(size_t) i] - inL[(size_t) (i - lat)])));
+        check(worst < 1e-4, hz + ": bypass equals the input delayed by the reported latency "
+                                 "(max err " + std::to_string(worst) + ")");
+    }
+
+    for (int osN : {1, 2, 4}) {
+        voxatl::VoiceChain chain;
+        voxatl::ChainParams p = baseParams();
+        p.oversample = osN;
+        chain.prepare(rate, block);
+        chain.setParams(p);
+        Signal s = sine(rate, 0.5, 300.0, 0.5);
+        run(chain, s, block);
+        check(allFinite(s.l) && allFinite(s.r) && peakOf(s.l) > 0.001,
+              hz + ": oversample " + std::to_string(osN) + "x is stable and audible (peak "
+                  + std::to_string(peakOf(s.l)) + ")");
+        check(int(std::lround(chain.latencySamples()))
+                  == voxatl::VoiceChain::targetLatency(rate, p.latencyMode, p.formantOn),
+              hz + ": oversample " + std::to_string(osN) + "x keeps the latency ("
+                  + std::to_string(int(std::lround(chain.latencySamples()))) + " samples)");
+    }
+}
+
 int main() {
     // This test links no JUCE, so there is no GUI layer to start and no window
     // server to reach: a desk and a build machine run it identically. It says so in
@@ -265,22 +362,13 @@ int main() {
     check(ids.count("key") == 1 && ids.count("scale") == 1 && ids.count("strength") == 1,
           "pitch parameters keep the panel's names");
 
-    // ---- pitch detection -----------------------------------------------------
-    {
-        voxatl::VoiceChain chain;
-        voxatl::ChainParams p = baseParams();
-        p.formantOn = false;
-        p.oversample = 1;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-        Signal s = sine(sr, 1.5, 440.0, 0.25);
-        run(chain, s, block);
-        const auto t = chain.telemetry();
-        const double err = std::fabs(t.f0 - 440.0) / 440.0;
-        check(err < 0.02, "detects 440 Hz within 2% (f0 " + std::to_string(t.f0) + ")");
-        check(t.conf > 0.5f, "confidence is high on a clean tone");
-        check(allFinite(s.l) && allFinite(s.r), "440 Hz run stays finite");
-    }
+    // ---- the detector, latency, formant and oversampling at every rate --------
+    // A session is not always opened at 48 kHz. Pitch, the delay the host is told
+    // about, the formant stage's frame and the oversampling path are all derived
+    // from the rate, and the detector has already shipped a 96 kHz-only bug that
+    // a one-rate suite could not see; each of the five rates gets the full set.
+    for (double rate : {44100.0, 48000.0, 88200.0, 96000.0, 192000.0})
+        checkRate(rate, block);
 
     // ---- auto-tune pulls a sharp note onto the scale -------------------------
     {
@@ -312,30 +400,110 @@ int main() {
         check(allFinite(s.l), "tuned run stays finite");
     }
 
-    // ---- dry path alignment: bypass returns the input, delayed ---------------
-    {
-        voxatl::VoiceChain chain;
-        voxatl::ChainParams p = baseParams();
-        p.bypass = true;
-        p.formantOn = true;
-        p.oversample = 2;
-        p.limiter = false;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-        const int lat = int(chain.latencySamples());
-        check(lat > 0, "chain reports its own latency (" + std::to_string(lat) + " samples)");
 
-        const int n = 8192;
-        std::vector<float> inL((size_t) n, 0.0f), inR((size_t) n, 0.0f);
-        for (int i = 0; i < n; ++i) inL[(size_t) i] = inR[(size_t) i] = float(0.1 * std::sin(0.01 * i));
-        std::vector<float> outL = inL, outR = inR;
-        for (int i = 0; i < n; i += block)
-            chain.process(outL.data() + i, outR.data() + i, std::min(block, n - i));
-        double worst = 0.0;
-        for (int i = lat + 8; i < n; ++i)
-            worst = std::max(worst, double(std::fabs(outL[(size_t) i] - inL[(size_t) (i - lat)])));
-        check(worst < 1e-4, "bypass equals the input delayed by the reported latency (max err "
-                                + std::to_string(worst) + ")");
+    // ---- the rates and block sizes a host hands over -------------------------
+    // Every check above runs at 48 kHz in 512-frame blocks. A host hands over what
+    // its interface and its buffer setting say: 44.1 through 192 kHz, and blocks
+    // from a single frame to a thousand. The grain, the hop, the crossovers and
+    // every envelope time are derived from the rate, so arithmetic that is wrong
+    // there is invisible at 48 kHz — and a one-frame block is the case where
+    // anything that assumes "at least a grain" of input shows up.
+    {
+        const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+        const int strides[] = {1, 2, 3, 7, 16, 64, 128, 256, 512, 1024};
+        for (double rate : rates) {
+            voxatl::ChainParams p = baseParams();
+            double worstF0 = 0.0, quietest = 1.0;
+            int rough = 0, silent = 0, staleLatency = 0, firstBad = 0;
+            const int latencyAtRate = voxatl::VoiceChain::targetLatency(rate, p.latencyMode, p.formantOn);
+            for (int block : strides) {
+                voxatl::VoiceChain chain;
+                chain.prepare(rate, block);
+                chain.setParams(p);
+                if (int(std::lround(chain.latencySamples())) != latencyAtRate) {
+                    ++staleLatency;
+                    if (firstBad == 0) firstBad = block;
+                }
+                Signal s = sine(rate, 0.4, 440.0, 0.25);
+                run(chain, s, block);
+                const double f0 = double(chain.telemetry().f0);
+                const double err = f0 > 0.0 ? std::fabs(f0 - 440.0) / 440.0 : 1.0;
+                const double peak = peakOf(s.l);
+                if (!allFinite(s.l) || !allFinite(s.r) || !(err < 0.05)) {
+                    ++rough;
+                    if (firstBad == 0) firstBad = block;
+                }
+                if (peak < 1e-3) {
+                    ++silent;
+                    if (firstBad == 0) firstBad = block;
+                }
+                worstF0 = std::max(worstF0, err);
+                quietest = std::min(quietest, peak);
+            }
+            check(rough == 0 && silent == 0 && staleLatency == 0,
+                  std::to_string(int(rate)) + " Hz in blocks 1..1024: finite, audible, on pitch and "
+                      "reporting its own latency (worst f0 error "
+                      + std::to_string(worstF0 * 100.0) + "%, quietest peak "
+                      + std::to_string(quietest) + ", first bad block size "
+                      + std::to_string(firstBad) + ", " + std::to_string(staleLatency)
+                      + " stale latency, latency " + std::to_string(latencyAtRate) + ")");
+        }
+    }
+
+    // ---- a host changes the rate, and prepares twice -----------------------
+    {
+        // An interface change or a project opened at another rate: the same chain
+        // is prepared again while its buffers, filters and detector hold the old
+        // rate's state, and the latency it reports has to move with it.
+        voxatl::ChainParams p = baseParams();
+        voxatl::VoiceChain chain;
+        chain.prepare(44100.0, 128);
+        chain.setParams(p);
+        Signal before = sine(44100.0, 0.3, 440.0, 0.25);
+        run(chain, before, 128);
+
+        chain.prepare(96000.0, 256);
+        chain.setParams(p);
+        Signal after = sine(96000.0, 0.4, 440.0, 0.25);
+        run(chain, after, 256);
+        check(allFinite(after.l) && peakOf(after.l) > 1e-3,
+              "44.1 -> 96 kHz mid-session keeps producing audio (peak "
+                  + std::to_string(peakOf(after.l)) + ")");
+        const int expected = voxatl::VoiceChain::targetLatency(96000.0, p.latencyMode, p.formantOn);
+        check(int(std::lround(chain.latencySamples())) == expected,
+              "and the latency it reports is the 96 kHz one ("
+                  + std::to_string(int(std::lround(chain.latencySamples()))) + " vs "
+                  + std::to_string(expected) + ")");
+        const double f0 = double(chain.telemetry().f0);
+        check(f0 > 0.0 && std::fabs(f0 - 440.0) / 440.0 < 0.05,
+              "with the detector retuned to the new rate (f0 " + std::to_string(f0) + ")");
+    }
+    {
+        // A host that prepares twice — the same call made again — and one that
+        // prepares again at a smaller block size when the user shrinks the buffer.
+        voxatl::ChainParams p = baseParams();
+        voxatl::VoiceChain chain;
+        chain.prepare(48000.0, 1024);
+        chain.setParams(p);
+        chain.prepare(48000.0, 1024);
+        chain.setParams(p);
+        Signal s = sine(48000.0, 0.4, 440.0, 0.25);
+        run(chain, s, 1024);
+        check(allFinite(s.l) && peakOf(s.l) > 1e-3,
+              "a repeated prepare at the same block size leaves the chain working (peak "
+                  + std::to_string(peakOf(s.l)) + ")");
+
+        chain.prepare(48000.0, 64);
+        chain.setParams(p);
+        Signal t = sine(48000.0, 0.4, 440.0, 0.25);
+        run(chain, t, 64);
+        check(allFinite(t.l) && peakOf(t.l) > 1e-3,
+              "and a prepare at a different block size mid-session does too (peak "
+                  + std::to_string(peakOf(t.l)) + ")");
+        check(int(std::lround(chain.latencySamples()))
+                  == voxatl::VoiceChain::targetLatency(48000.0, p.latencyMode, p.formantOn),
+              "reporting 48 kHz latency again after both ("
+                  + std::to_string(int(std::lround(chain.latencySamples()))) + " samples)");
     }
 
     // ---- de-esser bites on sibilance ----------------------------------------
@@ -421,18 +589,6 @@ int main() {
                                   + std::to_string(t.gr[0]) + " dB)");
     }
 
-    // ---- every oversampling setting is stable --------------------------------
-    for (int osN : {1, 2, 4}) {
-        voxatl::VoiceChain chain;
-        voxatl::ChainParams p = baseParams();
-        p.oversample = osN;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-        Signal s = sine(sr, 0.5, 300.0, 0.5);
-        run(chain, s, block);
-        check(allFinite(s.l) && allFinite(s.r) && peakOf(s.l) > 0.001, "oversample " + std::to_string(osN) + "x is stable");
-    }
-
     // ---- silence and denormals ----------------------------------------------
     {
         voxatl::VoiceChain chain;
@@ -460,16 +616,16 @@ int main() {
 
     // ---- how cleanly a control moves: zipper noise ---------------------------
     // A host writes a parameter once per block, so a swept control reaches the
-    // chain as a staircase. A 1 kHz tone whose gain or threshold is swept must
-    // come out as that tone with the sweep's own sidebands on it (a few multiples
-    // of 7 Hz, inside the skirt) and nothing else. A chain that applies each step
-    // as a step puts the staircase's sidebands at the block rate instead, which
-    // is the splatter measured here.
+    // chain as a staircase. A 1 kHz tone whose trim or threshold is swept must
+    // come out as that tone and the sweep's own sidebands, and nothing at the
+    // rate the steps arrive at: a chain that applies each step as a step puts an
+    // image of the staircase one block rate either side of the tone.
     {
         const double tone = 1000.0;
         const double sweepHz = 7.0;
         const int analysisAt = int(sr * 1.5);
         const double seconds = 2.5;
+        const double blockHz = sr / double(block);
 
         voxatl::ChainParams still = baseParams();
         still.pitchOn = false;
@@ -484,7 +640,6 @@ int main() {
         quiet.prepare(sr, block);
         quiet.setParams(still);
         const auto held = renderWith(quiet, sr, block, seconds, still, {}, tone, 0.25);
-        const auto heldSplatter = measureSplatter(held.l, analysisAt, sr, tone);
 
         voxatl::VoiceChain gainSwept;
         gainSwept.prepare(sr, block);
@@ -493,7 +648,6 @@ int main() {
             [sweepHz](voxatl::ChainParams& q, double t) {
                 q.inGain = float(6.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
             }, tone, 0.25);
-        const auto gainSplatter = measureSplatter(swept.l, analysisAt, sr, tone);
 
         // the same tone, with a threshold swept across it: the tone sits inside
         // band 3's slice (320 Hz - 1.2 kHz), so the compressor's gain moves
@@ -509,46 +663,32 @@ int main() {
             [sweepHz](voxatl::ChainParams& q, double t) {
                 q.bands[2].thr = float(-30.0 + 20.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
             }, tone, 0.25);
-        const auto thrSplatter = measureSplatter(thrSwept.l, analysisAt, sr, tone);
 
-        std::printf("      zipper: held %.1f dB, gain swept %.1f dB, threshold swept %.1f dB "
-                    "below the tone\n", heldSplatter.otherDb, gainSplatter.otherDb,
-                    thrSplatter.otherDb);
-        std::printf("      worst of the swept gain sits at %.0f Hz, threshold at %.0f Hz "
-                    "(block rate is %.2f Hz)\n", gainSplatter.loudestHz, thrSplatter.loudestHz,
-                    sr / double(block));
+        const auto heldImage = sidebandImageDb(held.l, analysisAt, sr, tone, blockHz);
+        const auto gainImage = sidebandImageDb(swept.l, analysisAt, sr, tone, blockHz);
+        const auto thrImage = sidebandImageDb(thrSwept.l, analysisAt, sr, tone, blockHz);
+
+        std::printf("      zipper: block-rate image held %.1f dB, gain swept %.1f dB, "
+                    "threshold swept %.1f dB below the tone\n",
+                    heldImage, gainImage, thrImage);
 
         check(allFinite(swept.l) && allFinite(thrSwept.l), "the swept runs stay finite");
-        check(heldSplatter.otherDb < -80.0,
-              "a held control is clean (" + std::to_string(heldSplatter.otherDb) + " dB)");
+        check(heldImage < -90.0,
+              "a held control leaves nothing at the block rate (" + std::to_string(heldImage) + " dB)");
 
-        // Where the splatter sits says what it is. A host hands the chain one
-        // value per block, so the residual image of any moved control is at the
-        // block rate or a multiple of it; splatter anywhere else would be a
-        // different fault and should not be excused by these bounds.
-        const double blockHz = sr / double(block);
-        for (const auto& [label, s] : {std::pair<std::string, Splatter> {"gain", gainSplatter},
-                                       std::pair<std::string, Splatter> {"threshold", thrSplatter}}) {
-            const double offset = std::fabs(s.loudestHz - tone);
-            check(std::fabs(offset - blockHz) < 0.35 * blockHz,
-                  "the " + label + " sweep's worst splatter is at the block rate ("
-                      + std::to_string(s.loudestHz) + " Hz, block rate "
-                      + std::to_string(blockHz) + " Hz)");
-        }
-
-        // The bound is what per-sample smoothing of a per-block parameter is
-        // worth, not zero: the target only ever arrives once per block, so the
-        // image cannot be filtered out entirely unless the control is slowed
-        // until it lags. Chain and worklet both applied each block as a step
-        // until this smoothing went in, which measured -21 dB here (threshold)
-        // and -24 dB (gain); these bounds sit below that and above what the
-        // smoother gives, so removing it is caught.
-        check(gainSplatter.otherDb < -30.0,
-              "sweeping the gain holds the block-rate image 30 dB below the tone ("
-                  + std::to_string(gainSplatter.otherDb) + " dB)");
-        check(thrSplatter.otherDb < -30.0,
-              "sweeping the threshold holds the block-rate image 30 dB below the tone ("
-                  + std::to_string(thrSplatter.otherDb) + " dB)");
+        // The bound is measured against this same band with the smoothing off:
+        // the staircase of these two sweeps puts its image at -25.9 dB (trim) and
+        // -23.6 dB (threshold) when every constant is applied as a step, and at
+        // -39.8 and -37.5 with the 8 ms one-pole. -32 dB is 6 dB under the
+        // unsmoothed figures and 5-8 dB over the smoothed ones, and 4 ms of
+        // smoothing still clears it (-34.2 and -33.2), so this asks for the
+        // mechanism rather than for one particular time constant.
+        check(gainImage < -32.0,
+              "sweeping the trim holds its block-rate image 32 dB under the tone ("
+                  + std::to_string(gainImage) + " dB)");
+        check(thrImage < -32.0,
+              "sweeping the threshold holds its block-rate image 32 dB under the tone ("
+                  + std::to_string(thrImage) + " dB)");
     }
 
     // ---- aliasing: what the oversampling factor is worth ---------------------

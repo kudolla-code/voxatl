@@ -84,11 +84,7 @@ private:
     std::array<bool, 4> peqOn {false, false, false, false};
 
     // movement detector, so a still control costs no coefficient work
-    int cachedPitchOn {-1};
     int cachedLatencyMode {-1};
-    float cachedInGain {999.0f};
-    float cachedOutGain {999.0f};
-    float cachedMix {-1.0f};
     int cachedOversample {0};
     bool cachedFormantOn {true};
 

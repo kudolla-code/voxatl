@@ -35,11 +35,7 @@ void VoiceChain::prepare(double sampleRate, int maxBlockSize) {
     lufs = -70.0f;
 
     // force every configure path to run on the next setParams()
-    cachedPitchOn = -1;
     cachedLatencyMode = -1;
-    cachedInGain = 999.0f;
-    cachedOutGain = 999.0f;
-    cachedMix = -1.0f;
     cachedOversample = 0;
     cachedFormantOn = true;
 
@@ -158,10 +154,6 @@ void VoiceChain::setParams(const ChainParams& p) {
     hop = int(std::round(512.0 * (sr / 48000.0)));
     if (cachedLatencyMode == -1) shifter.snapToTargets();
     cachedLatencyMode = p.latencyMode;
-    cachedPitchOn = p.pitchOn ? 1 : 0;
-    cachedInGain = p.inGain;
-    cachedOutGain = p.outGain;
-    cachedMix = p.mix;
 
     telem.oversample = os;
 }

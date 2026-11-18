@@ -41,7 +41,10 @@ struct ChainParams {
     float retuneMs {12.0f};
     bool formantOn {true};
     float formantSemis {0.0f};
-    int latencyMode {1}; // 0 low (10.7 ms) · 1 normal (21.3 ms) · 2 smooth (42.7 ms)
+    int latencyMode {1}; // 0 low · 1 normal · 2 smooth: shifter grains of 512/1024/2048
+                          // frames at 48 kHz; the chain reports grain+1 plus the
+                          // formant stage, so 2049 at 48 kHz in normal with KEEP on
+                          // (VoiceChain::targetLatency has the whole rule)
 
     // de-esser
     bool deessOn {true};
