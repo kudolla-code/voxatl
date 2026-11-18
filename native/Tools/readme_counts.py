@@ -12,8 +12,17 @@ stated twice rots in whichever place is not being watched.
 
 This compares each sentence with the tail of the log that test writes:
 
-    python3 native/Tools/readme_counts.py chain.log preset.log host.log selftest.log
-    python3 native/Tools/readme_counts.py --root . /tmp/a.log /tmp/b.log /tmp/c.log /tmp/d.log
+    python3 native/Tools/readme_counts.py chain.log preset.log host.log
+    python3 native/Tools/readme_counts.py --root . /tmp/a.log /tmp/b.log /tmp/c.log /tmp/d.log /tmp/e.log
+
+The logs are positional: chain, preset and host always, then the state round trip
+and the panel's self-test in that order. A log named `-` is a suite that did not run
+for the figure the READMEs state — the host test over the VST3 alone on a machine
+that cannot open the Audio Unit, say. It is reported as not run and its sentences
+are left alone, and the packaging run's record says why that figure is the desk
+run's. Four logs is read as the older caller — chain, preset, host and self-test,
+with no state log — so its state figure is reported as not run rather than silently
+taken from the self-test log.
 
 A sentence that has disappeared is a failure too, for the same reason the option
 table's is: a number nothing repeats is a number that can drift back. A log that
@@ -74,6 +83,27 @@ SUITES = (
         # crossover is added, and anchoring on it made a correct README look like
         # a sentence that had gone missing. The checks figure is what is held.
         "sentence": re.compile(r"lists all \d+ parameters: (\d+)\s+checks, (\d+) failures"),
+        "log": "host",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "failures",
+    },
+    {
+        # host_test --state is a separate run with its own log, and its figure sat
+        # in the README as a number nothing held until the state log was passed in.
+        "name": "host_test --state",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"`host_test --state`: \*\*(\d+) checks, (\d+) failures\*\*"),
+        "log": "state",
+        "counts": re.compile(r"(\d+) checks, (\d+) failures"),
+        "unit": "failures",
+    },
+    {
+        # the same host_test figure, quoted once more where the latency claim is
+        # made: a second copy of a count is a second place it can rot, so it is
+        # held to the host log as well rather than left as prose.
+        "name": "host_test",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"\((\d+) checks, (\d+) failures, AU and VST3\)"),
         "log": "host",
         "counts": re.compile(r"(\d+) checks, (\d+) failures"),
         "unit": "failures",
@@ -151,7 +181,8 @@ def main(argv):
     # the READMEs are the ones this repository ships, so they are addressed from
     # the repository root rather than guessed from the log paths
     root = pathlib.Path(__file__).resolve().parents[2]
-    usage = "usage: readme_counts.py [--root DIR] chain.log preset.log host.log\n"
+    usage = ("usage: readme_counts.py [--root DIR] chain.log preset.log host.log "
+             "[state.log selftest.log]\n")
     if "--root" in rest:
         at = rest.index("--root")
         if at + 1 >= len(rest):
@@ -159,10 +190,21 @@ def main(argv):
             return 2
         root = pathlib.Path(rest[at + 1])
         del rest[at:at + 2]
-    if len(rest) not in (3, 4):
+    # Four arguments are the older caller, which passed the self-test log and no
+    # state log (this repository's build-dmg before host_test --state had a figure
+    # of its own). Five name state before self-test. A fourth log is never guessed
+    # at: read as the self-test it fails loudly against the state sentence if it was
+    # a state log, so a run cannot quietly hold the wrong figure.
+    if len(rest) == 5:
+        names = ("chain", "preset", "host", "state", "selftest")
+    elif len(rest) == 4:
+        names = ("chain", "preset", "host", "selftest")
+    elif len(rest) == 3:
+        names = ("chain", "preset", "host")
+    else:
         sys.stderr.write(usage)
         return 2
-    logs = dict(zip(("chain", "preset", "host", "selftest"), rest))
+    logs = dict(zip(names, rest))
 
     texts = {}
     for suite in SUITES:
@@ -189,9 +231,10 @@ def main(argv):
                             "number" % where)
             continue
         log_path = logs.get(suite["log"])
-        if log_path is None:
-            # not run this time (no browser to run it in): the packaging run says
-            # so in its own record, and said so before reaching this tool
+        if log_path is None or log_path == "-":
+            # not run this time (no browser to run it in, or the host test was handed
+            # the VST3 alone): the packaging run says so in its own record, and said
+            # so before reaching this tool
             skipped.append(suite["name"])
             continue
         actual = read_tail(log_path, suite["counts"])
