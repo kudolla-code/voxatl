@@ -274,7 +274,8 @@ int textWidth(const juce::Font& font, const juce::String& text) {
     return int(std::ceil(layout.getWidth()));
 }
 
-juce::String displayChoice(const juce::String& id, const juce::String& value) {
+juce::String displayChoice(const juce::String& id, const juce::String& value, int index,
+                           double sampleRate, bool formantOn) {
     if (id == "latencyMode") {
         const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
         const int samples = voxatl::VoiceChain::targetLatency(sr, index, formantOn);
@@ -2130,9 +2131,14 @@ void VoxAtlAudioProcessorEditor::addChoice(const juce::String& id, const juce::S
     if (spec != nullptr) {
         // the note names are a continuous parameter numbered 0..11, so the list
         // the host shows comes from displayChoices, not from spec->choices
+        auto* keep = proc.state().getRawParameterValue("formantOn");
+        const bool formantOn = keep == nullptr || keep->load() > 0.5f;
+        const double sr = proc.sampleRateNow();
         int index = 0;
-        for (const auto& c : voxatl::displayChoices(*spec))
-            combo->addItem(displayChoice(id, juce::String(c)), ++index);
+        for (const auto& c : voxatl::displayChoices(*spec)) {
+            combo->addItem(displayChoice(id, juce::String(c), index, sr, formantOn), index + 1);
+            ++index;
+        }
     }
     addAndMakeVisible(*combo);
     comboAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
