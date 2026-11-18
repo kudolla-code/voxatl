@@ -32,13 +32,12 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-# The stamp a previous run left in the stage must not outlive this one. The
-# closing steps write the only stamp an image may carry, and a run that stops
-# before them — a failed check, a signature that will not verify — would
-# otherwise leave the last good build's CHECKS.txt in dist/stage beside a build
-# that failed. The filename is the answer to "were the checks run?", so it has
-# to be this run's answer or no answer at all.
-rm -f dist/stage/CHECKS.txt dist/stage/CHECKS-NOT-RUN.txt
+# The user's installed Audio Unit. An AU is reached through the Audio Component
+# registrar, which loads the installed copy and not a path a caller names, so this
+# is the path every AU check has to be given: host_test compares the image it
+# opened against the bundle it was handed and fails when they are not the same
+# file. build-dmg.sh installs dist/plugins here before it runs those checks.
+au_installed="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
 
 step() {
     # The baseline note() measures this step's tools against. Deliberately not
@@ -101,6 +100,20 @@ fi
 if [ "$checks" -eq 0 ] && [ "$unchecked_ok" -eq 0 ]; then
     die "--no-checks would write an image that never met the literal guards, the parameter ranges, the typed-text test or auval. Pass --allow-unchecked as well if that is really what you want."
 fi
+
+# The stamp a previous run left in the stage must not outlive this one. The
+# closing steps write the only stamp an image may carry, and a run that stops
+# before them — a failed check, a signature that will not verify — would
+# otherwise leave the last good build's CHECKS.txt in dist/stage beside a build
+# that failed. The filename is the answer to "were the checks run?", so it has
+# to be this run's answer or no answer at all.
+#
+# Removed here, once the invocation has been accepted, rather than at the top:
+# a rejected one — --no-checks without --allow-unchecked, an unknown argument,
+# --help — builds nothing, and deleting the previous build's answer on the way
+# out destroys a record it never replaced. Everything above this line refuses or
+# returns without touching dist/stage.
+rm -f dist/stage/CHECKS.txt dist/stage/CHECKS-NOT-RUN.txt
 
 # What each check actually did, written into the image beside the app when it is
 # built: an image that never met the checks has to be recognisable afterwards,
@@ -206,6 +219,10 @@ for bundle in "$au" "$vst"; do
 done
 
 step "copying and signing the plug-ins"
+# dist/plugins is where every later step reads the bundles from, and nothing else
+# creates it: on a tree whose dist/ has been cleared the cp below died with
+# "dist/plugins is not a directory" after the build had already run.
+mkdir -p dist/plugins
 rm -rf dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
 cp -R "$au" "$vst" dist/plugins/
 for bundle in dist/plugins/*.component dist/plugins/*.vst3; do
@@ -343,7 +360,7 @@ note "editor hash     the app carries the hash its own plug-ins were built from 
         fi
     elif [ "$parity" -eq 2 ]; then
         say "  skipped: $(tail -1 /tmp/voxatl-parity.log)"
-        note "dev parity     skipped: $(tail -1 /tmp/voxatl-parity.log | sed 's/^parity  //')"
+        skip_note "dev parity" "$(tail -1 /tmp/voxatl-parity.log | sed 's/^parity  //')"
     else
         tail -8 /tmp/voxatl-parity.log | sed 's/^/  /'
         die "the development server and the app disagree about the plug-in endpoints"
@@ -464,16 +481,17 @@ step "checking the plug-ins were built from the editor sources in this tree"
     decoder_key="$(cat "$decoder_stamp" 2>/dev/null || echo none)"
     case "$decoder_out" in
         crosscheck*skipped*)
-            note "decoder crosscheck skipped: the reader, editor_folded.txt and the editor sources are unchanged since a run that passed (${decoder_key:0:12})" ;;
+            skip_note "decoder crosscheck" "the reader, editor_folded.txt and the editor sources are unchanged since a run that passed (${decoder_key:0:12})" ;;
         *)
             note "decoder crosscheck ran: both bundles agree, ${decoder_key:0:12}" ;;
     esac
 
-    # auval and the AU half of the host test cannot see a bundle in dist/: an
-    # Audio Unit is reached through the system's registrar, which only knows this
-    # user's plug-in folders. Without this step both checks validated whatever was
-    # installed last — a pass that could not fail on the bundle in front of it.
-    # The installer is idempotent and runs again at the end of the build.
+    # auval, the AU's parameter ranges and the AU half of the host test cannot see
+    # a bundle in dist/: an Audio Unit is reached through the system's registrar,
+    # which only knows this user's plug-in folders. Without this step those checks
+    # validated whatever was installed last — a pass that could not fail on the
+    # bundle in front of it. The installer is idempotent and runs again at the end
+    # of the build.
     step "registering the built AU and VST3 so auval and the host test can see them"
     if [ "$install" -eq 1 ]; then
         register_now="dist/stage/Install Plug-Ins.command"
@@ -482,13 +500,13 @@ step "checking the plug-ins were built from the editor sources in this tree"
             || die "the installer could not install the bundles in dist/plugins"
         say "the built AU and VST3 are installed for this user"
     else
-        say "--no-install: auval and the host test cannot see a bundle that is not installed"
+        say "--no-install: auval, the AU's ranges and the AU half of the host test cannot see a bundle that is not installed"
     fi
 
     step "running auval"
     if [ "$install" -eq 0 ]; then
         say "auval skipped: it validates the installed Audio Unit, and --no-install leaves the old one there"
-        note "auval           skipped: --no-install leaves the previous Audio Unit installed"
+        skip_note "auval" "--no-install leaves the previous Audio Unit installed"
     elif command -v auval >/dev/null; then
         auval_output="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
         case "$auval_output" in
@@ -498,7 +516,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         esac
     else
         say "auval is not installed; skipped"
-        note "auval           skipped: auval is not installed"
+        skip_note "auval" "auval is not installed"
     fi
 
     # The AU has auval; the VST3 has nothing on macOS that checks it unless
@@ -513,7 +531,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "vst3 validator  ${vst3_out#vst3  }"
     elif [ "$vst3_status" -eq 2 ]; then
         say "  skipped: $vst3_out"
-        note "vst3 validator  skipped: no Steinberg validator (tools/vst3_validate.py, see README)"
+        skip_note "vst3 validator" "no Steinberg validator (tools/vst3_validate.py, see README)"
     else
         printf '%s\n' "$vst3_out" | sed 's/^/  /'
         die "Steinberg's validator rejected the VST3"
@@ -521,36 +539,55 @@ step "checking the plug-ins were built from the editor sources in this tree"
 
     # The image must carry the parameter contract the manifest records, not just
     # whatever the build tree declares: param_ids guards ChainParams.h, this reads
-    # the ranges back out of the bundles a host would load.
-    # A headless build machine skips this step the way --no-install skips auval:
-    # host_test --ranges opens the Audio Unit through the system's registrar, and a
-    # session with no console login has none, so the step cannot fail there for a
-    # reason the build caused. Skipping it lets such a run reach the image instead
-    # of stopping half way; the note below is what keeps the image from claiming a
-    # check it never made, and CHECKS.txt's first line counts it as skipped. On a
-    # Mac with a console session it runs and gates exactly as before.
+    # the ranges back out of a bundle a host would load.
+    #
+    # An Audio Unit is reached through the Audio Component registrar, and that
+    # answers only inside a login session: on a machine with nobody at the console
+    # no third-party AU is visible at all, and installing the bundle there does not
+    # help, because the registrar it would have to appear in is the session's. A
+    # bundle that was never installed is invisible to it for the same reason. A
+    # VST3 is loaded from its own bundle, so a run with no session, or one told to
+    # install nothing, reads the ranges from the VST3 and records the AU's as
+    # skipped — the trade the host test makes further down. Either way this gate
+    # runs: a run that reaches the image has had its shipped ranges compared.
+
+    # The bundles this run can open, named once for every step that asks a host to
+    # load one. The AU is named by its installed path: the registrar answers with
+    # the installed copy whatever path a caller asks for, and host_test fails when
+    # the code it opened is not the file it was given. The installer above has just
+    # copied dist/plugins there and diffed the two, so that copy is this tree's
+    # build. The VST3 is loaded straight from the build's own bundle.
+    host_bundles=("$au_installed" dist/plugins/VoxAtl.vst3)
+    if [ "$install" -eq 0 ] || [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+        host_bundles=(dist/plugins/VoxAtl.vst3)
+    fi
+    au_not_opened() {
+        if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+            printf '%s' "no login session, so the registrar cannot answer"
+        else
+            printf '%s' "--no-install leaves the AU unregistered"
+        fi
+    }
+
     step "checking the shipped parameters against the recorded ranges"
     host_test="native/build/host_test_artefacts/Release/host_test"
-    if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
-        say "parameter ranges skipped: host_test --ranges opens the Audio Unit through"
-        say "  the registrar, and a session with no console login has none"
-        note "parameter ranges skipped: VOXATL_HEADLESS=1 has no registrar for the Audio Unit"
-    else
-        # The tail is 20 lines, not 5: headless_proof.sh excuses a stop at this gate
-        # only on host_test's own evidence, and a 5-line tail can cut off the line that
-        # says which bundle was refused. What the gate prints here is the record the
-        # proof reads, so it has to carry the evidence whichever way the gate failed.
-        "$host_test" --ranges dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 \
-            > /tmp/voxatl-param_ranges.tsv 2>&1 \
-            || { tail -20 /tmp/voxatl-param_ranges.tsv
-                 die "host_test refused the bundles: their ranges cannot be read, or they were not built from these sources (full log: /tmp/voxatl-param_ranges.tsv)"; }
-        # the bundles themselves are passed too: a dist/plugins left over from an
-        # earlier build cannot certify the ranges of a tree that has since moved
-        ranges_out="$(python3 native/Tools/param_ranges.py native/Tests/param_ids.txt /tmp/voxatl-param_ranges.tsv \
-            dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3)" \
-            || die "the plug-ins in dist/ disagree with Tests/param_ids.txt, or were not built from this tree"
-        printf '%s\n' "$ranges_out"
-        note "parameter ranges $(printf '%s' "$ranges_out" | sed 's/^ranges //' | paste -sd'; ' -)"
+    ranges_dump=/tmp/voxatl-param_ranges.tsv
+    # The whole dump, not a window: a refused run prints its refusals before a
+    # single row, so on failure this file is only those lines — and the one naming
+    # the bundle is what tells an unreadable bundle from one built elsewhere.
+    "$host_test" --ranges "${host_bundles[@]}" > "$ranges_dump" 2>&1 \
+        || { cat "$ranges_dump"
+             die "host_test refused the bundles: their ranges cannot be read, or they were not built from these sources (full log: $ranges_dump)"; }
+    # the bundles themselves are passed too: a dist/plugins left over from an
+    # earlier build cannot certify the ranges of a tree that has since moved
+    ranges_out="$(python3 native/Tools/param_ranges.py native/Tests/param_ids.txt "$ranges_dump" \
+        dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3)" \
+        || die "the plug-ins in dist/ disagree with Tests/param_ids.txt, or were not built from this tree"
+    printf '%s\n' "$ranges_out"
+    note "parameter ranges $(printf '%s' "$ranges_out" | sed 's/^ranges //' | paste -sd'; ' -)"
+    if [ ${#host_bundles[@]} -eq 1 ]; then
+        say "  the AU's ranges were not read: $(au_not_opened)"
+        skip_note "AU ranges" "$(au_not_opened)"
     fi
 
     # The DSP core has no JUCE dependency, so it is a plain console app: the
@@ -566,6 +603,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "chain test      $(tail -1 /tmp/voxatl-chain_test.log)"
     else
         say "chain_test is not built; skipped"
+        # The record is what the image carries, and a check that only printed a line
+        # here would be missing from it: the first line counts the notes, so this
+        # one has to exist for the skip to be named rather than simply absent.
+        skip_note "chain test" "chain_test is not built"
     fi
 
     # The callback is the one part of this plug-in that cannot be checked by
@@ -579,17 +620,40 @@ step "checking the plug-ins were built from the editor sources in this tree"
     rt_test="native/build/rt_safety_test_artefacts/Release/rt_safety_test"
     [ -x "$rt_test" ] \
         || die "rt_safety_test was not built, and the real-time safety check is part of this gate"
+    # The harness proves itself first. Hooks that stopped firing would count
+    # nothing and print the same "no allocation" line a clean callback prints,
+    # so --selftest calls every hook from inside a callback and fails unless each
+    # one records.
+    "$rt_test" --selftest > /tmp/voxatl-rt_selftest.log 2>&1 \
+        || { tail -20 /tmp/voxatl-rt_selftest.log
+             die "the real-time safety harness did not prove its own hooks (full log: /tmp/voxatl-rt_selftest.log)"; }
+    # Its exit code is not enough: a harness that printed FAIL and exited 0 would
+    # pass it, and so would one whose hooks recorded nothing — the report of that
+    # starts with a zero, and zero events is what measuring nothing looks like.
+    # One parse, and the count decides.
+    rt_hooks="$(sed -n 's/^ok *every hook records inside a callback (\(.*\)).*/\1/p' /tmp/voxatl-rt_selftest.log | head -1)"
+    case "$rt_hooks" in
+        [1-9]*) ;;
+        *) die "rt_safety_test --selftest reported no hook firing inside a callback, so the run below could pass by measuring nothing (full log: /tmp/voxatl-rt_selftest.log)" ;;
+    esac
+    say "rt safety: every hook records inside a callback (${rt_hooks})"
+
     "$rt_test" > /tmp/voxatl-rt_safety.log 2>&1 \
-        || { head -20 /tmp/voxatl-rt_safety.log
+        || { tail -20 /tmp/voxatl-rt_safety.log
              die "the callback is not real-time safe: an allocation, lock or file call came from processBlock (full log: /tmp/voxatl-rt_safety.log)"; }
     require_headless_start /tmp/voxatl-rt_safety.log "the real-time safety test"
     # What it found, and how much it ran: the block count is the part that stops a
-    # two-block run from reading like a full one in the image's record.
-    rt_blocks="$(sed -n 's/.*the callback ran (\([0-9][0-9]* blocks\).*/\1/p' /tmp/voxatl-rt_safety.log | head -1)"
-    [ -n "$rt_blocks" ] || rt_blocks="an unrecorded number of blocks"
-    say "rt safety: $(grep -m1 'the callback ran' /tmp/voxatl-rt_safety.log | sed 's/^ok  *//')"
-    say "rt safety: $(tail -1 /tmp/voxatl-rt_safety.log | sed 's/^ok  *//')"
-    note "rt safety       no allocation, lock or file call from processBlock in ${rt_blocks}"
+    # two-block run from reading like a full one in the image's record. A run that
+    # passed always prints it, so a missing or zero count is the harness changing
+    # under this step — and a record that looks complete and is wrong is worse than
+    # a stop.
+    rt_blocks="$(sed -n 's/.*the callback ran (\([1-9][0-9]* blocks\)[,)].*/\1/p' /tmp/voxatl-rt_safety.log | head -1)"
+    [ -n "$rt_blocks" ] \
+        || die "rt_safety_test passed without printing a non-zero block count, so the record would not say how much was checked (full log: /tmp/voxatl-rt_safety.log)"
+    # Every verdict the run printed, not two of the three: the sweep line is what
+    # says the cross-thread phase arrived rather than passed quietly.
+    sed -n 's/^ok  */rt safety: /p' /tmp/voxatl-rt_safety.log
+    note "rt safety       hooks proven in --selftest (${rt_hooks}); no allocation, lock or file call from processBlock in ${rt_blocks}"
 
     # the documentation quotes the same option lists the contract holds, so a
     # rename cannot leave it pointing at a word the plug-in no longer has
@@ -618,7 +682,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         die "the panel scrolls sideways or clips a control at one of its widths"
     elif [ "$layout_status" -ne 0 ]; then
         say "layout check skipped: $(printf '%s' "$layout_out" | tail -1)"
-        note "layout         skipped: $(printf '%s' "$layout_out" | tail -1 | sed 's/^layout   //')"
+        skip_note "layout" "$(printf '%s' "$layout_out" | tail -1 | sed 's/^layout   //')"
     else
         say "$(printf '%s' "$layout_out" | tail -1)"
         require_headless_start "$layout_log" "the panel layout check"
@@ -640,7 +704,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "layout probe    $(printf '%s' "$probe_out" | tail -1 | sed 's/^layout probe    //; s/ \xe2\x80\x94 .*//')"
     elif [ "$probe_status" -eq 2 ]; then
         say "layout probe skipped: $(printf '%s' "$probe_out" | tail -1)"
-        note "layout probe    skipped: $(printf '%s' "$probe_out" | tail -1 | sed 's/^layout probe    //')"
+        skip_note "layout probe" "$(printf '%s' "$probe_out" | tail -1 | sed 's/^layout probe    //')"
     else
         printf '%s\n' "$probe_out"
         die "the layout check no longer catches a control clipped by its panel"
@@ -692,17 +756,25 @@ step "checking the plug-ins were built from the editor sources in this tree"
     fi
 
     step "running the host test"
-    if [ "$install" -eq 0 ]; then
-        say "host test skipped: the AU it would open is the installed one, and --no-install leaves it alone"
-        note "host test       skipped: --no-install leaves the previous Audio Unit installed"
-    elif [ -x "$host_test" ]; then
-        "$host_test" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/voxatl-host_test.log 2>&1 \
+    # An Audio Unit is reached through the Audio Component registrar, which answers
+    # only inside a login session and only for an id some installed copy registered.
+    # A VST3 is loaded from its own bundle and needs neither — see host_bundles.
+    if [ -x "$host_test" ]; then
+        "$host_test" "${host_bundles[@]}" > /tmp/voxatl-host_test.log 2>&1 \
             || { tail -20 /tmp/voxatl-host_test.log; die "the host test failed (full log: /tmp/voxatl-host_test.log)"; }
         require_headless_start /tmp/voxatl-host_test.log "the host test"
         say "host test: $(tail -1 /tmp/voxatl-host_test.log)"
         note "host test       $(tail -1 /tmp/voxatl-host_test.log)"
+        if [ ${#host_bundles[@]} -eq 1 ]; then
+            say "  the AU was not opened: $(au_not_opened)"
+            skip_note "AU host test" "$(au_not_opened)"
+        fi
     else
         say "host_test is not built; skipped"
+        skip_note "host test" "host_test is not built"
+        # The counts step below holds the README to the logs this run wrote, and a
+        # log left by an earlier run would certify a figure this one never measured.
+        rm -f /tmp/voxatl-host_test.log
     fi
 
     # What a session saves and reloads is not the panel's preset JSON: it is what
@@ -710,18 +782,17 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # setStateInformation. Nothing else in this build calls either one, so a
     # restore that dropped a parameter, or a non-parameter field that never came
     # back, could ship with every other gate green.
-    step "saving and restoring state through both wrappers"
-    if [ "$install" -eq 0 ]; then
-        say "state round trip skipped: the AU it would open is the installed one, and --no-install leaves it alone"
-        note "state round trip skipped: --no-install leaves the previous Audio Unit installed"
-    elif [ -x "$host_test" ]; then
-        "$host_test" --state dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 > /tmp/voxatl-host_state.log 2>&1 \
+    step "saving and restoring state through the wrappers"
+    if [ -x "$host_test" ]; then
+        "$host_test" --state "${host_bundles[@]}" > /tmp/voxatl-host_state.log 2>&1 \
             || { tail -20 /tmp/voxatl-host_state.log; die "the state round trip failed (full log: /tmp/voxatl-host_state.log)"; }
         require_headless_start /tmp/voxatl-host_state.log "the state round trip"
         say "state round trip: $(tail -1 /tmp/voxatl-host_state.log)"
         note "state round trip $(tail -1 /tmp/voxatl-host_state.log)"
     else
         say "host_test is not built; the state round trip is skipped"
+        skip_note "state round trip" "host_test is not built"
+        rm -f /tmp/voxatl-host_state.log
     fi
 
     # The README says how many checks the panel's own self-test makes. Counting
@@ -741,7 +812,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "panel self-test $(tail -1 "$selftest_log")"
     elif [ "$selftest_status" -eq 2 ]; then
         say "panel self-test skipped: $(tail -1 "$selftest_err")"
-        note "panel self-test skipped: $(tail -1 "$selftest_err" | sed 's/^selftest   //')"
+        skip_note "panel self-test" "$(tail -1 "$selftest_err" | sed 's/^selftest   //')"
         rm -f "$selftest_log"
     else
         tail -20 "$selftest_err" | sed 's/^/  /'
@@ -768,7 +839,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "panel in the app $(tail -1 "$bundle_log"), served by the app itself"
     elif [ "$bundle_status" -eq 2 ]; then
         say "packaged panel self-test skipped: $(tail -1 "$bundle_err")"
-        note "panel in the app  skipped: $(tail -1 "$bundle_err" | sed 's/^selftest   //')"
+        skip_note "panel in the app" "$(tail -1 "$bundle_err" | sed 's/^selftest   //')"
     else
         tail -20 "$bundle_err" | sed 's/^/  /'
         die "the packaged panel's self-test failed inside the app bundle"
@@ -866,7 +937,9 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
             esac
         fi
         if [ "$legacy_status" -eq 0 ]; then
-            arch -x86_64 "$host_test" dist/legacy/VoxAtl.component "$legacy_vst" \
+            # the installed path, because that is the copy the registrar loads; the
+            # installer has just diffed it against dist/legacy and would have failed
+            arch -x86_64 "$host_test" "$au_installed" "$legacy_vst" \
                 > /tmp/voxatl-legacy-host_test.log 2>&1 || legacy_status=$?
             tail -1 /tmp/voxatl-legacy-host_test.log
         fi
@@ -884,7 +957,7 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         require_headless_start /tmp/voxatl-legacy-host_test.log "the 10.11 build"
         say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         say "  staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
-        note "10.11 build     auval and host_test loaded dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
+        note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         note "10.11 build     Plug-Ins-10.11 carries it for macOS 10.11–11"
     fi
 fi

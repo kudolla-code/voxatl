@@ -9,7 +9,7 @@
 # `VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install` and reports where that
 # run stopped. VOXATL_HEADLESS=1 makes the test binaries take the display-less
 # path; build-dmg.sh is what then insists each log shows it, so this script keeps
-# no copy of the gate list — only the one exemption below.
+# no copy of the gate list, and excuses nothing: a failure exits 1 whatever it says.
 #
 # Why the refusal has no override: VOXATL_HEADLESS=1 exports VOXATL_NO_GUI_INIT,
 # so the "no window server" line appears on any machine, a desk included. The
@@ -42,31 +42,29 @@
 # written up as a restore script (`…/restore.sh`) holding the exact commands.
 # `--restore` prints it. It is not run for you: every command in it edits /etc/ssh
 # or the system launchd database, which needs administrator rights and a person
-# reading the line first. Snapshots are kept in /tmp/voxatl-headless-state, one
-# directory per run, with `last` pointing at the newest.
+# reading the line first. Snapshots are kept under
+# `~/Library/Application Support/VoxAtl/headless-proof`, one directory per run,
+# with `last` pointing at the newest and the ten newest kept. Not /tmp: macOS
+# clears it, and a restore whose copies have been cleared restores nothing.
+#
+# What this proof cannot tell you. It runs build-dmg.sh --no-install, so no
+# bundle is ever installed and loaded through the system's Audio Component
+# registrar: it shows the build and its tests pass, not that a host can find the
+# plug-in. And it says nothing about what a DAW shows — whether the editor opens,
+# or whether a project reopens with the settings it saved. Those need a person at
+# a host, and this run is not evidence either way.
 #
 # Exit status, and what each one means:
 #   0  packaging finished — it wrote the image, every gate it ran passed, and
 #      this machine is as it was before the run
-#   1  a gate failed for a reason this script does not excuse
-#   2  refused to start: a console login, an argument it does not take, or no
-#      repository above this script
-#   3  stopped at the parameter-ranges gate although VOXATL_HEADLESS=1 should have
-#      skipped it: the log names the Audio Unit host_test found no plugin type in,
-#      which is what an absent registrar looks like, and a headless run is supposed
-#      to reach the image without that gate at all. No image was written, so 3 is
-#      not a pass — it means the skip did not take effect.
+#   1  a gate failed, or packaging exited 0 without a line naming the image it
+#      wrote — either way there is no evidence here of a run worth calling a pass
+#   2  refused to start: a console login, an argument it does not take, no
+#      repository above this script, or it could not record the machine's state
+#      before the run
 #   4  the run changed this machine, or its state could not be re-read afterwards
 #      — the diff is printed and the restore is offered. Never a pass, whatever
 #      the packaging said.
-#
-# That exemption is keyed on evidence, not on the gate's exit alone. build-dmg.sh's
-# message is the same for every way the gate fails — ranges unreadable, bundles
-# built elsewhere, bundles not there at all — so the excuse needs host_test's own
-# words: `MISSING` and `STALE` are refusals it makes before it ever asks a format
-# for a type, and an absent registrar only produces `no plugin type in
-# …VoxAtl.component` with the component still on disk. Anything else is the gate
-# failure it is, and exits 1.
 
 set -u
 
@@ -86,7 +84,26 @@ fi
 
 say() { printf '%s\n' "$*"; }
 
-state_root=/tmp/voxatl-headless-state
+# The three paths the proof records. They are variables so this script's own test
+# (`tools/headless_proof_test.sh`) can point them at a sandbox; nothing else is
+# overridable — the console check and the packaging call deliberately are not.
+# Where a run is recorded, and why it is not /tmp: macOS clears /tmp on reboot and
+# on its own schedule, and a restore script that points at copies there is worth
+# nothing by the time anyone reads it. The snapshots, the copied files and the
+# restore commands therefore live in the user's Application Support directory, so
+# a restore still works after a reboot. HEADLESS_STATE_ROOT points it elsewhere;
+# the script's own test uses that to keep a sandbox, and nothing else should.
+if [ -n "${HEADLESS_STATE_ROOT:-}" ]; then
+    state_root="$HEADLESS_STATE_ROOT"
+elif [ -n "${HOME:-}" ]; then
+    state_root="$HOME/Library/Application Support/VoxAtl/headless-proof"
+else
+    say "headless: no HOME to record a run under, and HEADLESS_STATE_ROOT is not set"
+    exit 2
+fi
+ssh_dir="${HEADLESS_SSH_DIR:-/etc/ssh}"
+# unquoted on purpose: this is a glob, not a name
+launchd_db="${HEADLESS_LAUNCHD_DB:-/var/db/com.apple.xpc.launchd/disabled*.plist}"
 
 # ---- recording what the machine looked like --------------------------------
 
@@ -95,19 +112,14 @@ state_root=/tmp/voxatl-headless-state
 # script cannot read is recorded as `opaque` with its metadata and no hash —
 # that is what a host key looks like, and its arrival still shows.
 snapshot_ssh() {
-    local dir="$1" p meta hash
+    local dir="$1" p meta hash found=0
     : > "$dir/ssh.txt"
-    if [ ! -d /etc/ssh ]; then
-        printf 'missing - - - - - /etc/ssh\n' >> "$dir/ssh.txt"
-        return 0
-    fi
-    LC_ALL=C find /etc/ssh -mindepth 1 -maxdepth 3 2>/dev/null | LC_ALL=C sort > "$dir/.ssh-paths"
-    if [ ! -s "$dir/.ssh-paths" ]; then
-        printf 'empty /etc/ssh\n' >> "$dir/ssh.txt"
-        rm -f "$dir/.ssh-paths"
+    if [ ! -d "$ssh_dir" ]; then
+        printf 'missing - - - - - %s\n' "$ssh_dir" >> "$dir/ssh.txt"
         return 0
     fi
     while IFS= read -r p; do
+        found=$((found + 1))
         meta="$(stat -f '%Lp %Su:%Sg %z %m' "$p" 2>/dev/null)" || meta='? ? ? ?'
         if [ -d "$p" ]; then
             printf 'dir %s - %s\n' "$meta" "$p" >> "$dir/ssh.txt"
@@ -118,8 +130,8 @@ snapshot_ssh() {
         else
             printf 'opaque %s - %s\n' "$meta" "$p" >> "$dir/ssh.txt"
         fi
-    done < "$dir/.ssh-paths"
-    rm -f "$dir/.ssh-paths"
+    done < <(LC_ALL=C find "$ssh_dir" -mindepth 1 -maxdepth 3 2>/dev/null | LC_ALL=C sort)
+    [ "$found" -gt 0 ] || printf 'empty %s\n' "$ssh_dir" >> "$dir/ssh.txt"
 }
 
 # The overrides launchd would apply at boot, from launchd's own view, plus the
@@ -134,19 +146,14 @@ snapshot_launchd() {
     for domain in system "user/$(id -u)"; do
         launchctl print-disabled "$domain" 2>/dev/null |
             sed -n 's/^[[:space:]]*"\(.*\)" => \([a-z]*\)$/\1 \2/p' |
-            while read -r name state; do
-                printf '%s %s %s\n' "$domain" "$name" "$state" >> "$dir/launchd.txt"
-            done
+            sed "s|^|$domain |" >> "$dir/launchd.txt"
+        # A domain that printed nothing gets a marker rather than no line: the
+        # snapshot has to be able to say "nothing was overridden here", and an
+        # override arriving later has to read as a change from that.
+        grep -q "^$domain " "$dir/launchd.txt" \
+            || printf '%s none none\n' "$domain" >> "$dir/launchd.txt"
     done
-    # A domain that printed nothing gets a marker rather than no line: the
-    # snapshot has to be able to say "nothing was overridden here", and an
-    # override arriving later has to read as a change from that.
-    for domain in system "user/$(id -u)"; do
-        if ! grep -q "^$domain " "$dir/launchd.txt"; then
-            printf '%s none none\n' "$domain" >> "$dir/launchd.txt"
-        fi
-    done
-    for p in /var/db/com.apple.xpc.launchd/disabled*.plist; do
+    for p in $launchd_db; do
         [ -e "$p" ] || continue
         if [ -r "$p" ]; then
             printf 'plist %s %s\n' "$(shasum -a 256 "$p" | cut -d' ' -f1)" "$p" >> "$dir/launchd.txt"
@@ -161,9 +168,9 @@ snapshot_launchd() {
 # The LISTEN set, addresses only. No privilege needed, and no process names:
 # a port that appeared is evidence, the owner is the next question, not this one.
 snapshot_ports() {
-    local dir="$1"
-    netstat -an -p tcp 2>/dev/null | awk '$6 == "LISTEN" { print $4 }' | LC_ALL=C sort -u > "$dir/ports.txt"
-    [ -s "$dir/ports.txt" ] || printf 'none\n' > "$dir/ports.txt"
+    local ports
+    ports="$(netstat -an -p tcp 2>/dev/null | awk '$6 == "LISTEN" { print $4 }' | LC_ALL=C sort -u)"
+    printf '%s\n' "${ports:-none}" > "$1/ports.txt"
 }
 
 snapshot() {
@@ -183,30 +190,36 @@ snapshot() {
 
 # ---- what changed ----------------------------------------------------------
 
-changed=0
+# One comparison of the /etc/ssh snapshots, as tab-separated rows, so the printed
+# diff and the restore script are the same comparison: action, path, then the kind
+# (for an add) or the before line's kind, mode and owner:group (for a put or del).
+ssh_change_rows() {
+    LC_ALL=C awk 'FNR == NR { b[$NF] = $0; next }
+         {
+             p = $NF; seen[p] = 1
+             if (!(p in b)) printf "add\t%s\t%s\n", p, $1
+             else if (b[p] != $0) emit("put", p, b[p])
+         }
+         END { for (p in b) if (!(p in seen)) emit("del", p, b[p]) }
+         function emit(action, p, line,   f) {
+             split(line, f, " ")
+             printf "%s\t%s\t%s\t%s\t%s\n", action, p, f[1], f[2], f[3]
+         }' "$1/ssh.txt" "$2/ssh.txt" | LC_ALL=C sort
+}
 
 # Prints a section per snapshot that differs, then the per-path view of /etc/ssh.
-# Sets `changed` so the caller cannot forget to look.
+# Returns 1 if anything changed, so the caller cannot forget to look.
 describe_changes() {
-    local before="$1" after="$2" label
+    local before="$1" after="$2" label dirty=0
     for label in ssh launchd ports; do
-        if diff -q "$before/$label.txt" "$after/$label.txt" >/dev/null 2>&1; then
-            continue
-        fi
-        changed=1
+        diff -q "$before/$label.txt" "$after/$label.txt" >/dev/null 2>&1 && continue
+        dirty=1
         say "changed: $label"
         diff -u "$before/$label.txt" "$after/$label.txt" | sed '1,2d' | sed 's/^/    /' | head -40
     done
-    if [ -s "$after/ssh.txt" ] && ! diff -q "$before/ssh.txt" "$after/ssh.txt" >/dev/null 2>&1; then
-        awk 'FNR == NR { b[$NF] = $0; next } { a[$NF] = $0 }
-             END {
-                 for (p in a) {
-                     if (!(p in b)) printf "  added   %s\n", p
-                     else if (a[p] != b[p]) printf "  changed %s\n", p
-                 }
-                 for (p in b) if (!(p in a)) printf "  removed %s\n", p
-             }' "$before/ssh.txt" "$after/ssh.txt" | LC_ALL=C sort
-    fi
+    ssh_change_rows "$before" "$after" |
+        awk -F'\t' '{ printf "  %-8s %s\n", ($1 == "add" ? "added" : ($1 == "del" ? "removed" : "changed")), $2 }'
+    return "$dirty"
 }
 
 # ---- offering the way back -------------------------------------------------
@@ -223,37 +236,31 @@ write_restore() {
         printf '# proof ran, and the commands that put this machine back. Nothing here has\n'
         printf '# been run for you — every line edits /etc/ssh or the system launchd\n'
         printf '# database, so read it, then run it as administrator from a Terminal you\n'
-        printf '# control. The snapshots it was generated from are in\n'
+        printf '# control. launchd rewrites its own database file, so for that one the\n'
+        printf '# launchctl lines are the way back, never a copy of the old plist. The\n'
+        printf '# snapshots it was generated from are in\n'
         printf '# %s and\n# %s.\n' "$before" "$after"
         printf 'set -u\n'
         printf '[ "$(id -u)" -eq 0 ] || { printf "restore: run this as administrator, nothing was changed\\n" >&2; exit 2; }\n'
         printf '\n# ---- /etc/ssh\n'
 
-        awk 'FNR == NR { b[$NF] = $0; next } { a[$NF] = $0 }
-             END {
-                 for (p in a) {
-                     if (!(p in b)) printf "add\t%s\t%s\n", p, a[p]
-                     else if (a[p] != b[p]) printf "put\t%s\t%s\n", p, b[p]
-                 }
-                 for (p in b) if (!(p in a)) printf "put\t%s\t%s\n", p, b[p]
-             }' "$before/ssh.txt" "$after/ssh.txt" | LC_ALL=C sort |
-            while IFS=$'\t' read -r action path line; do
+        ssh_change_rows "$before" "$after" |
+            while IFS=$'\t' read -r action path kind perm owngrp; do
+                copy="$before/files/$(printf '%s' "$path" | tr '/' '_')"
                 case "$action" in
                     add)
-                        case "$line" in
-                            dir\ *) printf 'rmdir "%s"   # the run created this directory\n' "$path" ;;
-                            *) printf 'rm -f "%s"   # the run created this\n' "$path" ;;
-                        esac
+                        if [ "$kind" = dir ]; then
+                            printf 'rmdir "%s"   # the run created this directory\n' "$path"
+                        else
+                            printf 'rm -f "%s"   # the run created this\n' "$path"
+                        fi
                         ;;
-                    put)
-                        # kind mode owner:group size mtime hash path
-                        set -- $line
-                        local kind="$1" perm="$2" own="${3%%:*}" grp="${3##*:}"
-                        local copy="$before/files/$(printf '%s' "$path" | tr '/' '_')"
-                        if [ "$kind" = "dir" ]; then
+                    put|del)
+                        if [ "$kind" = dir ]; then
                             printf 'mkdir -p -m %s "%s"\n' "$perm" "$path"
                         elif [ -f "$copy" ]; then
-                            printf 'install -m %s -o %s -g %s "%s" "%s"\n' "$perm" "$own" "$grp" "$copy" "$path"
+                            printf 'install -m %s -o %s -g %s "%s" "%s"\n' \
+                                "$perm" "${owngrp%%:*}" "${owngrp##*:}" "$copy" "$path"
                         else
                             printf '# cannot restore %s: it was not readable when the snapshot was\n' "$path"
                             printf '# taken (a host key is 0600 root), so no copy exists. Deleting it is\n'
@@ -267,18 +274,12 @@ write_restore() {
         awk 'FNR == NR { b[$0] = 1; next } { a[$0] = 1 }
              END { for (l in b) if (!(l in a)) print l }' "$before/launchd.txt" "$after/launchd.txt" |
             LC_ALL=C sort |
+            # Only the disabled/enabled rows become commands: a `none` marker and the
+            # plist hashes carry none, and launchd's own file is never copied back.
             while read -r domain name state; do
-                case "$domain" in
-                    system|user/*)
-                        case "$state" in
-                            disabled) printf 'launchctl disable "%s/%s"   # disabled before the run\n' "$domain" "$name" ;;
-                            enabled)  printf 'launchctl enable "%s/%s"   # enabled before the run\n' "$domain" "$name" ;;
-                        esac
-                        ;;
-                    plist)
-                        printf '# the launchd database file %s changed; the launchctl lines above are\n' "$name"
-                        printf '# the way back. Do not copy the old file over it: launchd rewrites it.\n'
-                        ;;
+                case "$state" in
+                    disabled) printf 'launchctl disable "%s/%s"   # disabled before the run\n' "$domain" "$name" ;;
+                    enabled)  printf 'launchctl enable "%s/%s"   # enabled before the run\n' "$domain" "$name" ;;
                 esac
             done
 
@@ -324,13 +325,23 @@ before="$run_dir/before"
 after="$run_dir/after"
 
 mkdir -p "$state_root" 2>/dev/null || { say "headless: cannot write $state_root"; exit 2; }
-printf '%s\n' "$run_dir" > "$state_root/last" 2>/dev/null
+
+# Old runs pile up: each is a few files, and the newest ten is more than enough to
+# keep a restore readable long after the run that wrote it.
+prune_old_runs() {
+    local d
+    ls -1dt "$state_root"/*/ 2>/dev/null | tail -n +11 |
+        while IFS= read -r d; do rm -rf "$d"; done
+}
 
 if ! snapshot "$before"; then
     say "headless: could not record this machine's state before the run, so a run"
     say "  could not be told apart from one that changed it. Not starting."
     exit 2
 fi
+# before the console gate, so a desk run that refuses does not leave its snapshot
+# behind as one more directory nobody prunes
+prune_old_runs
 # A leftover from an earlier attempt becomes the baseline of the next run, and
 # a baseline is invisible by construction. So what the machine already carries is
 # said out loud: a host key or an sshd override here is not this run's doing, and
@@ -363,14 +374,11 @@ case "$owner" in
         # Nothing has run yet, so the second snapshot should match the first. It
         # is taken anyway: a refusal after a snapshot is the cheapest place to
         # prove the recording works, and a changed machine is still not a pass.
-        if snapshot "$after"; then
-            describe_changes "$before" "$after"
-            if [ "$changed" -eq 1 ]; then
-                write_restore "$before" "$after" "$run_dir/restore.sh"
-                say "refusing to start, and this machine changed between the two snapshots:"
-                say "  the restore commands are in $run_dir/restore.sh"
-                exit 4
-            fi
+        if snapshot "$after" && ! describe_changes "$before" "$after"; then
+            write_restore "$before" "$after" "$run_dir/restore.sh"
+            say "refusing to start, and this machine changed between the two snapshots:"
+            say "  the restore commands are in $run_dir/restore.sh"
+            exit 4
         fi
         say "refusing to start: $owner is logged in at the console, so this machine"
         say "  has a window server and cannot show a display-less run. Use CI."
@@ -378,61 +386,28 @@ case "$owner" in
         ;;
 esac
 
+# `last` points at a run that got past the console gate, not at one that refused:
+# --restore answers from it, and a desk run that never started must not repoint it
+# away from the run that did. A run with a baseline but no restore.sh reads as
+# "changed nothing", which is what happened.
+printf '%s\n' "$run_dir" > "$state_root/last" 2>/dev/null
+
 say "no console login ($owner): packaging with VOXATL_HEADLESS=1 --no-install"
 
 pkg_log=/tmp/voxatl-headless-packaging.log
 
-# The one stop this script excuses is the parameter-ranges gate failing because a
-# session with no console login has no registrar for the Audio Unit. That has to be
-# read from what host_test printed, because the gate's own error covers a bundle
-# that is missing, a bundle built from other sources, and an unreadable dump alike;
-# excusing any of those as "no registrar" would blame the machine for a broken build.
-#
-# Prints the evidence line and returns 0 only for the registrar stop. Otherwise it
-# prints why this is not one and returns 1, so the run is an ordinary gate failure.
-registrar_stop_reason() {
-    local line
-    grep -q 'error: host_test refused the bundles' "$pkg_log" \
-        || { printf 'packaging stopped somewhere other than the parameter-ranges gate'; return 1; }
-
-    # host_test refuses these before it asks any format for a type, so they are
-    # never a registrar symptom however the gate words its error.
-    if line="$(grep -m1 -E '^(MISSING|STALE) ' "$pkg_log")"; then
-        printf "host_test refused a bundle itself (%s), which is this build's failure" "$line"
-        return 1
-    fi
-    if grep -q 'cannot certify their ranges' "$pkg_log"; then
-        printf 'host_test could not certify a bundle as built from these sources'
-        return 1
-    fi
-    # The VST3 needs no registrar: it is read straight from the file.
-    if grep -q 'no plugin type in .*VoxAtl\.vst3' "$pkg_log"; then
-        printf 'host_test found no plugin type in the VST3, which needs no registrar'
-        return 1
-    fi
-
-    line="$(grep -m1 'no plugin type in .*VoxAtl\.component' "$pkg_log")" || :
-    [ -n "$line" ] \
-        || { printf 'the log does not show host_test naming the Audio Unit it could not see'; return 1; }
-
-    # "No plugin type" only means "no registrar" while the bundle is there to be
-    # seen: a component missing from dist/ is a missing bundle, whatever was said
-    # about it.
-    [ -d dist/plugins/VoxAtl.component ] \
-        || { printf 'dist/plugins/VoxAtl.component is not there, so no registrar can be blamed'; return 1; }
-
-    printf '%s' "$line"
-    return 0
-}
-
+# A stop is the packaging run's own: the last step it entered and the error under
+# it are the whole report, because nothing here is excused.
 pkg_status=0
 if VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install > "$pkg_log" 2>&1; then
-    pkg_status=0
     stop_evidence="packaging finished"
-elif stop_evidence="$(registrar_stop_reason)"; then
-    pkg_status=3
 else
     pkg_status=1
+    # Where it stopped, in build-dmg.sh's own words: the last step it entered and
+    # the error under it. Nothing is excused here, so this is the whole report.
+    stopped_in="$(grep '^== ' "$pkg_log" | tail -1 | sed 's/^== //')"
+    stopped_on="$(grep '^error: ' "$pkg_log" | tail -1 | sed 's/^error: //')"
+    stop_evidence="packaging stopped somewhere${stopped_in:+ in "$stopped_in"}${stopped_on:+: $stopped_on}"
 fi
 
 if ! snapshot "$after"; then
@@ -440,8 +415,7 @@ if ! snapshot "$after"; then
     say "  here can be reported as a pass. Packaging log: $pkg_log"
     exit 4
 fi
-describe_changes "$before" "$after"
-if [ "$changed" -eq 1 ]; then
+if ! describe_changes "$before" "$after"; then
     write_restore "$before" "$after" "$run_dir/restore.sh"
     say ""
     say "this run changed the machine. A pass requires a machine as it was before the"
@@ -452,33 +426,36 @@ if [ "$changed" -eq 1 ]; then
     exit 4
 fi
 
-case "$pkg_status" in
-    0)
-        say "the proof held: packaging finished, wrote the image, passed every gate it ran,"
-        say "  and left this machine's /etc/ssh, launchd overrides and listening ports as"
-        say "  they were."
-        say "  skipped, not passed: the parameter ranges (host_test --ranges needs a"
-        say "  registrar a session with no console login has not got), auval, and the host"
-        say "  test's functional pass, which with --no-install would open the installed"
-        say "  plug-ins rather than these. Any other skip is named in the image's"
-        say "  CHECKS.txt, which counts them in its first line."
-        grep -m1 '^dist/VoxAtl.dmg ' "$pkg_log" | sed 's/^/  /'
-        exit 0
-        ;;
-    3)
-        say "stopped at the parameter-ranges gate, which VOXATL_HEADLESS=1 skips:"
-        grep -m1 '^error: ' "$pkg_log" | sed 's/^/  /'
-        say "  host_test said, and this is the only evidence that excuses the stop:"
-        printf '    %s\n' "$stop_evidence"
-        say "  it finds the Audio Unit through the system's registrar, a console-session"
-        say "  service this machine has no session for. Reaching this gate means the skip"
-        say "  did not take effect, which is why this is not a pass: no image was written"
-        say "  and the gates after this one — the chain test, the real-time safety test,"
-        say "  the editor audit, the panel checks, the README's counts — did not run. A"
-        say "  dist/VoxAtl.dmg on disk is from an earlier run."
-        exit 3
-        ;;
-esac
+if [ "$pkg_status" -eq 0 ]; then
+    # Exiting 0 is not the same as having written something: the line that names the
+    # image is the artefact this run exists to produce. It is read before the pass is
+    # announced, so the message cannot claim an image the log does not name.
+    image_line="$(grep -m1 '^dist/VoxAtl.dmg ' "$pkg_log")"
+    if [ -z "$image_line" ]; then
+        say "headless: packaging exited 0 but its log names no image, so there is"
+        say "  nothing here to report as written. Packaging log: $pkg_log"
+        exit 1
+    fi
+    say "the proof held: packaging finished, wrote the image, passed every gate it ran,"
+    say "  and left this machine's /etc/ssh, launchd overrides and listening ports as"
+    say "  they were."
+    # Not a list of the gates this mode skips: that list lives in build-dmg and
+    # drifts the moment one is added (the Intel build's load is one). The image's
+    # own record counts the skips in its first line, so that is what is quoted.
+    say "  skipped, not passed: this machine has no login session, so the Audio Unit"
+    say "  was never opened — the registrar that finds one answers only inside a"
+    say "  session, whatever is installed. The checks that read it through that"
+    say "  registrar did not run; the image's first line names them. The host test and"
+    say "  its state round trip did run, over the VST3, which loads from its own bundle"
+    say "  and needs no registrar. That first line:"
+    for stamp in dist/stage/CHECKS.txt dist/stage/CHECKS-NOT-RUN.txt; do
+        [ -f "$stamp" ] || continue
+        sed -n '1p' "$stamp" | sed 's/^/    /'
+        break
+    done
+    printf '  %s\n' "$image_line"
+    exit 0
+fi
 
 tail -20 "$pkg_log"
 printf 'headless: %s (log: %s)\n' "$stop_evidence" "$pkg_log" >&2

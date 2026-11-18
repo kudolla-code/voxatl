@@ -9,15 +9,16 @@ name: headless packaging proof
 # operator's promise about the console, and the script checks the promise itself
 # rather than trusting it.
 #
-# Read the exit codes before reading a red job as a broken one:
-#   0  packaging finished, wrote the image, passed every gate it ran, and left
-#      the machine as it was
-#   3  stopped at the parameter-ranges gate although VOXATL_HEADLESS=1 skips it:
-#      host_test could not reach the Audio Unit through the system's registrar.
-#      That is not the expected outcome — a headless run reaches the image with
-#      the ranges check recorded as skipped — so 3 means the skip did not take
-#      effect. It is not a pass: the job fails rather than going green on a run
-#      that produced no image. See "What a green run needs" in native/README.md.
+# This machine cannot open the Audio Unit. AU discovery goes through the Audio
+# Component registrar, which answers only inside a login session, so a Mac with
+# nobody at the console sees no third-party AU however the bundle is installed.
+# The packaging run therefore reads the shipped parameter ranges from the VST3,
+# which is loaded from its own bundle, and hands the host test and its state round
+# trip the same bundle alone: a gate that ran over one format is worth more than a
+# gate skipped for the other, and the record names the AU's ranges and the AU half
+# of the host test as skipped. Step "what the image records" holds this run to
+# both: the VST3 ranges, and a host test that loaded the plug-in and passed. Exit
+# codes are in tools/headless_proof.sh and native/README.md.
 #
 # A run that does finish is not taken at its word: the image is mounted and the
 # plug-ins inside it are read back, both slices and each slice's minimum macOS,
@@ -35,6 +36,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The proof's own recording, diff and restore paths stand /etc/ssh, launchctl,
+  # netstat, the console owner and build-dmg.sh in for, so they need no console
+  # login and no particular machine. The same sandbox feeds it synthetic packaging
+  # logs — a missing bundle, one built elsewhere, a VST3 that will not load, a
+  # registrar that could not answer, no evidence at all — because the run that
+  # matters most is the one a log argues should still count. This job therefore
+  # runs on a hosted runner, which means a regression in what the proof records or
+  # excuses is caught even while no headless Mac is online — the proof itself still
+  # needs one.
+  recording:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: the proof's recording, restore and refusals
+        run: bash tools/headless_proof_test.sh
+
   proof:
     runs-on: [self-hosted, macOS, headless]
     timeout-minutes: 90
@@ -65,179 +83,189 @@ jobs:
           codesign --version
 
       # "Clean" is literal. A self-hosted runner keeps its workspace between
-      # runs, and build-dmg.sh only configures CMake when there is no cache — so
-      # a native/build from an older checkout, or a DMG an earlier run left in
-      # dist/, would otherwise be carried into this run and could be what the
-      # proof reports on. Everything this job claims has to be produced after
-      # this step. dist/stage is a source directory and is left alone; the
-      # proof's own script clears its CHECKS.txt.
-      - name: clean build
+      # runs, and build-dmg.sh reuses a native/build when it finds one — so an
+      # object tree from an older checkout, or a DMG an earlier run left in dist/,
+      # could be what the proof reports on. Deleting them is all this step has to
+      # do: the packaging run configures into the empty directory, builds the
+      # targets it needs and stops with its own message when one is missing, so
+      # there is one build here and not two, and no second target list to drift.
+      # dist/stage is a source directory and is left alone; build-dmg.sh clears
+      # its CHECKS.txt once it has accepted the invocation.
+      - name: start from nothing
+        run: rm -rf native/build dist/plugins dist/VoxAtl.dmg
+
+      # Whether the VST3 this tree builds opens at all, asked before the packaging
+      # run rather than after it. A VST3 loads from its own bundle, so a build tree
+      # is enough. The Audio Unit is not asked about here: the registrar answers
+      # with an installed copy, and host_test refuses a dump whose loaded path is
+      # not the bundle it was given. Nothing here fails the job: the packaging
+      # run's own gate is the authority. It builds the targets it asks about,
+      # which the packaging run then finds built.
+      - name: the build's VST3 opens
+        continue-on-error: true
+        run: |
+          set -u
+          python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release >/dev/null 2>&1
+          if ! python3 -m cmake --build native/build -j "$(sysctl -n hw.ncpu)" \
+                 --target host_test VoxAtl_All >/dev/null 2>&1; then
+            echo "::notice::the build stopped before there was anything to probe; the packaging run reports why"
+            exit 0
+          fi
+          host_test=native/build/host_test_artefacts/Release/host_test
+          out="$(/usr/bin/perl -e 'alarm 60; exec @ARGV' "$host_test" --ranges \
+                 native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3 2>&1)" || {
+            # The line that says why, not the last one: the running commentary that
+            # follows ("ok found a built bundle to load") says nothing about it.
+            why="$(printf '%s\n' "$out" | grep -m1 -E 'no plugin type|^MISSING|^FAIL|^error')"
+            [ -n "$why" ] || why="$(printf '%s\n' "$out" | grep . | tail -1)"
+            [ -n "$why" ] || why='no message'
+            echo "::warning::the VST3 does not open ($why): the packaging run's parameter gate will fail"
+            exit 0
+          }
+          echo "::notice::the VST3 opens: $(printf '%s\n' "$out" | grep -m1 -E '^editors|^ranges|^ok' || echo 'no message')"
+
+      # The callback cannot be checked by listening to it: a block that allocates
+      # still renders the right samples and only misbehaves on the machines where
+      # the malloc finds a lock held. build-dmg.sh runs this test inside its gate
+      # and records the verdict; this runs the same binary before the packaging
+      # run, so a broken harness or a regression costs a minute instead of twenty.
+      # It fails the job rather than warning, because the packaging run's gate
+      # would stop on exactly this.
+      - name: the callback is real-time safe
         run: |
           set -euo pipefail
-          rm -rf native/build dist/plugins dist/VoxAtl.dmg
-          rm -f dist/stage/CHECKS.txt dist/stage/CHECKS-NOT-RUN.txt
-          python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
-          jobs="$(sysctl -n hw.ncpu)"
-          python3 -m cmake --build native/build -j "$jobs" \
-            --target VoxAtl_All host_test preset_test chain_test editor_snapshot
-          # Every artefact the proof reads, named here so a build that quietly
-          # produced nothing fails at this step and not inside the packaging run.
-          # chain_test is JUCE-free and CMake drops it in the build root rather
-          # than an artefact directory, so its path is not the same shape as the
-          # others.
-          ls -l native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component/Contents/MacOS/VoxAtl \
-                native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl \
-                native/build/host_test_artefacts/Release/host_test \
-                native/build/preset_test_artefacts/Release/preset_test \
-                native/build/chain_test \
-                native/build/editor_snapshot_artefacts/Release/editor_snapshot
+          python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release >/dev/null
+          python3 -m cmake --build native/build -j "$(sysctl -n hw.ncpu)" --target rt_safety_test
+          rt_test=native/build/rt_safety_test_artefacts/Release/rt_safety_test
+          # The harness proves its hooks before the run is worth anything: with
+          # them silent, "no allocation" is what measuring nothing looks like.
+          "$rt_test" --selftest
+          "$rt_test"
 
-      # One command, as the README says. Each exit code gets its own annotation:
-      # 3 is the ranges gate running although VOXATL_HEADLESS=1 skips it, which
-      # wrote no image — the script is explicit that this is not a pass, so the
-      # job fails on it rather than going green on a run that produced nothing.
+      # One command, as the README says. The step fails on any non-zero code and
+      # the annotation says which refusal it was; a run that succeeded needs no
+      # notice, because the log's last lines say what it did.
       - name: run the proof
         run: |
           set +e
           bash tools/headless_proof.sh
           rc=$?
           case "$rc" in
-            0)
-              echo "::notice::packaging finished: the image was written, every gate it ran passed, and /etc/ssh, the launchd overrides and the listening ports are as they were"
-              ;;
-            3)
-              echo "::error::stopped at the parameter-ranges gate, which VOXATL_HEADLESS=1 is supposed to skip — host_test could not reach the Audio Unit through the registrar, so the skip did not take effect and no image was written. Not a pass: read the packaging log, and native/README.md on what exit 0 means."
-              ;;
-            2)
-              echo "::error::the proof refused to start: a console login, an argument it does not take, or no repository above the script."
-              ;;
-            4)
-              echo "::error::the proof changed this machine: /etc/ssh, a launchd override or a listening port differs from the snapshot taken before the run. The diff is in the log above and the commands that put it back were written to /tmp/voxatl-headless-state/<run>/restore.sh — set them out by hand, then run this job again."
-              ;;
-            *)
-              echo "::error::a gate failed for a reason the script does not excuse (exit $rc)."
-              ;;
+            0) ;;
+            2) echo "::error::the proof refused to start: a console login, an argument it does not take, or no repository above the script." ;;
+            4) echo "::error::the proof changed this machine — /etc/ssh, a launchd override or a listening port. The diff is in the log above, and headless-record/<run>/restore.sh in the headless-diagnostics artifact holds the commands that put it back." ;;
+            *) echo "::error::a gate failed for a reason the script does not excuse (exit $rc)." ;;
           esac
           exit "$rc"
 
-      # What the image claims about the Macs it opens on, read back out of the
-      # shipped bytes rather than trusted from the build log. The plug-ins inside
-      # the mounted image are what a downloader gets, and both claims — the
-      # slices and the deployment target — live in their Mach-O headers. A bundle
-      # built for one architecture, or one that quietly claims a newer macOS than
-      # the build targets, is a broken download for somebody; build-dmg.sh checks
-      # the tree it just built, this checks the artefact after it became one.
-      - name: the image's architectures and minimum macOS
-        if: success()
+      # The plug-ins as a downloader gets them: the slices and the minimum macOS
+      # are in their Mach-O headers, so they are read from the mounted image rather
+      # than trusted from the build log. build-dmg.sh checks the tree it just
+      # built; this checks the artefact.
+      - name: the image's signatures, architectures and minimum macOS
         run: |
           set -euo pipefail
           image=dist/VoxAtl.dmg
-          if [ ! -f "$image" ]; then
-            echo "::error::the proof exited 0 without writing $image, so there is nothing to check"
-            exit 1
-          fi
-
           mount="$(mktemp -d)"
-          attached=0
-          detach() {
-            [ "$attached" -eq 1 ] && hdiutil detach "$mount" -quiet >/dev/null 2>&1
-            rmdir "$mount" 2>/dev/null
-            return 0
-          }
-          trap detach EXIT
+          trap 'hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true; rmdir "$mount" 2>/dev/null || true' EXIT
           hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount" -quiet \
             || { echo "::error::could not mount $image read-only to read it back"; exit 1; }
-          attached=1
 
           failures=0
-          # "12", "12.0" and "12.0.0" are one claim; trailing .0s are noise.
-          normalise() { local v="$1"; while [ "${v%.0}" != "$v" ]; do v="${v%.0}"; done; printf '%s' "$v"; }
-
-          # Every slice, not just the first: lipo names the slices, and each one
-          # keeps its own minimum in its own load command, so a fat binary can
-          # meet the target in one slice and miss it in the other.
-          check_bundle() {
-            local bundle="$1" want="$2" want_min="$3" binary archs sorted slice got seen
-            binary="$bundle/Contents/MacOS/VoxAtl"
-            if [ ! -f "$binary" ]; then
-              echo "::error::$(basename "$bundle") carries no plug-in binary"
-              failures=$((failures + 1))
-              return 0
-            fi
-            archs="$(lipo -archs "$binary" 2>/dev/null)" || archs=""
-            sorted="$(printf '%s\n' $archs | LC_ALL=C sort | paste -sd' ' -)"
-            if [ "$sorted" != "$want" ]; then
-              echo "::error::$(basename "$bundle") carries '$sorted', expected '$want'"
-              failures=$((failures + 1))
-            fi
-            seen=""
-            for slice in $archs; do
-              got="$(otool -arch "$slice" -l "$binary" | awk '/LC_BUILD_VERSION/ { f = 1 } f && /minos/ { print $2; exit }')"
-              if [ -z "$got" ]; then
-                got="$(otool -arch "$slice" -l "$binary" | awk '/LC_VERSION_MIN_MACOSX/ { f = 1 } f && /version/ { print $2; exit }')"
-              fi
-              if [ -z "$got" ]; then
-                echo "::error::$(basename "$bundle") ($slice) records no minimum macOS version"
-                failures=$((failures + 1))
-                continue
-              fi
-              # One entry per distinct claim: two slices usually agree, and when
-              # they do not the table should show that they do not.
-              case " $seen " in
-                *" $got "*) ;;
-                *) seen="$seen $got" ;;
-              esac
-              if [ "$(normalise "$got")" != "$want_min" ]; then
-                echo "::error::$(basename "$bundle") ($slice) needs macOS $got, not $want_min"
-                failures=$((failures + 1))
-              fi
-            done
-            printf '  %-20s %-14s macOS%s+\n' "$(basename "$bundle")" "${sorted:-none}" "$seen"
+          # A signature that does not verify is the first thing a downloader meets:
+          # the app will not launch and a host will not load the plug-in. --deep
+          # covers the code nested inside the bundle. Prints nothing when the bundle
+          # verifies, and the last line codesign printed when it does not.
+          verify_signature() {
+            local out
+            out="$(codesign --verify --deep --strict "$1" 2>&1)" && return 0
+            printf '%s' "$out" | tail -1
           }
 
-          [ -d "$mount/VoxAtl.app" ] \
-            || { echo "::error::$image carries no VoxAtl.app"; failures=$((failures + 1)); }
+          # vtool prints the build version of every slice, so one call covers a fat
+          # binary; otool -l shows one slice only. "12.0" and "12.0.0" are
+          # the same claim, and slices that disagree come out as two numbers. The
+          # `|| true` keeps a header read that fails from aborting the step under
+          # -e: it leaves the value empty, and the comparison below reports that.
+          check_bundle() {
+            local bundle="$1" want="$2" want_min="$3" binary archs mins problem signature
+            binary="$bundle/Contents/MacOS/VoxAtl"
+            archs="$(lipo -archs "$binary" 2>/dev/null | tr ' ' '\n' | LC_ALL=C sort | paste -sd' ' - || true)"
+            [ "$archs" = "$want" ] \
+              || { echo "::error::$(basename "$bundle") carries '${archs:-nothing}', expected '$want'"; failures=$((failures + 1)); }
+            mins="$(vtool -show-build "$binary" 2>/dev/null |
+                awk '$1 == "minos" { print $2 }' | sed -E 's/(\.0)+$//' |
+                LC_ALL=C sort -u | paste -sd' ' - || true)"
+            [ "$mins" = "$want_min" ] \
+              || { echo "::error::$(basename "$bundle") needs macOS ${mins:-no recorded version}, not $want_min"; failures=$((failures + 1)); }
+            problem="$(verify_signature "$bundle")"
+            signature=signed
+            [ -z "$problem" ] \
+              || { echo "::error::$(basename "$bundle") does not verify with codesign: $problem"; signature=unsigned; failures=$((failures + 1)); }
+            printf '  %-22s %-14s macOS%-7s %s\n' "$(basename "$bundle")" "${archs:-none}" "${mins:-?}" "$signature"
+          }
 
-          # The plug-ins the image links to on macOS 12 and later: Intel and
-          # Apple Silicon, both claiming the 12.0 the sources ask for.
-          if [ -d "$mount/Plug-Ins" ]; then
-            for bundle in "$mount"/Plug-Ins/*; do
-              [ -d "$bundle" ] || continue
-              check_bundle "$bundle" "arm64 x86_64" "12"
-            done
+          # The app, whose signature the downloader meets before any plug-in loads.
+          problem="$(verify_signature "$mount/VoxAtl.app")"
+          if [ -z "$problem" ]; then
+            printf '  %-22s %s\n' "VoxAtl.app" "signed"
           else
-            echo "::error::$image carries no Plug-Ins folder"
+            echo "::error::VoxAtl.app does not verify with codesign: $problem"
             failures=$((failures + 1))
           fi
 
-          # The Intel-only 10.11 build, when the tree carried dist/legacy.
+          # The two bundles the image links to on macOS 12 and later, both claiming
+          # the 12.0 the sources ask for.
+          check_bundle "$mount/Plug-Ins/VoxAtl.component" "arm64 x86_64" "12"
+          check_bundle "$mount/Plug-Ins/VoxAtl.vst3" "arm64 x86_64" "12"
+
+          # The Intel-only 10.11 build, when the tree carried dist/legacy. Its
+          # headers are all that is read: the image only carries the folder from a
+          # packaging run that installed it, validated it with auval and drove it
+          # through host_test, and that run stops rather than ships it otherwise.
           if [ -d "$mount/Plug-Ins-10.11" ]; then
-            for bundle in "$mount"/Plug-Ins-10.11/*; do
-              [ -d "$bundle" ] || continue
-              check_bundle "$bundle" "x86_64" "10.11"
-            done
+            check_bundle "$mount/Plug-Ins-10.11/VoxAtl.component" "x86_64" "10.11"
+            check_bundle "$mount/Plug-Ins-10.11/VoxAtl.vst3" "x86_64" "10.11"
           else
-            echo "  no Plug-Ins-10.11: built without dist/legacy (bash tools/build-legacy.sh makes it)"
+            echo "  no Plug-Ins-10.11: no dist/legacy, or this run could not execute the Intel build"
           fi
 
           if [ "$failures" -ne 0 ]; then
-            echo "::error::$failures architecture or minimum-macOS claim(s) in $image are wrong; the image is uploaded so the headers can be read by hand"
+            echo "::error::$failures signature, architecture or minimum-macOS claim(s) in $image are wrong; the image is uploaded so the headers can be read by hand"
             exit 1
           fi
-          echo "the image's plug-ins carry the slices and minimum macOS the build claims"
+          echo "the image's app and plug-ins carry the signatures, slices and minimum macOS the build claims"
 
-      # What the image claims it met, before it is handed over.
+      # What the image claims it met, before it is handed over — and the one claim
+      # this job is in a position to insist on. The AU cannot be opened here, so the
+      # ranges come from the VST3; a record with no VST3 range line would let the job
+      # go green without the shipped parameter contract having been read at all.
       - name: what the image records
-        if: success()
-        run: cat dist/stage/CHECKS.txt
+        run: |
+          cat dist/stage/CHECKS.txt
+          grep -q 'parameter ranges VST3:' dist/stage/CHECKS.txt \
+            || { echo "::error::the shipped parameter ranges were not read from the VST3, so this run's green does not include the parameter contract"; exit 1; }
+          # The callback's guarantee, from the record of the run that made this
+          # image: without it a green job could claim a gate the packaging run
+          # never took. The block count stops a token run reading like a full one,
+          # and "hooks proven" stops a harness that recorded nothing reading like
+          # a clean callback.
+          grep -qE '^  rt safety +hooks proven in --selftest \([0-9]+ events: [^)]*\); no allocation, lock or file call from processBlock in [0-9]+ blocks' dist/stage/CHECKS.txt \
+            || { echo "::error::the image's record carries no real-time safety line showing the hooks proven and the callback checked, so this run's green does not include the audio callback"; exit 1; }
+          # The host test and the state round trip ran here, over the VST3. A record
+          # that skipped them would let this job go green with no host ever having
+          # loaded the plug-in, which is what --no-install used to do to these gates.
+          grep -qE '^  host test +[0-9]+ checks, 0 failures' dist/stage/CHECKS.txt \
+            || { echo "::error::the image's record carries no host test line with 0 failures, so this run's green does not include a host loading the plug-in"; exit 1; }
+          grep -qE '^  state round trip +[0-9]+ checks, 0 failures' dist/stage/CHECKS.txt \
+            || { echo "::error::the image's record carries no state round trip line with 0 failures, so this run's green does not include a session saving and reloading"; exit 1; }
 
       # Both, whatever the verdict: the image is the point of the run and the
       # packaging log is the only record of which gate said what. always() is
-      # safe here because the clean build deletes any DMG before the run, so
-      # there is never a leftover one to ship — and when the run stopped at the
-      # registrar gate there is no image at all, which the log explains, so the
-      # missing path is a warning rather than a second failure stacked on the
-      # first.
+      # safe here because the run starts with no DMG ("start from nothing"), so
+      # there is never a leftover one to ship — and when the run stopped at a gate
+      # there is no image at all, which the log explains, so the missing path is a
+      # warning rather than a second failure stacked on the first.
       - name: image and packaging log
         if: always()
         uses: actions/upload-artifact@v4
@@ -249,16 +277,29 @@ jobs:
             /tmp/voxatl-headless-packaging.log
           if-no-files-found: warn
 
-      # A refused or stopped run still has evidence worth keeping: the packaging
-      # log says which gate it stopped at, and the state snapshots are what a
-      # "changed this machine" verdict is made of. Uploaded only when the job
-      # fails, so a good run ships only the image.
-      - name: why it stopped
+      # A failed run still has evidence worth keeping beyond the log above: the
+      # snapshots a "changed this machine" verdict is made of, and the restore
+      # script written from them. Uploaded only on failure, so a good run ships
+      # only the image.
+      #
+      # They live under the runner's Application Support directory, which
+      # upload-artifact cannot name (no `~`, no $HOME in an expression), so they
+      # are copied into the workspace first.
+      - name: keep the proof's record
+        if: failure()
+        run: |
+          set -eu
+          record="$HOME/Library/Application Support/VoxAtl/headless-proof"
+          rm -rf dist/headless-record
+          if [ -d "$record" ]; then
+            mkdir -p dist/headless-record
+            cp -R "$record"/. dist/headless-record/
+          fi
+
+      - name: the snapshots and the restore script
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: headless-diagnostics
-          path: |
-            /tmp/voxatl-headless-packaging.log
-            /tmp/voxatl-headless-state
+          path: dist/headless-record
           if-no-files-found: warn
