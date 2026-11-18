@@ -27,10 +27,11 @@ DYNAMIC EQ
 PITCH ROLL
 latencyMode
 low
-LOW (10.7 ms)
+LOW
 normal
-NORMAL (21.3 ms)
-SMOOTH (42.7 ms)
+NORMAL
+SMOOTH
+ ms)
 oversample
 engage
 xf.0
