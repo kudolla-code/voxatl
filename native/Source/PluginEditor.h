@@ -72,8 +72,11 @@ public:
        step between it and the release moves nothing, so it tells the host
        nothing — a click that only picks a band sends no empty begin/end pair. */
     void eqPressHandle(int index);
+    void eqPressCrossover(int index);
     void eqDragHandle(int index, juce::Point<float> to);
     void eqDragCrossover(int index, juce::Point<float> to);
+    void eqNudgeQ(int index, int direction);
+    void eqDoubleClickHandle(int index);
     void eqEndDrag();
     int eqSelection() const;
     /* the distance-test budget that frame was given, and what it spent */
@@ -154,6 +157,7 @@ private:
         void mouseUp(const juce::MouseEvent&) override;
         void mouseMove(const juce::MouseEvent&) override;
         void mouseDoubleClick(const juce::MouseEvent&) override;
+        void doubleClickHandle(int index);
         void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         void setParamValue(const juce::String& id, float value);
 

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -969,67 +970,111 @@ int main(int argc, char** argv) {
                     return "?";
                 };
 
+                auto checkNothing = [&](const std::string& what, const std::function<void()>& act) {
+                    log.events.clear();
+                    act();
+                    if (!log.events.empty())
+                        report(what + " sent " + std::to_string(log.events.size())
+                               + " event(s) to the host, but changed nothing");
+                };
+
+                auto checkGesture = [&](const std::string& what,
+                                        const std::vector<std::string>& want,
+                                        const std::function<void()>& act) {
+                    log.events.clear();
+                    act();
+
+                    std::vector<std::string> moved;
+                    for (const auto& e : log.events)
+                        if (e.kind == 'c'
+                            && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end())
+                            moved.push_back(idOf(e.index));
+
+                    int begins = 0, ends = 0, changes = 0;
+                    for (const auto& e : log.events) {
+                        if (e.kind == 'b') ++begins;
+                        else if (e.kind == 'e') ++ends;
+                        else ++changes;
+                    }
+                    for (const auto& id : moved) {
+                        std::string shape;
+                        for (const auto& e : log.events) if (idOf(e.index) == id) shape += e.kind;
+                        const bool ordered = !shape.empty() && shape.front() == 'b' && shape.back() == 'e'
+                                                 && std::count(shape.begin(), shape.end(), 'b') == 1
+                                                 && std::count(shape.begin(), shape.end(), 'e') == 1
+                                                 && std::count(shape.begin(), shape.end(), 'c') >= 1;
+                        if (!ordered)
+                            report(what + "'s gesture on " + id + " is \"" + shape
+                                   + "\", not one begin, its changes, one end");
+                    }
+                    // a gesture on a parameter that never moved would be a host entry
+                    // for an edit that did not happen
+                    for (const auto& e : log.events)
+                        if (e.kind != 'c'
+                            && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end()) {
+                            report(what + " opened and closed a gesture on " + idOf(e.index)
+                                   + ", which never moved");
+                            break;
+                        }
+
+                    bool same = moved.size() == want.size();
+                    std::string expected;
+                    for (const auto& id : want) {
+                        expected += (expected.empty() ? "" : ", ") + id;
+                        if (std::find(moved.begin(), moved.end(), id) == moved.end()) same = false;
+                    }
+                    if (!same)
+                        report(what + " moved " + std::to_string(moved.size())
+                               + " parameter(s) instead of " + expected);
+                    std::printf("%s: %d begin, %d change(s), %d end\n",
+                                what.c_str(), begins, changes, ends);
+                };
+
                 const int band = 3;               // the drags below leave this band alone
                 const std::string freqId = "bands." + std::to_string(band) + ".freq";
                 const std::string gainId = "bands." + std::to_string(band) + ".gain";
                 const double wasFreq = raw(freqId), wasGain = raw(gainId);
                 const auto grab = ed->eqHandlePoint(band);
+
                 // a click that takes a node and lets go without moving it is not an
                 // edit: the gesture opens on the first step, so nothing is sent
-                ed->eqPressHandle(band);
-                ed->eqEndDrag();
-                if (!log.events.empty())
-                    report("a click on band " + std::to_string(band + 1) + " with no drag sent "
-                           + std::to_string(log.events.size()) + " event(s) to the host");
-                log.events.clear();
-                ed->eqPressHandle(band);
-                for (int step = 1; step <= 3; ++step)
-                    ed->eqDragHandle(band, { grab.x - 8.0f * float(step), grab.y - 12.0f * float(step) });
-                ed->eqEndDrag();
-                for (auto* p : params) p->removeListener(&log);
-
-                // the parameters that moved, and the events each of them saw
-                std::vector<std::string> moved;
-                for (const auto& e : log.events)
-                    if (e.kind == 'c' && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end())
-                        moved.push_back(idOf(e.index));
-
-                int begins = 0, ends = 0, changes = 0;
-                for (const auto& e : log.events) {
-                    if (e.kind == 'b') ++begins;
-                    else if (e.kind == 'e') ++ends;
-                    else ++changes;
-                }
-                for (const auto& id : moved) {
-                    std::string shape;
-                    for (const auto& e : log.events) if (idOf(e.index) == id) shape += e.kind;
-                    const bool ordered = !shape.empty() && shape.front() == 'b' && shape.back() == 'e'
-                                             && std::count(shape.begin(), shape.end(), 'b') == 1
-                                             && std::count(shape.begin(), shape.end(), 'e') == 1
-                                             && std::count(shape.begin(), shape.end(), 'c') >= 1;
-                    if (!ordered)
-                        report("the band drag's gesture on " + id + " is \"" + shape
-                               + "\", not one begin, its changes, one end");
-                }
-                // a gesture on a parameter that never moved would be a host entry
-                // for an edit that did not happen
-                for (const auto& e : log.events)
-                    if (e.kind != 'c'
-                        && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end()) {
-                        report("the band drag opened and closed a gesture on " + idOf(e.index)
-                               + ", which never moved");
-                        break;
-                    }
-                if (moved.size() != 2
-                    || std::find(moved.begin(), moved.end(), freqId) == moved.end()
-                    || std::find(moved.begin(), moved.end(), gainId) == moved.end())
-                    report("the band drag moved " + std::to_string(moved.size())
-                           + " parameter(s) instead of " + freqId + " and " + gainId);
-                std::printf("eq gesture: band %d drag gave %d begin, %d change(s), %d end over %s and %s\n",
-                            band + 1, begins, changes, ends, freqId.c_str(), gainId.c_str());
-
+                checkNothing("a click on band " + std::to_string(band + 1) + " with no drag", [&] {
+                    ed->eqPressHandle(band);
+                    ed->eqEndDrag();
+                });
+                checkGesture("the band drag", {freqId, gainId}, [&] {
+                    ed->eqPressHandle(band);
+                    for (int step = 1; step <= 3; ++step)
+                        ed->eqDragHandle(band, { grab.x - 8.0f * float(step), grab.y - 12.0f * float(step) });
+                    ed->eqEndDrag();
+                });
                 put(freqId, wasFreq);
                 put(gainId, wasGain);
+
+                // A crossover tick is a single parameter and the same gesture shape:
+                // begin on the first drag step, its changes, end on release.
+                const double wasSplit = raw("xf.0");
+                checkGesture("the crossover tick drag", {"xf.0"}, [&] {
+                    ed->eqPressCrossover(0);
+                    const auto split = ed->eqCrossoverPoint(0);
+                    ed->eqDragCrossover(0, { split.x + 18.0f, split.y });
+                    ed->eqEndDrag();
+                });
+                put("xf.0", wasSplit);
+
+                // A wheel notch and a double-click have no release: each is one
+                // complete begin, change and end, and nothing when it changes nothing.
+                const std::string qId = "bands." + std::to_string(band) + ".q";
+                const double wasQ = raw(qId);
+                checkGesture("the wheel notch", {qId}, [&] { ed->eqNudgeQ(band, +1); });
+                put(qId, wasQ);
+                checkNothing("a wheel notch with no delta", [&] { ed->eqNudgeQ(band, 0); });
+
+                const double wasSolo = raw("solo");
+                checkGesture("the double-click", {"solo"}, [&] { ed->eqDoubleClickHandle(band); });
+                put("solo", wasSolo);
+
+                for (auto* p : params) p->removeListener(&log);
             }
 
             // a drag across takes the band to the frequency under the mouse, and

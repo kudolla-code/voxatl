@@ -1043,15 +1043,19 @@ void VoxAtlAudioProcessorEditor::EqCurve::mouseMove(const juce::MouseEvent& e) {
     setMouseCursor(over ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
-void VoxAtlAudioProcessorEditor::EqCurve::mouseDoubleClick(const juce::MouseEvent& e) {
-    const int h = hitHandle(e.position);
-    if (h < 0) return;
+void VoxAtlAudioProcessorEditor::EqCurve::doubleClickHandle(int index) {
     // double-clicking a band isolates its range, as the panel does
     const auto* solo = proc.state().getRawParameterValue("solo");
     const int now = solo != nullptr ? int(std::lround(double(solo->load()))) : -1;
     // a double-click is one complete change, like a wheel notch
-    setOnce("solo", float(now == h ? -1 : h));
+    setOnce("solo", float(now == index ? -1 : index));
     repaint();
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::mouseDoubleClick(const juce::MouseEvent& e) {
+    const int h = hitHandle(e.position);
+    if (h < 0) return;
+    doubleClickHandle(h);
 }
 
 void VoxAtlAudioProcessorEditor::EqCurve::mouseWheelMove(const juce::MouseEvent& e,
@@ -1701,12 +1705,24 @@ void VoxAtlAudioProcessorEditor::eqPressHandle(int index) {
     curve.takeHandle(index);
 }
 
+void VoxAtlAudioProcessorEditor::eqPressCrossover(int index) {
+    curve.takeCrossover(index);
+}
+
 void VoxAtlAudioProcessorEditor::eqDragHandle(int index, juce::Point<float> to) {
     curve.dragFrom(index, to - curve.getPosition().toFloat());
 }
 
 void VoxAtlAudioProcessorEditor::eqDragCrossover(int index, juce::Point<float> to) {
     curve.crossoverFrom(index, to - curve.getPosition().toFloat());
+}
+
+void VoxAtlAudioProcessorEditor::eqNudgeQ(int index, int direction) {
+    curve.nudgeQ(index, direction);
+}
+
+void VoxAtlAudioProcessorEditor::eqDoubleClickHandle(int index) {
+    curve.doubleClickHandle(index);
 }
 
 void VoxAtlAudioProcessorEditor::eqEndDrag() {
