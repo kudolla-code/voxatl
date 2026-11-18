@@ -196,6 +196,18 @@ add_custom_target(readme_options_guard ALL
     COMMENT "Checking the README's option and typed-text tables against param_ids.txt"
     VERBATIM)
 
+# The count gate's own safety net. Dropping the state or AU-and-VST3 suite from
+# its anchor table leaves a README figure that nothing checks, while the prose
+# still reads correctly; the test plants that omission and fails unless the tool
+# reports it. Runs on every build because the table can be edited at any time.
+add_custom_target(readme_counts_guard ALL
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_readme_counts.py"
+    DEPENDS
+        Tools/readme_counts.py
+        Tools/test_readme_counts.py
+    COMMENT "Checking the README count gate rejects a figure no suite anchors"
+    VERBATIM)
+
 # The literal manifest must describe the editor that exists. `literals` checks the
 # lines it is given, so without this a string added to the editor would go
 # unguarded, and a line whose string was deleted would pass for ever.
@@ -351,5 +363,6 @@ target_link_libraries(editor_preview PRIVATE
 if (TARGET VoxAtl_All)
     # `cmake --build build --target VoxAtl_All` builds the plug-ins; the guard has
     # to run with them, not only on a bare `cmake --build build`
-    add_dependencies(VoxAtl_All param_id_guard editor_literal_guard readme_options_guard)
+    add_dependencies(VoxAtl_All param_id_guard editor_literal_guard readme_options_guard
+        readme_counts_guard)
 endif()
