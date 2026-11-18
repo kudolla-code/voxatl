@@ -122,7 +122,27 @@ workdir="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-build.XXXXXX")"
 tools_ran="$workdir/tools-ran"
 record_file="$workdir/record"
 : > "$tools_ran"
-trap 'rm -rf "$workdir"' EXIT
+# The one step that puts a different plug-in on this Mac is the Intel build's
+# below: it installs dist/legacy, checks it, and puts the shipped bundles back.
+# A run cancelled between those two installs would leave the Intel AU in the
+# user's folder, so the step arms that restore and this trap runs it however the
+# script ends. INT and TERM are trapped into an exit for the same reason: a
+# signal does not run an EXIT trap by itself, so without them a Ctrl-C would skip
+# the restore entirely.
+legacy_armed_installer=""
+legacy_restore_pending=0
+restore_armed_legacy() {
+    [ "$legacy_restore_pending" -eq 1 ] || return 0
+    legacy_restore_pending=0
+    if [ -n "$legacy_armed_installer" ] && [ -x "$legacy_armed_installer" ]; then
+        "$legacy_armed_installer" dist/plugins </dev/null >/tmp/voxatl-legacy-restore.log 2>&1 \
+            || printf 'error: the Intel build may still be installed: put the shipped plug-ins back with %s dist/plugins\n' \
+                      "$legacy_armed_installer" >&2
+    fi
+}
+trap 'restore_armed_legacy; rm -rf "$workdir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
 python3() {  # remember the script a step is running, then run it for real
@@ -146,6 +166,19 @@ note() {
     else
         record="${record}  $1"$'\n'
     fi
+}
+
+# A gate that does not run says so through here and nowhere else, from this shell
+# (a subshell would count into a copy). The line is what a person reads in
+# CHECKS.txt; the counters are what the image's first line counts. Reading the
+# record back for the word "skipped" would have to guess both: it misses a skip
+# worded another way and counts a pass that merely mentioned one.
+skip_count=0
+skip_names=""
+skip_note() { # skip_note <name> <why>
+    note "$(printf '%-15s ' "$1")skipped: $2"
+    skip_count=$((skip_count + 1))
+    skip_names="${skip_names}${skip_names:+, }$1"
 }
 
 sign() {  # sign <bundle-or-image>
@@ -320,16 +353,16 @@ step "staging the plug-ins and signing the app"
 rm -rf dist/stage/Plug-Ins dist/stage/Plug-Ins-10.11
 mkdir -p dist/stage/Plug-Ins
 cp -R dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 dist/stage/Plug-Ins/
-# A Mac on 10.11 through 11 cannot load the universal bundles: their floor is 12.0.
-# When an Intel build for those systems has been made (tools/build-legacy.sh) it
-# rides along, because otherwise the only way to reach it would be a terminal on
-# the machine that needs it.
+# A Mac on 10.11 through 11 cannot load the universal bundles: their floor is 12.0,
+# and dist/legacy's Intel build is what serves those systems. It is copied in here
+# so it is signed and icon-checked with the rest, but this is not the decision to
+# ship it: the step before the image is built loads it, and a folder nothing could
+# open is taken back out. The installer will copy Plug-Ins-10.11 onto the Mac that
+# needs it, so the folder has to be one a gate opened, not one that exists.
 if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
     mkdir -p dist/stage/Plug-Ins-10.11
     ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
     ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
-    say "  also staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
-    note "10.11 build     dist/legacy's Intel plug-ins are in Plug-Ins-10.11 for macOS 10.11–11"
 fi
 # The double-clickable installer in the image is this repository's installer,
 # byte for byte. It is also what the packaging run executes below, so the route a
@@ -767,6 +800,80 @@ step "checking the plug-ins were built from the editor sources in this tree"
     fi
 fi
 
+# ---- the Intel build, loaded before it ships -------------------------------
+# Plug-Ins-10.11 is a second product, built by hand into dist/legacy, and its only
+# gate has been `lipo -archs` and a read of `minos`: no check ever opened it, so an
+# Intel bundle that had gone stale, or one that could not load at all, would sit in
+# the image beside a universal build that passes every test. It is loaded here
+# instead — installed the way the older Mac installs it, validated by auval, driven
+# through host_test, and the shipped bundles put back afterwards whether that passed
+# or not. The build machine has to be able to execute it: an x86_64 Mac, or Rosetta.
+# Where it cannot, the folder comes back out and the image carries no Plug-Ins-10.11,
+# which is honest; where it can and the build fails, this stops rather than ship it.
+#
+# The restore has to survive being cancelled, not just being failed: this is the
+# only step that replaces a user's plug-ins with a build this Mac is not meant to
+# ship, and a Ctrl-C, a CI timeout or a killed job between the two installs would
+# leave that Intel AU installed in place of the shipped one, with nothing left to
+# put it back. So the restore is armed before dist/legacy goes on and is run from
+# the exit trap at the top of this script, which INT and TERM also exit through.
+step "loading the Intel 10.11 build before it rides in the image"
+legacy_au=dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl
+legacy_vst=dist/legacy/VoxAtl.vst3
+host_test="${host_test:-native/build/host_test_artefacts/Release/host_test}"
+if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
+    # `arch -x86_64` is this native arch on an Intel Mac and Rosetta on Apple
+    # Silicon, so one form runs the Intel build wherever it can run at all.
+    if [ "$checks" -eq 0 ] || [ "$install" -eq 0 ] || [ ! -x "$host_test" ] \
+        || ! command -v auval >/dev/null; then
+        rm -rf dist/stage/Plug-Ins-10.11
+        say "this run cannot load an installed Audio Unit, so Plug-Ins-10.11 is not staged"
+        skip_note "10.11 build" "this run could not load an installed Audio Unit"
+    elif ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+        rm -rf dist/stage/Plug-Ins-10.11
+        say "this $(uname -m) Mac cannot execute the Intel build and has no Rosetta: Plug-Ins-10.11 is not staged"
+        skip_note "10.11 build" "$(uname -m) cannot execute the x86_64 build"
+    else
+        legacy_installer="dist/stage/Install Plug-Ins.command"
+        # armed before the Intel build goes on: from here until the restore below,
+        # any way this run stops leaves it to the exit trap
+        legacy_armed_installer="$legacy_installer"
+        legacy_restore_pending=1
+        legacy_status=0
+        "$legacy_installer" dist/legacy </dev/null >/tmp/voxatl-legacy-install.log 2>&1 \
+            || legacy_status=$?
+        if [ "$legacy_status" -eq 0 ]; then
+            legacy_auval="$(arch -x86_64 auval -v aufx Vx01 VxAt 2>&1 || true)"
+            case "$legacy_auval" in
+                *"AU VALIDATION SUCCEEDED"*) say "auval on the 10.11 build: AU VALIDATION SUCCEEDED" ;;
+                *) legacy_status=1
+                   printf '%s\n' "$legacy_auval" | tail -15 ;;
+            esac
+        fi
+        if [ "$legacy_status" -eq 0 ]; then
+            arch -x86_64 "$host_test" dist/legacy/VoxAtl.component "$legacy_vst" \
+                > /tmp/voxatl-legacy-host_test.log 2>&1 || legacy_status=$?
+            tail -1 /tmp/voxatl-legacy-host_test.log
+        fi
+
+        # the shipped bundles go back on, whatever the Intel build did
+        "$legacy_installer" dist/plugins </dev/null >/tmp/voxatl-legacy-restore.log 2>&1 \
+            || die "the 10.11 build was loaded but the shipped plug-ins could not be put back"
+        legacy_restore_pending=0
+
+        if [ "$legacy_status" -ne 0 ]; then
+            die "the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
+        fi
+        # after the restore, so a headless mismatch cannot leave the Intel AU on
+        # this Mac while it reports why it stopped
+        require_headless_start /tmp/voxatl-legacy-host_test.log "the 10.11 build"
+        say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
+        say "  staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
+        note "10.11 build     auval and host_test loaded dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
+        note "10.11 build     Plug-Ins-10.11 carries it for macOS 10.11–11"
+    fi
+fi
+
 # ---- disk image -----------------------------------------------------------
 step "building the disk image"
 # a stale mount makes hdiutil fail with a permission error rather than say why
@@ -781,28 +888,16 @@ fi
 if [ "$checks" -eq 1 ]; then
     stamp_name=CHECKS.txt
     # The first line has to say what this image actually met. A run with
-    # --no-install skips auval, the host test and its state round trip; the record
-    # said "skipped" for each of them, but the line a person reads first said
-    # "ran", which is the image over-claiming in the one place it is quoted from.
-    # Count the notes, and name the ones that say they were skipped — the record
-    # below carries each reason.
-    stamp_total=0 stamp_skip=0 skip_names=""
-    while IFS= read -r rec_line; do
-        [ -n "$rec_line" ] || continue
-        stamp_total=$((stamp_total + 1))
-        case "$rec_line" in
-            *skipped*)
-                skip_name="${rec_line#  }"
-                skip_name="${skip_name%%skipped*}"
-                skip_name="${skip_name%"${skip_name##*[! ]}"}"   # the name column is padded
-                stamp_skip=$((stamp_skip + 1))
-                skip_names="${skip_names}${skip_names:+, }${skip_name}"
-                ;;
-        esac
-    done <<< "$record"
-    if [ "$stamp_skip" -gt 0 ]; then
-        stamp_note="$stamp_skip of $stamp_total checks skipped ($skip_names); $stamp_name says what each found"
-        stamp_body="checks          ran, on this tree, for this image: $((stamp_total - stamp_skip)) checks, $stamp_skip skipped
+    # --no-install skips auval, the AU's ranges and the AU half of the host test;
+    # the record said "skipped" for each of them, but the line a person reads
+    # first said "ran", which is the image over-claiming in the one place it is
+    # quoted from. Count the notes, and name the ones that say they were skipped —
+    # the record below carries each reason. One note is one line is one check: the
+    # count needs no parse.
+    stamp_total=$(printf '%s' "$record" | grep -c . || true)
+    if [ "$skip_count" -gt 0 ]; then
+        stamp_note="$skip_count of $stamp_total checks skipped ($skip_names); $stamp_name says what each found"
+        stamp_body="checks          ran, on this tree, for this image: $((stamp_total - skip_count)) checks, $skip_count skipped
                   $skip_names
 ${record}"
     else
