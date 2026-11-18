@@ -276,9 +276,12 @@ int textWidth(const juce::Font& font, const juce::String& text) {
 
 juce::String displayChoice(const juce::String& id, const juce::String& value) {
     if (id == "latencyMode") {
-        if (value == "low") return "LOW (10.7 ms)";
-        if (value == "normal") return "NORMAL (21.3 ms)";
-        return "SMOOTH (42.7 ms)";
+        const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        const int samples = voxatl::VoiceChain::targetLatency(sr, index, formantOn);
+        const juce::String name = value == "low" ? juce::String("LOW")
+                               : value == "normal" ? juce::String("NORMAL")
+                                                   : juce::String("SMOOTH");
+        return name + " (" + juce::String(double(samples) / sr * 1000.0, 1) + " ms)";
     }
     // the choice text is already "1x"/"2x"/"4x": appending another x showed "2xx"
     if (id == "oversample") return value.endsWithIgnoreCase("x") ? value : value + "x";
@@ -894,6 +897,41 @@ void VoxAtlAudioProcessorEditor::EqCurve::setParamValue(const juce::String& id, 
     }
 }
 
+void VoxAtlAudioProcessorEditor::EqCurve::openGesture(const juce::String& id) {
+    if (auto* param = proc.state().getParameter(id)) {
+        param->beginChangeGesture();
+        dragging.push_back(param);
+    }
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::beginBandGesture(int index) {
+    const juce::String prefix = "bands." + juce::String(juce::jlimit(0, 5, index)) + ".";
+    openGesture(prefix + "freq");
+    openGesture(prefix + "gain");
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::beginCrossoverGesture(int index) {
+    openGesture("xf." + juce::String(juce::jlimit(0, 4, index)));
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::setOnce(const juce::String& id, float value) {
+    if (auto* param = proc.state().getParameter(id)) {
+        param->beginChangeGesture();
+        setParamValue(id, value);
+        param->endChangeGesture();
+    }
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::endDragGesture() {
+    for (auto* param : dragging) param->endChangeGesture();
+    dragging.clear();
+}
+
+VoxAtlAudioProcessorEditor::EqCurve::~EqCurve() {
+    // a window closed mid-drag must not leave a host holding an open gesture
+    endDragGesture();
+}
+
 void VoxAtlAudioProcessorEditor::EqCurve::pick(int selection) {
     selected = juce::jlimit(0, 5, selection);
     if (onPick) onPick(selected);
@@ -912,6 +950,21 @@ void VoxAtlAudioProcessorEditor::EqCurve::dragHandle(int index, juce::Point<floa
     setParamValue(prefix + "freq", float(std::round(hz)));
     setParamValue(prefix + "gain", float(std::round(db * 10.0) / 10.0));
     repaint();
+}
+
+/* One step of a drag, as mouseDrag takes it. The gesture opens on the step rather
+   than on the press, so taking a node and letting go without moving it — a click
+   that only picks the band — opens nothing for the host to close. */
+void VoxAtlAudioProcessorEditor::EqCurve::dragFrom(int index, juce::Point<float> to) {
+    if (dragging.empty()) beginBandGesture(index);
+    dragHandle(index, to);
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::crossoverFrom(int index, juce::Point<float> to) {
+    const int i = juce::jlimit(0, 4, index);
+    if (crossover[(size_t) i] == nullptr) return;   // dragCrossover would write nothing
+    if (dragging.empty()) beginCrossoverGesture(i);
+    dragCrossover(i, to);
 }
 
 void VoxAtlAudioProcessorEditor::EqCurve::dragCrossover(int index, juce::Point<float> to) {
@@ -934,31 +987,44 @@ void VoxAtlAudioProcessorEditor::EqCurve::nudgeQ(int index, int direction) {
     const juce::String id = "bands." + juce::String(i) + ".q";
     const auto* raw = proc.state().getRawParameterValue(id);
     if (raw == nullptr || direction == 0) return;
-    setParamValue(id, std::round((raw->load() + (direction > 0 ? 0.1f : -0.1f)) * 100.0f) / 100.0f);
+    // a wheel notch is one complete change: there is no release to wait for
+    setOnce(id, std::round((raw->load() + (direction > 0 ? 0.1f : -0.1f)) * 100.0f) / 100.0f);
     repaint();
 }
 
+void VoxAtlAudioProcessorEditor::EqCurve::takeHandle(int index) {
+    dragKind = 0;
+    dragIndex = juce::jlimit(0, 5, index);
+    pick(dragIndex);          // taking a band is what selects it
+}
+
+void VoxAtlAudioProcessorEditor::EqCurve::takeCrossover(int index) {
+    dragKind = 2;
+    dragIndex = juce::jlimit(0, 4, index);
+}
+
 void VoxAtlAudioProcessorEditor::EqCurve::mouseDown(const juce::MouseEvent& e) {
+    // a mouseUp that never arrives — a window hidden mid-drag — must not leave
+    // the previous drag's gesture open for ever
+    endDragGesture();
     if (const int h = hitHandle(e.position); h >= 0) {
-        dragKind = 0;
-        dragIndex = h;
-        pick(h);          // taking a band is what selects it
+        takeHandle(h);
         return;
     }
     if (const int x = hitCrossover(e.position); x >= 0) {
-        dragKind = 2;
-        dragIndex = x;
+        takeCrossover(x);
         return;
     }
     dragKind = -1;
 }
 
 void VoxAtlAudioProcessorEditor::EqCurve::mouseDrag(const juce::MouseEvent& e) {
-    if (dragKind == 0) dragHandle(dragIndex, e.position);
-    else if (dragKind == 2) dragCrossover(dragIndex, e.position);
+    if (dragKind == 0) dragFrom(dragIndex, e.position);
+    else if (dragKind == 2) crossoverFrom(dragIndex, e.position);
 }
 
 void VoxAtlAudioProcessorEditor::EqCurve::mouseUp(const juce::MouseEvent&) {
+    endDragGesture();
     dragKind = -1;
     dragIndex = -1;
 }
@@ -974,7 +1040,8 @@ void VoxAtlAudioProcessorEditor::EqCurve::mouseDoubleClick(const juce::MouseEven
     // double-clicking a band isolates its range, as the panel does
     const auto* solo = proc.state().getRawParameterValue("solo");
     const int now = solo != nullptr ? int(std::lround(double(solo->load()))) : -1;
-    setParamValue("solo", float(now == h ? -1 : h));
+    // a double-click is one complete change, like a wheel notch
+    setOnce("solo", float(now == h ? -1 : h));
     repaint();
 }
 
@@ -1621,12 +1688,20 @@ juce::Point<float> VoxAtlAudioProcessorEditor::eqCrossoverPoint(int index) const
     return curve.crossoverPoint(index) + curve.getPosition().toFloat();
 }
 
+void VoxAtlAudioProcessorEditor::eqPressHandle(int index) {
+    curve.takeHandle(index);
+}
+
 void VoxAtlAudioProcessorEditor::eqDragHandle(int index, juce::Point<float> to) {
-    curve.dragHandle(index, to - curve.getPosition().toFloat());
+    curve.dragFrom(index, to - curve.getPosition().toFloat());
 }
 
 void VoxAtlAudioProcessorEditor::eqDragCrossover(int index, juce::Point<float> to) {
-    curve.dragCrossover(index, to - curve.getPosition().toFloat());
+    curve.crossoverFrom(index, to - curve.getPosition().toFloat());
+}
+
+void VoxAtlAudioProcessorEditor::eqEndDrag() {
+    curve.endDragGesture();
 }
 
 int VoxAtlAudioProcessorEditor::eqSelection() const { return curve.selected; }

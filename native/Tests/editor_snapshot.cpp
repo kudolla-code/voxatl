@@ -13,6 +13,7 @@
 
 #include "TestGuiLayer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -903,12 +904,101 @@ int main(int argc, char** argv) {
                     report("EQ handle " + std::to_string(i + 1) + " does not sit left of handle "
                            + std::to_string(i + 2) + ", so a band is drawn at the wrong frequency");
 
+            // A drag is one host edit, and that is the part a parameter-API check
+            // cannot vouch for: host_test opens and closes the gesture itself, so
+            // it would pass with a node whose drag never told the host anything.
+            // This drives the three calls the mouse makes on the face these
+            // sources build — begin on taking the node, the drag steps, end on
+            // release — and listens to the parameters the editor writes.
+            {
+                struct GestureLog final : juce::AudioProcessorParameter::Listener {
+                    struct Event { char kind; int index; };   // b = begin, c = change, e = end
+                    std::vector<Event> events;
+                    void parameterValueChanged (int index, float) override
+                    { events.push_back ({'c', index}); }
+                    void parameterGestureChanged (int index, bool starting) override
+                    { events.push_back ({starting ? 'b' : 'e', index}); }
+                } log;
+
+                auto params = processor.getParameters();
+                for (auto* p : params) p->addListener(&log);
+                auto idOf = [&](int index) -> std::string {
+                    if (index < 0 || index >= params.size()) return "?";
+                    if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(params[index]))
+                        return withId->getParameterID().toStdString();
+                    return "?";
+                };
+
+                const int band = 3;               // the drags below leave this band alone
+                const std::string freqId = "bands." + std::to_string(band) + ".freq";
+                const std::string gainId = "bands." + std::to_string(band) + ".gain";
+                const double wasFreq = raw(freqId), wasGain = raw(gainId);
+                const auto grab = ed->eqHandlePoint(band);
+                // a click that takes a node and lets go without moving it is not an
+                // edit: the gesture opens on the first step, so nothing is sent
+                ed->eqPressHandle(band);
+                ed->eqEndDrag();
+                if (!log.events.empty())
+                    report("a click on band " + std::to_string(band + 1) + " with no drag sent "
+                           + std::to_string(log.events.size()) + " event(s) to the host");
+                log.events.clear();
+                ed->eqPressHandle(band);
+                for (int step = 1; step <= 3; ++step)
+                    ed->eqDragHandle(band, { grab.x - 8.0f * float(step), grab.y - 12.0f * float(step) });
+                ed->eqEndDrag();
+                for (auto* p : params) p->removeListener(&log);
+
+                // the parameters that moved, and the events each of them saw
+                std::vector<std::string> moved;
+                for (const auto& e : log.events)
+                    if (e.kind == 'c' && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end())
+                        moved.push_back(idOf(e.index));
+
+                int begins = 0, ends = 0, changes = 0;
+                for (const auto& e : log.events) {
+                    if (e.kind == 'b') ++begins;
+                    else if (e.kind == 'e') ++ends;
+                    else ++changes;
+                }
+                for (const auto& id : moved) {
+                    std::string shape;
+                    for (const auto& e : log.events) if (idOf(e.index) == id) shape += e.kind;
+                    const bool ordered = !shape.empty() && shape.front() == 'b' && shape.back() == 'e'
+                                             && std::count(shape.begin(), shape.end(), 'b') == 1
+                                             && std::count(shape.begin(), shape.end(), 'e') == 1
+                                             && std::count(shape.begin(), shape.end(), 'c') >= 1;
+                    if (!ordered)
+                        report("the band drag's gesture on " + id + " is \"" + shape
+                               + "\", not one begin, its changes, one end");
+                }
+                // a gesture on a parameter that never moved would be a host entry
+                // for an edit that did not happen
+                for (const auto& e : log.events)
+                    if (e.kind != 'c'
+                        && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end()) {
+                        report("the band drag opened and closed a gesture on " + idOf(e.index)
+                               + ", which never moved");
+                        break;
+                    }
+                if (moved.size() != 2
+                    || std::find(moved.begin(), moved.end(), freqId) == moved.end()
+                    || std::find(moved.begin(), moved.end(), gainId) == moved.end())
+                    report("the band drag moved " + std::to_string(moved.size())
+                           + " parameter(s) instead of " + freqId + " and " + gainId);
+                std::printf("eq gesture: band %d drag gave %d begin, %d change(s), %d end over %s and %s\n",
+                            band + 1, begins, changes, ends, freqId.c_str(), gainId.c_str());
+
+                put(freqId, wasFreq);
+                put(gainId, wasGain);
+            }
+
             // a drag across takes the band to the frequency under the mouse, and
             // taking it is also what selects it for the face below
             const float wasBand2 = float(raw("bands.1.freq"));
             const float targetHz = float(raw("bands.2.freq"));
             const auto from = ed->eqHandlePoint(1);
             ed->eqDragHandle(1, { ed->eqHandlePoint(2).x, from.y });
+            ed->eqEndDrag();
             const float nowBand2 = float(raw("bands.1.freq"));
             const int picked = ed->eqSelection();
             std::printf("eq: %d of %d handles drawn, band 2 dragged %.0f -> %.0f Hz (aiming at %.0f), "
@@ -924,6 +1014,7 @@ int main(int argc, char** argv) {
             const float wasGain = float(raw("bands.0.gain"));
             const auto band1 = ed->eqHandlePoint(0);
             ed->eqDragHandle(0, { band1.x, band1.y - 30.0f });
+            ed->eqEndDrag();
             const float gainUp = float(raw("bands.0.gain"));
             if (!(gainUp > wasGain))
                 report("dragging band 1 up did not raise its gain (" + std::to_string(wasGain)
@@ -936,6 +1027,7 @@ int main(int argc, char** argv) {
             const float wasTop = float(raw("bands.5.freq"));
             const auto topAt = ed->eqHandlePoint(5);
             ed->eqDragHandle(5, { topAt.x - 40.0f, topAt.y });
+            ed->eqEndDrag();
             const float topNow = float(raw("bands.5.freq"));
             if (!(topNow < wasTop * 0.95f))
                 report("dragging band 6 40 px left moved it from " + std::to_string(int(wasTop))
@@ -945,6 +1037,7 @@ int main(int argc, char** argv) {
             const float otherSplit = float(raw("xf.1"));
             const auto split = ed->eqCrossoverPoint(0);
             ed->eqDragCrossover(0, { 1200.0f, split.y });
+            ed->eqEndDrag();
             const float splitNow = float(raw("xf.0"));
             if (splitNow > otherSplit / 1.35f + 2.0f)
                 report("split 1 was dragged to " + std::to_string(int(splitNow))
@@ -1050,7 +1143,7 @@ int main(int argc, char** argv) {
                 const std::string base = "bands." + std::to_string(band) + ".";
                 const float wasFreq = float(rawOf(base + "freq"));
                 const float wasGain = float(rawOf(base + "gain"));
-                ed->eqDragHandle(band, ed->eqHandlePoint(band));   // opens this band's face
+                ed->eqPressHandle(band);                           // opens this band's face
                 for (const auto& face : voxatl::kBandFaces) {
                     const voxatl::ParamSpec faceSpec { base + face.id, std::string(face.name),
                                                        voxatl::ParamKind::continuous,
@@ -1067,7 +1160,7 @@ int main(int argc, char** argv) {
                 if (spec.id.rfind("bands.", 0) == 0 || spec.id.rfind("xf.", 0) == 0) continue;
                 drive(spec.id, spec);
             }
-            ed->eqDragHandle(0, ed->eqHandlePoint(0));              // leave the first face open
+            ed->eqPressHandle(0);                                   // leave the first face open
             std::printf("value boxes: %d distinct string(s) over %d reading(s) and %d box(es), the "
                         "fullest being %s at %0.0f%%\n",
                         stringsTried, readings, boxes, tightestAt.c_str(), 100.0 * tightest);

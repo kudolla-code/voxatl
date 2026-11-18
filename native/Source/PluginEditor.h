@@ -67,8 +67,14 @@ public:
     static constexpr int kEqHandles = 6;
     juce::Point<float> eqHandlePoint(int index) const;
     juce::Point<float> eqCrossoverPoint(int index) const;
+    /* the calls the mouse makes: a press takes a node, each drag step moves it,
+       and the release closes the gesture the first step opened. A press with no
+       step between it and the release moves nothing, so it tells the host
+       nothing — a click that only picks a band sends no empty begin/end pair. */
+    void eqPressHandle(int index);
     void eqDragHandle(int index, juce::Point<float> to);
     void eqDragCrossover(int index, juce::Point<float> to);
+    void eqEndDrag();
     int eqSelection() const;
     /* the distance-test budget that frame was given, and what it spent */
     juce::Point<int> eqSpectrumTests() const;
@@ -151,10 +157,35 @@ private:
         void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         void setParamValue(const juce::String& id, float value);
 
+        /* A drag of a band node or a crossover tick is one edit as far as the host
+           is concerned. The gesture opens on the first step that moves the values
+           and closes when the hand lets go, so undo, automation and a control
+           surface record one move rather than one entry per mouse step — the
+           sliders get this from JUCE's SliderAttachment, and this face writes its
+           parameters directly and so has to say it itself. Opening on the move
+           rather than on the press leaves a click that only picks a band with
+           nothing to report. */
+        void openGesture(const juce::String& id);
+        void beginBandGesture(int index);
+        void beginCrossoverGesture(int index);
+        void endDragGesture();
+        /* one complete change, as a wheel notch or a double-click makes */
+        void setOnce(const juce::String& id, float value);
+        /* the mouse's own split: a press records what the hand holds, a drag step
+           opens the gesture and moves the values, the release closes it */
+        void takeHandle(int index);
+        void takeCrossover(int index);
+        void dragFrom(int index, juce::Point<float> to);
+        void crossoverFrom(int index, juce::Point<float> to);
+        ~EqCurve() override;
+
         /* the editor's face follows this: the selection is the band's index */
         std::function<void(int)> onPick;
         int dragKind {-1};   // 0 = a band node, 2 = a crossover tick
         int dragIndex {-1};
+        /* the parameters this drag has opened a gesture on, so mouseUp closes
+           exactly those and nothing else */
+        std::vector<juce::RangedAudioParameter*> dragging;
 
         VoxAtlAudioProcessor& proc;
         Scope& scope;
