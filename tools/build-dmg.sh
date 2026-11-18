@@ -780,13 +780,28 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # cannot certify the "0 failures" the README claims. A run that could not
     # write one of them says so rather than passing quietly.
     step "holding the README's test counts to the logs"
-    logs="/tmp/voxatl-chain_test.log /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log"
-    if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; fi
+    # The READMEs quote the host test and the state round trip as they run over
+    # both formats. Where this run did not write one of those logs, the figure is
+    # named "-" — not run for the number the READMEs state — instead of being held
+    # to a log an earlier run left behind.
+    logs="/tmp/voxatl-chain_test.log /tmp/voxatl-preset_test.log"
+    if [ -f /tmp/voxatl-host_test.log ] && [ -f /tmp/voxatl-host_state.log ]; then
+        logs="$logs /tmp/voxatl-host_test.log /tmp/voxatl-host_state.log"
+    else
+        logs="$logs - -"
+    fi
+    # the self-test slot is always passed, "-" when it did not run, so the fifth
+    # argument is never mistaken for the fourth's older meaning (the self-test
+    # log with no state log)
+    if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; else logs="$logs -"; fi
     missing=""
-    for log in $logs; do [ -f "$log" ] || missing="$missing $(basename "$log")"; done
+    for log in $logs; do
+        case "$log" in -) continue ;; esac
+        [ -f "$log" ] || missing="$missing $(basename "$log")"
+    done
     if [ -n "$missing" ]; then
         say "README test counts: no log from$missing; skipped"
-        note "readme counts   skipped: no log from$missing"
+        skip_note "readme counts" "no log from$missing"
     else
         counts_status=0
         counts_out="$(python3 native/Tools/readme_counts.py $logs 2>&1)" \
