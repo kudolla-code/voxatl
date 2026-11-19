@@ -1,0 +1,73 @@
+# VoxAtl golden audio: preset|sample-rate|oversampling<TAB>pcm16-fnv1a
+Default|44100|1	60e539b5534caee5
+Default|44100|2	9dafe65ab0124cd2
+Default|44100|4	341b315fa2364dbe
+Default|48000|1	9905b3a1b1626ac0
+Default|48000|2	77dd96f645244204
+Default|48000|4	12c83ccc83b3db88
+Default|96000|1	f46248400cc31e3b
+Default|96000|2	328903745f83cfcc
+Default|96000|4	e86f2139a0bc37a6
+Lead Vocal|44100|1	11f7623b0444d656
+Lead Vocal|44100|2	89c8b09d3fb5df98
+Lead Vocal|44100|4	b2de05f131e0cbdb
+Lead Vocal|48000|1	b64f46eaf36330c3
+Lead Vocal|48000|2	95049af8a3448e72
+Lead Vocal|48000|4	f8c3b556e660254f
+Lead Vocal|96000|1	cc2364400229b168
+Lead Vocal|96000|2	658c30899d4b338e
+Lead Vocal|96000|4	51cb85839fe8934a
+Backing Vocal|44100|1	5fc9bd76ea300679
+Backing Vocal|44100|2	adc1abdf66545ee8
+Backing Vocal|44100|4	e5c126e2fa23dd5e
+Backing Vocal|48000|1	85bee4105194b5e1
+Backing Vocal|48000|2	b2adfcba7fea5936
+Backing Vocal|48000|4	4b0b8ea176d6cac5
+Backing Vocal|96000|1	c81e9c9eae83ffc9
+Backing Vocal|96000|2	e78f628eb99fccae
+Backing Vocal|96000|4	2476aad82dcdf98d
+Spoken Word|44100|1	73b59c76576abde4
+Spoken Word|44100|2	a124177f679899a4
+Spoken Word|44100|4	62a6b4192dc621a4
+Spoken Word|48000|1	f62d50fa5af14d62
+Spoken Word|48000|2	3897fb393834c801
+Spoken Word|48000|4	d5efc130ac058616
+Spoken Word|96000|1	56100883af8e820b
+Spoken Word|96000|2	9445e18750e5c61f
+Spoken Word|96000|4	6102b40d65ec1458
+Podcast Warm|44100|1	a224360adfdbe588
+Podcast Warm|44100|2	21b6382affcaeea2
+Podcast Warm|44100|4	8983b304c08277b6
+Podcast Warm|48000|1	fe62c27dad6e19c0
+Podcast Warm|48000|2	5a70eb71dadf607c
+Podcast Warm|48000|4	22348fe1ee37f810
+Podcast Warm|96000|1	5b3fcf263562b0ee
+Podcast Warm|96000|2	975225391b19381f
+Podcast Warm|96000|4	289f86cd6a3e9d1d
+Bright Air|44100|1	5c5c9dbedb563b30
+Bright Air|44100|2	d68b2d4fe9b0b84f
+Bright Air|44100|4	572aaa6125fc7598
+Bright Air|48000|1	5514e9f823c98364
+Bright Air|48000|2	e6556daaeee64ffe
+Bright Air|48000|4	0cf2b3d0856bb868
+Bright Air|96000|1	32c1b09432c6fc29
+Bright Air|96000|2	7fd7d9cd86baa9db
+Bright Air|96000|4	7d4399726154e66e
+Tight Radio|44100|1	07dc6d36f769f2ca
+Tight Radio|44100|2	a726ca2017cfd852
+Tight Radio|44100|4	af0e482af881156c
+Tight Radio|48000|1	19c10c447cbcaa9c
+Tight Radio|48000|2	b1eb30e0bf03006b
+Tight Radio|48000|4	4b6961ad4ee83510
+Tight Radio|96000|1	9164103ca2e0460d
+Tight Radio|96000|2	d73087a25e35993a
+Tight Radio|96000|4	fcdb6beefa916fa5
+Smooth Take|44100|1	7ea12bd2847eed6a
+Smooth Take|44100|2	8955e856793e332f
+Smooth Take|44100|4	818cbd3c109e2e28
+Smooth Take|48000|1	c340f0011fd04d4e
+Smooth Take|48000|2	e4044dc8fd86642f
+Smooth Take|48000|4	ab297b5d740fc044
+Smooth Take|96000|1	cb395f17e1b740f7
+Smooth Take|96000|2	f9705dfcfb2c0685
+Smooth Take|96000|4	04db428f3d8c8d2c

@@ -186,6 +186,30 @@ add_custom_target(cpu_bench_guard
     COMMENT "Checking chain CPU cost against Tests/cpu_baseline.txt"
     VERBATIM)
 
+# The property tests do not notice when a different sound reaches the same
+# levels and pitch. This renders every factory program at three host rates and
+# all three oversampling factors, and holds the actual PCM to a checked-in
+# fingerprint. It is a separate target rather than an ALL guard because a
+# reviewed DSP change has to regenerate the reference deliberately.
+add_executable(golden_audio_test Tests/golden_audio_test.cpp Source/dsp/VoiceChain.cpp)
+target_include_directories(golden_audio_test PRIVATE Source)
+target_compile_features(golden_audio_test PRIVATE cxx_std_17)
+target_compile_definitions(golden_audio_test PRIVATE
+    VOXATL_GOLDEN_FILE="${CMAKE_CURRENT_SOURCE_DIR}/Tests/golden_audio.txt")
+
+# Both halves of the sound regression: native references and the exact
+# native-versus-Web-Audio render comparison. tools/build-dmg.sh builds and runs
+# the same two binaries in its gate, so a release cannot skip them; this target is
+# for a development tree, and needs JavaScriptCore's jsc shell for the browser half.
+add_custom_target(golden_audio_guard
+    COMMAND golden_audio_test
+    COMMAND ${CMAKE_COMMAND} -E env RENDER_COMPARE=$<TARGET_FILE:render_compare>
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/render_compare.sh
+        ${CMAKE_CURRENT_BINARY_DIR}/golden-web
+    DEPENDS golden_audio_test render_compare
+    COMMENT "Checking golden factory renders and native/Web Audio parity"
+    VERBATIM)
+
 # The parameter-ID guard. AUv2 keys saved automation by a hash of the parameter
 # ID, so renaming an ID orphans every saved lane for it — this fails the build if
 # an ID that has shipped disappears. Adding one is safe and only reported.
