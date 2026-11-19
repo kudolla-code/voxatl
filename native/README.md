@@ -14,13 +14,21 @@ K-weighted LUFS readout.
 
 ## Build
 
-JUCE is not vendored in git; fetch it once next to this file:
+JUCE is fetched; the app icon is tracked. Prepare both once, from `native/`:
 
 ```sh
-git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE third_party/JUCE
+bash bootstrap.sh
 ```
 
-Then, from `native/`:
+That fetches JUCE 8.0.4 at the pinned commit
+`51d11a2be6d5c97ccf12b4e5e827006e19f0555a` into `third_party/JUCE`, and copies
+the tracked `../packaging/icon/` into `../dist/icon/`. Only those two paths are
+generated: a fresh clone has nothing to copy from another working tree. The
+packaging skeleton (`dist/stage`) is likewise assembled by `tools/build-dmg.sh`
+from the tracked `../packaging/stage/`, not required as an input to the native
+build or its tests.
+
+Then, still in `native/`:
 
 ```sh
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
