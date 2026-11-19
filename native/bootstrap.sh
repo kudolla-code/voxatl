@@ -27,7 +27,10 @@ cleanup() {
 trap cleanup EXIT
 
 [ "$(uname -s)" = "Darwin" ] || die "this builds macOS plug-ins"
-need git
+
+# Fail before the download when the tree is missing what the stage is made from.
+[ -d "$root/packaging/stage" ] ||
+    die "expected $root/packaging/stage — run this from the repository"
 
 # The tag and the commit have to agree: a moved tag is refused, not built.
 juce_pinned() {
@@ -41,6 +44,7 @@ if [ -f "$juce/CMakeLists.txt" ]; then
     juce_pinned "$juce" ||
         die "$juce is not JUCE $juce_tag at $juce_commit: remove it"
 else
+    need git
     printf 'fetching JUCE %s (%s)\n' "$juce_tag" "$juce_commit"
     mkdir -p "$here/third_party"
     juce_tmp="$(mktemp -d "$here/third_party/.juce.XXXXXX")"

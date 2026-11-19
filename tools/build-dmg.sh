@@ -78,10 +78,15 @@ done
 # ---- preflight: fail before doing any work --------------------------------
 tools_base=0
 [ "$(uname -s)" = "Darwin" ] || die "this builds a macOS app and macOS plug-ins"
-for tool in python3 hdiutil codesign shasum; do
+for tool in python3 hdiutil codesign shasum rsync; do
     command -v "$tool" >/dev/null || die "$tool is needed but not on PATH"
 done
-for path in native/CMakeLists.txt index.html "dist/stage/READ ME FIRST.txt"; do
+
+# ---- checkout sources ------------------------------------------------------
+# dist/ is disposable output: the app skeleton and the icon are materialised
+# into it by native/bootstrap.sh from the tracked packaging/, so what this build
+# reads directly is the sources below, not a tree someone prepared by hand.
+for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage; do
     [ -e "$path" ] || die "expected $path — run this from the repository"
 done
 
@@ -202,12 +207,22 @@ sign() {  # sign <bundle-or-image>
     fi
 }
 
+# ---- prepared inputs -------------------------------------------------------
+# JUCE is pinned and fetched by bootstrap.sh, which also materialises the app
+# skeleton and the icon into dist/ from the tracked packaging/. Run it every
+# time rather than only when something looks missing: it costs a copy, and it
+# is what carries an edit to packaging/stage into the image.
+step "preparing the checkout inputs (JUCE, app skeleton, icon)"
+printf '%s\n' native/bootstrap.sh >> "$tools_ran"
+bash native/bootstrap.sh
+
 # ---- plug-ins -------------------------------------------------------------
 step "building the AU and VST3"
 if [ ! -f native/build/CMakeCache.txt ]; then
     python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
 fi
-python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test chain_test editor_snapshot rt_safety_test -j "$jobs"
+python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test chain_test \
+    editor_snapshot rt_safety_test -j "$jobs"
 
 # the minimum the bundles must report, kept here so the check above is a check
 # and not a restatement of whatever the compiler happened to emit
@@ -254,7 +269,13 @@ note "plug-ins macOS $minos+, $archs, both bundles"
 
 # ---- app ------------------------------------------------------------------
 step "refreshing the panel inside the app bundle"
-[ -d "$app" ] || die "$app is missing: dist/stage holds the app bundle source"
+[ -d "$app" ] || die "$app is missing: native/bootstrap.sh did not materialise dist/stage"
+# The .icns is tracked once under packaging/icon and materialised into
+# dist/icon; the app's copy is written here so it cannot drift from the one both
+# plug-ins and icon_check compare against. This happens before the app is signed
+# below.
+mkdir -p "$app/Contents/Resources"
+cp dist/icon/VoxAtl.icns "$app/Contents/Resources/VoxAtl.icns"
 panel="$app/Contents/Resources/app"
 rm -rf "$panel"
 mkdir -p "$panel"
@@ -852,11 +873,13 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # write one of them says so rather than passing quietly.
     step "holding the README's test counts to the logs"
     # The READMEs quote the host test and the state round trip as they run over
-    # both formats. Where this run did not write one of those logs, the figure is
-    # named "-" — not run for the number the READMEs state — instead of being held
-    # to a log an earlier run left behind.
+    # both formats. A run that opened only the VST3 writes those logs too, but its
+    # counts cannot certify the two-format figures; the slots are "-" so the gate
+    # says "not run for this number" rather than comparing 49 with 101. Missing
+    # logs take the same path instead of being held to an earlier run's file.
     logs="/tmp/voxatl-chain_test.log /tmp/voxatl-preset_test.log"
-    if [ -f /tmp/voxatl-host_test.log ] && [ -f /tmp/voxatl-host_state.log ]; then
+    if [ ${#host_bundles[@]} -eq 2 ] \
+        && [ -f /tmp/voxatl-host_test.log ] && [ -f /tmp/voxatl-host_state.log ]; then
         logs="$logs /tmp/voxatl-host_test.log /tmp/voxatl-host_state.log"
     else
         logs="$logs - -"
@@ -864,6 +887,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # the self-test slot is always passed, "-" when it did not run, so the
     # positions stay fixed rather than shifting when the state run is missing
     if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; else logs="$logs -"; fi
+    # cpu_bench compares this machine against a machine-specific baseline, so the
+    # packaging run does not run it (the desk run does). "-" keeps the slot and
+    # makes the record say the figure was not run instead of leaving it unheld.
+    logs="$logs -"
     missing=""
     for log in $logs; do
         case "$log" in -) continue ;; esac
