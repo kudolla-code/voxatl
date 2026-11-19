@@ -19,7 +19,9 @@ public:
     void reset() { h1.reset(); h2.reset(); l1.reset(); l2.reset(); }
 
 private:
-    Biquad h1, h2, l1, l2;
+    // double, because a low crossover at an oversampled rate needs its poles
+    // closer to 1 than a float holds, and the worklet computes in doubles
+    BiquadD h1, h2, l1, l2;
 };
 
 } // namespace voxatl

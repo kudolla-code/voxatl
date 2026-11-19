@@ -20,7 +20,13 @@ inline double clampd(double v, double a, double b) { return v < a ? a : (v > b ?
 inline double dbToGain(double db) { return std::pow(10.0, db * 0.05); }
 inline double gainToDb(double g) { return 20.0 * std::log10(g > 1e-9 ? g : 1e-9); }
 
-class Biquad {
+/* Coefficients and state are kept at the precision the instantiation asks for.
+   The chain's filters run in float; the multiband's crossover split runs in
+   double, because at the 384 kHz an oversampled 96 kHz host reaches its 80 Hz
+   band edges sit close enough to 1 that float rounds them, and six bands that
+   no longer sum back to the input leave a few 1e-4 of it in the output. */
+template <typename Real>
+class BiquadT {
 public:
     void setLowpass(double f, double sr, double q = kQButterworth) {
         if (!changed(f, sr, q, 0.0, kindLowpass)) return;
@@ -69,12 +75,13 @@ public:
     }
 
     inline float process(float x) {
-        const float y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
+        const Real in = Real(x);
+        const Real y = b0 * in + z1;
+        z1 = b1 * in - a1 * y + z2;
+        z2 = b2 * in - a2 * y;
+        return float(y);
     }
-    void reset() { z1 = z2 = 0.0f; }
+    void reset() { z1 = z2 = Real(0); }
 
 private:
     enum Section { kindLowpass = 1, kindHighpass, kindBandpass, kindHighShelf, kindPeaking };
@@ -92,15 +99,18 @@ private:
         return true;
     }
     void store(double nb0, double nb1, double nb2, double na0, double na1, double na2) {
-        b0 = float(nb0 / na0); b1 = float(nb1 / na0); b2 = float(nb2 / na0);
-        a1 = float(na1 / na0); a2 = float(na2 / na0);
+        b0 = Real(nb0 / na0); b1 = Real(nb1 / na0); b2 = Real(nb2 / na0);
+        a1 = Real(na1 / na0); a2 = Real(na2 / na0);
     }
 
-    float b0 {1.0f}, b1 {0.0f}, b2 {0.0f}, a1 {0.0f}, a2 {0.0f};
-    float z1 {0.0f}, z2 {0.0f};
+    Real b0 {1}, b1 {0}, b2 {0}, a1 {0}, a2 {0};
+    Real z1 {0}, z2 {0};
     double lastF {-1.0}, lastSr {-1.0}, lastQ {-1.0}, lastGain {0.0};
     int lastType {0};
     bool primed {false};
 };
+
+using Biquad = BiquadT<float>;
+using BiquadD = BiquadT<double>;
 
 } // namespace voxatl
