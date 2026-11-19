@@ -146,21 +146,11 @@ record_file="$workdir/record"
 # user's folder, so the step arms that restore and this trap runs it however the
 # script ends. INT and TERM are trapped into an exit for the same reason: a
 # signal does not run an EXIT trap by itself, so without them a Ctrl-C would skip
-# the restore entirely.
-legacy_armed_installer=""
-legacy_restore_pending=0
-restore_armed_legacy() {
-    [ "$legacy_restore_pending" -eq 1 ] || return 0
-    legacy_restore_pending=0
-    if [ -n "$legacy_armed_installer" ] && [ -x "$legacy_armed_installer" ]; then
-        "$legacy_armed_installer" dist/plugins </dev/null >/tmp/voxatl-legacy-restore.log 2>&1 \
-            || printf 'error: the Intel build may still be installed: put the shipped plug-ins back with %s dist/plugins\n' \
-                      "$legacy_armed_installer" >&2
-    fi
-}
-trap 'restore_armed_legacy; rm -rf "$workdir"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# the restore entirely. The arming, the restore and the traps live in
+# tools/legacy-swap.sh so tools/legacy_swap_test.sh can drive this code with
+# both signals rather than a copy of it.
+. "$root/tools/legacy-swap.sh"
+legacy_swap_traps 'rm -rf "$workdir"'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
 python3() {  # remember the script a step is running, then run it for real
@@ -523,6 +513,24 @@ step "checking the plug-ins were built from the editor sources in this tree"
     else
         say "--no-install: auval, the AU's ranges and the AU half of the host test cannot see a bundle that is not installed"
     fi
+
+    # The Intel build's step below swaps this user's plug-ins and relies on the
+    # exit trap to put the shipped ones back. That path only runs on a tree with
+    # dist/legacy, so most runs never exercise it — and a restore that stopped
+    # working would first be seen by whoever's Ctrl-C or killed job left the Intel
+    # AU on their Mac. tools/legacy_swap_test.sh drives the same
+    # tools/legacy-swap.sh in a sandbox HOME with the real installer, sends the
+    # run TERM and INT, and requires the shipped AU and VST3 back with 143 and 130.
+    step "checking a cancelled run puts the shipped plug-ins back"
+    swap_status=0
+    swap_out="$(bash tools/legacy_swap_test.sh 2>&1)" || swap_status=$?
+    if [ "$swap_status" -ne 0 ]; then
+        printf '%s\n' "$swap_out"
+        die "the Intel build's restore does not survive a cancelled run"
+    fi
+    printf '%s\n' tools/legacy_swap_test.sh tools/legacy-swap.sh tools/install-plugins.sh >> "$tools_ran"
+    say "  $(printf '%s\n' "$swap_out" | tail -1)"
+    note "legacy restore  $(printf '%s\n' "$swap_out" | tail -1 | sed 's/^swap  //')"
 
     step "running auval"
     if [ "$install" -eq 0 ]; then
@@ -949,8 +957,7 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         legacy_installer="dist/stage/Install Plug-Ins.command"
         # armed before the Intel build goes on: from here until the restore below,
         # any way this run stops leaves it to the exit trap
-        legacy_armed_installer="$legacy_installer"
-        legacy_restore_pending=1
+        legacy_swap_arm "$legacy_installer" dist/plugins
         legacy_status=0
         "$legacy_installer" dist/legacy </dev/null >/tmp/voxatl-legacy-install.log 2>&1 \
             || legacy_status=$?
@@ -971,9 +978,8 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         fi
 
         # the shipped bundles go back on, whatever the Intel build did
-        "$legacy_installer" dist/plugins </dev/null >/tmp/voxatl-legacy-restore.log 2>&1 \
+        legacy_swap_restore \
             || die "the 10.11 build was loaded but the shipped plug-ins could not be put back"
-        legacy_restore_pending=0
 
         if [ "$legacy_status" -ne 0 ]; then
             die "the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
@@ -986,6 +992,17 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         note "10.11 build     Plug-Ins-10.11 carries it for macOS 10.11–11"
     fi
+else
+    # Nothing to load. Without a note here the summary below said "every check
+    # ran ... none skipped", which reads as though this payload had been loaded
+    # and passed; the absence has to be in the record too, and named as absence.
+    if [ -f "$legacy_au" ]; then
+        legacy_why="dist/legacy was not staged into Plug-Ins-10.11"
+    else
+        legacy_why="dist/legacy is absent"
+    fi
+    say "no Plug-Ins-10.11: $legacy_why"
+    skip_note "10.11 build" "$legacy_why, so the image carries no Plug-Ins-10.11"
 fi
 
 # ---- disk image -----------------------------------------------------------
