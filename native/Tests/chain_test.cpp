@@ -2,11 +2,15 @@
    driven block by block with generated signals and its own telemetry is read
    back. Exit status is non-zero if any check fails, so it can gate a build.
 
-   Most of these check how much happens; the last two check how cleanly. A swept
-   control is rendered and the image its steps leave at the block rate measured,
-   and a driven 10 kHz tone is rendered at each oversampling factor so the alias
-   floor is a measurement rather than an assumption. Both are spectra, so this
-   file carries its own FFT (it links no JUCE). */
+   Most of these check how much happens; the spectrum checks at the end ask how
+   cleanly. A swept control is rendered and the image its steps leave at the
+   block rate measured, a driven tone is rendered at each oversampling factor so
+   the alias floor is a measurement rather than an assumption, the band under
+   that floor is read on the same render, and a harmonic comb is run through the
+   formant stage so its spectral envelope can be seen moving — once with the
+   shifter stopped, to check the semitone control, and once with the tuner moving
+   the note under it, to check that the formants stay where they were. They are
+   spectra, so this file carries its own FFT (it links no JUCE). */
 #include "../Source/dsp/VoiceChain.h"
 
 #include <algorithm>
@@ -74,6 +78,10 @@ voxatl::ChainParams baseParams() {
     return p;
 }
 
+/* The six rates a host can open a session at. The stages that derive an
+   envelope time, a crossover or a frame from the rate are asked at every one. */
+constexpr double kHostRates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+
 /* ------------------------------------------------------------------ spectrum
    A radix-2 FFT and a four-term Blackman-Harris window, because this test links
    no JUCE. The window is the point: a Hann window's sidelobes start at -31 dB,
@@ -129,6 +137,12 @@ std::vector<double> magnitudeSpectrum(const std::vector<float>& x, int from) {
     return mag;
 }
 
+/* Where the alias measurement begins. Below it sit the products the driven
+   band's envelope throws down — its rectification, folded back — which are
+   not alias images of the tone: the alias figure starts above
+   kSplatterFloorHz and lowResidueDb reads the band below it on its own. */
+constexpr double kSplatterFloorHz = 5000.0;
+
 /* Everything the tone should not have produced.
 
    A chain handed a sine puts out the sine and, if it is driven, its harmonics.
@@ -139,8 +153,8 @@ std::vector<double> magnitudeSpectrum(const std::vector<float>& x, int from) {
    `skirtHz` sets how far around the tone is still treated as the tone: a swept
    control's own sidebands sit within a few multiples of the sweep rate, and are
    the modulation the sweep is for, not noise. Zipper noise from a control
-   updated once per block lands at the block rate instead (48000/512 = 93.75 Hz
-   here), outside the skirt and inside the measurement. */
+   updated once per block lands at the block rate instead (93.75 Hz at 48 kHz;
+   it moves with the rate), outside the skirt and inside the measurement. */
 struct Splatter {
     double carrierDb {-200.0}; // the tone itself, in dBFS
     double otherDb {-200.0};   // splatter, dB below the tone
@@ -200,6 +214,29 @@ double sidebandImageDb(const std::vector<float>& y, int from, double sr, double 
          - 10.0 * std::log10(std::max(carrier, 1e-30));
 }
 
+/* Everything under kSplatterFloorHz relative to the tone, in dB.
+
+   measureSplatter folds everything above that floor into one figure. This is the
+   band it starts above, which a floor measured from 5 kHz up cannot see at all.
+   DC is left out; the tone's own bins are excluded so the figure does not depend
+   on where the tone is. */
+double lowResidueDb(const std::vector<float>& y, int from, double sr, double toneHz) {
+    const auto mag = magnitudeSpectrum(y, from);
+    const double binHz = sr / double(kFftSize);
+    double carrier = 0.0, low = 0.0;
+    for (int bin = 1; bin < int(mag.size()); ++bin) {
+        const double hz = bin * binHz;
+        const double power = mag[(size_t) bin] * mag[(size_t) bin];
+        if (std::fabs(hz - toneHz) <= std::max(60.0, 10.0 * binHz)) {
+            carrier += power;
+            continue;
+        }
+        if (hz < kSplatterFloorHz) low += power;
+    }
+    return 10.0 * std::log10(std::max(low, 1e-30))
+         - 10.0 * std::log10(std::max(carrier, 1e-30));
+}
+
 /* The loudest few splatter bins, for when a figure is surprising: a floor made
    of one line is a different problem from a floor made of everything. */
 std::vector<std::pair<double, double>> loudestBins(const std::vector<float>& y, int from,
@@ -220,6 +257,113 @@ std::vector<std::pair<double, double>> loudestBins(const std::vector<float>& y, 
     std::sort(peaks.begin(), peaks.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     if (int(peaks.size()) > count) peaks.resize((size_t) count);
     return peaks;
+}
+
+/* Centre of mass of the magnitude spectrum over a band, in Hz. A harmonic comb
+   has many peaks, so where its energy sits as a whole is a steadier reading of
+   a moving spectral envelope than the loudest bin is. */
+double spectralCentroid(const std::vector<float>& y, int from, double sr,
+                        double loHz, double hiHz) {
+    const auto mag = magnitudeSpectrum(y, from);
+    const double binHz = sr / double(kFftSize);
+    double num = 0.0, den = 0.0;
+    for (int bin = 1; bin < int(mag.size()); ++bin) {
+        const double hz = bin * binHz;
+        if (hz < loHz || hz > hiHz) continue;
+        const double power = mag[(size_t) bin] * mag[(size_t) bin];
+        num += hz * power;
+        den += power;
+    }
+    return den > 0.0 ? num / den : 0.0;
+}
+
+/* How far a render's spectral envelope has moved, as a frequency scale: for
+   each candidate scale s the source's envelope is read at f / s and compared
+   with the render's envelope at f, sampled at the render's own harmonic
+   frequencies (a comb samples its envelope, so the harmonics are the
+   measurement). The scale with the smallest error, after removing the level
+   difference, is how much the formants moved: 1 is where they were, 1.07 is
+   along with a pitch moved 7 % up. This is steadier than a centroid, which
+   also follows shifter artifacts and the level of the low skirt. */
+double envelopeScale(const std::vector<float>& src, int srcFrom, double sr, double srcF0,
+                     const std::vector<float>& got, int gotFrom, double gotF0) {
+    const auto sm = magnitudeSpectrum(src, srcFrom);
+    const auto gm = magnitudeSpectrum(got, gotFrom);
+    const double binHz = sr / double(kFftSize);
+    auto peakDb = [&](const std::vector<double>& m, double hz) {
+        const int i = int(std::lround(hz / binHz));
+        double best = 0.0;
+        for (int j = std::max(1, i - 2); j <= std::min(int(m.size()) - 1, i + 2); ++j)
+            best = std::max(best, m[(size_t) j]);
+        return 20.0 * std::log10(std::max(best, 1e-30));
+    };
+
+    // the source's envelope, sampled at its harmonics and interpolated in log f
+    std::vector<double> sf, sd;
+    for (int k = 1; k * srcF0 <= 4000.0; ++k) {
+        sf.push_back(k * srcF0);
+        sd.push_back(peakDb(sm, k * srcF0));
+    }
+    auto srcAt = [&](double hz) {
+        if (hz <= sf.front()) return sd.front();
+        for (size_t i = 1; i < sf.size(); ++i)
+            if (hz <= sf[i]) {
+                const double t = (std::log(hz) - std::log(sf[i - 1]))
+                               / (std::log(sf[i]) - std::log(sf[i - 1]));
+                return sd[i - 1] + (sd[i] - sd[i - 1]) * t;
+            }
+        return sd.back();
+    };
+
+    double bestErr = 1e9, bestScale = 1.0;
+    for (int step = 850; step <= 1150; ++step) {
+        const double s = step / 1000.0;
+        std::vector<double> diff;
+        for (int k = 1; k * gotF0 <= 3500.0; ++k)
+            if (k * gotF0 >= 400.0) diff.push_back(peakDb(gm, k * gotF0) - srcAt(k * gotF0 / s));
+        if (diff.size() < 4) continue;
+        double mean = 0.0;
+        for (double v : diff) mean += v;
+        mean /= double(diff.size());
+        double err = 0.0;
+        for (double v : diff) err += (v - mean) * (v - mean);
+        err = std::sqrt(err / double(diff.size()));
+        if (err < bestErr) { bestErr = err; bestScale = s; }
+    }
+    return bestScale;
+}
+
+/* A harmonic comb whose harmonics follow one broad resonance at 1.5 kHz, built
+   by tiling a single period; the period is rounded to whole samples, so the comb
+   sits    within a few cents of the asked f0 (all host rates are a whole number of
+   samples per 100 Hz, and within a third of a sample per 180 Hz). It gives the
+   formant stage a spectral envelope with a shape, so moving that envelope is
+   visible as a change in where the energy sits. `width` is the resonance's
+   half-width: broad is what a vowel looks like, narrower is what a 7 % move is
+   still readable on. */
+Signal formantVoice(double sr, double seconds, double f0 = 100.0, double width = 900.0) {
+    const int period = int(std::lround(sr / f0));
+    std::vector<double> one((size_t) period, 0.0);
+    for (int h = 1; h <= 80; ++h) {
+        const double f = f0 * h;
+        if (f > sr * 0.45) break;
+        const double env = 1.0 / (1.0 + std::pow((f - 1500.0) / width, 2.0));
+        for (int i = 0; i < period; ++i)
+            one[(size_t) i] += env * std::sin(2.0 * voxatl::kPi * h * i / period + 0.7 * h);
+    }
+    double peak = 0.0;
+    for (double v : one) peak = std::max(peak, std::fabs(v));
+    const double g = peak > 0.0 ? 0.25 / peak : 0.0;
+    const int n = int(sr * seconds);
+    Signal s;
+    s.l.resize((size_t) n);
+    s.r.resize((size_t) n);
+    for (int i = 0; i < n; ++i) {
+        const float v = float(one[(size_t) (i % period)] * g);
+        s.l[(size_t) i] = v;
+        s.r[(size_t) i] = v;
+    }
+    return s;
 }
 
 /* Render `seconds` of a tone, calling setParams once per block the way a host
@@ -325,6 +469,431 @@ void checkRate(double rate, int block) {
     }
 }
 
+/* ---------------------------------------------------------------------------
+   The stages after the detector used to be measured only at 48 kHz. An envelope
+   time multiplied by the wrong rate, a crossover handed the wrong one or a frame
+   size read from a constant all look right there, so each check is a function of
+   the rate and main() asks it at every rate a host can open. */
+
+void checkDeEsser(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    voxatl::VoiceChain chain;
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = false;
+    p.formantOn = false;
+    p.mbOn = false;
+    p.oversample = 1;
+    p.deessOn = true;
+    p.deessFreq = 6500.0f;
+    p.deessThr = -40.0f;
+    p.deessRange = 12.0f;
+    chain.prepare(rate, block);
+    chain.setParams(p);
+
+    Signal s = sine(rate, 1.0, 7500.0, 0.5);
+    run(chain, s, block);
+    const auto t = chain.telemetry();
+    check(t.deessGr > 1.0f, hz + ": de-esser reduces 7.5 kHz above threshold (gr "
+                                + std::to_string(t.deessGr) + " dB)");
+    check(t.biteHz > 6000.0f, hz + ": sibilance readout lands in the bite band ("
+                                  + std::to_string(t.biteHz) + " Hz)");
+}
+
+void checkLimiter(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    voxatl::VoiceChain chain;
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = false;
+    p.formantOn = false;
+    p.mbOn = false;
+    p.oversample = 1;
+    p.inGain = 12.0f;
+    p.limiter = true;
+    chain.prepare(rate, block);
+    chain.setParams(p);
+
+    Signal s = sine(rate, 0.5, 220.0, 0.9);
+    run(chain, s, block);
+    const double pk = peakOf(s.l, int(s.l.size()) / 2);
+    // the ceiling is 0.891; the 0.0007 upward release drift lets a sample
+    // through at up to ~1% above it before the hard clamp, as in the JS
+    check(pk <= 0.9, hz + ": limiter holds its 0.891 ceiling within 1% at +12 dB input (peak "
+                         + std::to_string(pk) + ")");
+    check(chain.telemetry().limGr < -1.0f, hz + ": limiter reports gain reduction ("
+                                               + std::to_string(chain.telemetry().limGr) + " dB)");
+}
+
+void checkMultiband(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = false;
+    p.formantOn = false;
+    p.deessOn = false;
+    p.oversample = 1;
+    p.bands[0].thr = -40.0f;
+    p.bands[0].ratio = 4.0f;
+    p.bands[5].thr = -40.0f;
+    p.bands[5].ratio = 4.0f;
+
+    voxatl::VoiceChain chain;
+    chain.prepare(rate, block);
+    chain.setParams(p);
+    Signal low = sine(rate, 1.0, 60.0, 0.4);
+    run(chain, low, block);
+    auto t = chain.telemetry();
+    check(t.gr[0] > 1.0f, hz + ": band 1 (below 80 Hz) compresses a loud 60 Hz tone (gr "
+                              + std::to_string(t.gr[0]) + " dB)");
+    check(t.gr[5] < 0.5f, hz + ": the top band is not driven by a 60 Hz tone (gr "
+                              + std::to_string(t.gr[5]) + " dB)");
+
+    voxatl::VoiceChain hiChain;
+    hiChain.prepare(rate, block);
+    hiChain.setParams(p);
+    Signal high = sine(rate, 1.0, 11000.0, 0.4);
+    run(hiChain, high, block);
+    t = hiChain.telemetry();
+    check(t.gr[5] > 1.0f, hz + ": band 6 (above 9 kHz) compresses an 11 kHz tone (gr "
+                              + std::to_string(t.gr[5]) + " dB)");
+    check(t.gr[0] < 0.5f, hz + ": band 1 is not driven by an 11 kHz tone (gr "
+                              + std::to_string(t.gr[0]) + " dB)");
+}
+
+/* A host writes a parameter once per block, so a swept control reaches the
+   chain as a staircase. A 1 kHz tone whose trim or threshold is swept must come
+   out as that tone and the sweep's own sidebands, and nothing at the rate the
+   steps arrive at: a chain that applies each step as a step puts an image of
+   the staircase one block rate either side of the tone, and that block rate is
+   sr/512, not always 93.75 Hz. */
+void checkZipper(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    const double tone = 1000.0;
+    const double sweepHz = 7.0;
+    const int analysisAt = int(rate * 1.5);
+    const double seconds = 2.5;
+    const double blockHz = rate / double(block);
+
+    voxatl::ChainParams still = baseParams();
+    still.pitchOn = false;
+    still.formantOn = false;
+    still.deessOn = false;
+    still.mbOn = false;     // the trim on its own, so nothing else moves
+    still.limiter = false;
+    still.oversample = 2;
+    still.mix = 100.0f;
+
+    voxatl::VoiceChain quiet;
+    quiet.prepare(rate, block);
+    quiet.setParams(still);
+    const auto held = renderWith(quiet, rate, block, seconds, still, {}, tone, 0.25);
+
+    voxatl::VoiceChain gainSwept;
+    gainSwept.prepare(rate, block);
+    gainSwept.setParams(still);
+    const auto swept = renderWith(gainSwept, rate, block, seconds, still,
+        [sweepHz](voxatl::ChainParams& q, double t) {
+            q.inGain = float(6.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
+        }, tone, 0.25);
+
+    // the same tone, with a threshold swept across it: the tone sits inside
+    // band 3's slice (320 Hz - 1.2 kHz), so the compressor's gain moves
+    voxatl::ChainParams comp = still;
+    comp.mbOn = true;
+    comp.bands[2].ratio = 6.0f;
+    comp.bands[2].atk = 2.0f;
+    comp.bands[2].rel = 40.0f;
+    voxatl::VoiceChain thresholdSwept;
+    thresholdSwept.prepare(rate, block);
+    thresholdSwept.setParams(comp);
+    const auto thrSwept = renderWith(thresholdSwept, rate, block, seconds, comp,
+        [sweepHz](voxatl::ChainParams& q, double t) {
+            q.bands[2].thr = float(-30.0 + 20.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
+        }, tone, 0.25);
+
+    const auto heldImage = sidebandImageDb(held.l, analysisAt, rate, tone, blockHz);
+    const auto gainImage = sidebandImageDb(swept.l, analysisAt, rate, tone, blockHz);
+    const auto thrImage = sidebandImageDb(thrSwept.l, analysisAt, rate, tone, blockHz);
+
+    std::printf("      zipper at %s: block-rate image held %.1f dB, gain swept %.1f dB, "
+                "threshold swept %.1f dB below the tone\n",
+                hz.c_str(), heldImage, gainImage, thrImage);
+
+    check(allFinite(swept.l) && allFinite(thrSwept.l),
+          hz + ": the swept runs stay finite");
+    check(heldImage < -90.0,
+          hz + ": a held control leaves nothing at the block rate ("
+              + std::to_string(heldImage) + " dB)");
+
+    // The bound is measured against this same band with the smoothing off: the
+    // staircase of these two sweeps puts its image at -25.9 dB (trim) and
+    // -23.6 dB (threshold) when every constant is applied as a step, and at
+    // -39.8 and -37.5 with the 8 ms one-pole. -32 dB is 6 dB under the
+    // unsmoothed figures and 5-8 dB over the smoothed ones, and 4 ms of
+    // smoothing still clears it (-34.2 and -33.2), so this asks for the
+    // mechanism rather than for one particular time constant.
+    check(gainImage < -32.0,
+          hz + ": sweeping the trim holds its block-rate image 32 dB under the tone ("
+              + std::to_string(gainImage) + " dB)");
+    check(thrImage < -32.0,
+          hz + ": sweeping the threshold holds its block-rate image 32 dB under the tone ("
+              + std::to_string(thrImage) + " dB)");
+}
+
+/* The alias test's drive: a tone in the top band with a 0.1 ms attack, so the
+   envelope follows the tone's own rectification and the gain modulation at twice
+   the tone is what runs past Nyquist at 1x. Named so the control below is
+   literally the same drive with the split switched out. */
+voxatl::ChainParams aliasDrive(int factor) {
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = false;
+    p.formantOn = false;
+    p.deessOn = false;
+    p.limiter = false;
+    p.oversample = factor;
+    p.inGain = 0.0f;
+    p.outGain = 0.0f;
+    p.mix = 100.0f;
+    for (auto& b : p.bands) {
+        b.on = true;
+        b.makeup = 0.0f;
+        b.thr = 0.0f;        // quiet bands: no compression, no distortion
+        b.ratio = 8.0f;
+        b.atk = 0.1f;
+        b.rel = 20.0f;
+    }
+    // the tone falls in band 6 (>9 kHz), so only that band works on it, and
+    // a 0.1 ms attack lets its envelope follow the tone's own rectification —
+    // gain modulation at twice the tone, whose products are the energy that
+    // runs past Nyquist at 1x and folds back
+    p.bands[5].thr = -30.0f;
+    return p;
+}
+
+/* 10 kHz at high drive, so the compressor's own harmonics run past Nyquist and
+   fold back. The tone keeps the same place relative to Nyquist at every rate
+   (10 kHz at 48 kHz); a fixed 10 kHz tone would have no harmonics left to fold
+   at 192 kHz, and its three factors would be three measurements of nothing.
+   Nothing of ours is up there to help but the halfband pair around the
+   multiband, so the alias floor of each factor is the measurement: the tone's
+   harmonics are excluded and everything else is aliasing. The one band that
+   figure does not cover — under kSplatterFloorHz, where the driven band's
+   own envelope products land at the low rates — is read on the same render
+   and bounded separately: with 1x at the host rate the envelope runs at
+   44.1 to 96 kHz, and that is where the residue is largest (about 78 dB
+   under the tone). */
+void checkAliasFloor(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    const double tone = rate * (10000.0 / 48000.0);
+    const int analysisAt = int(rate * 1.5);
+    const double lowest = kSplatterFloorHz;
+    const int factors[3] = {1, 2, 4};
+    Splatter floors[3];
+    double residue[3];
+    for (int i = 0; i < 3; ++i) {
+        const voxatl::ChainParams p = aliasDrive(factors[i]);
+        voxatl::VoiceChain chain;
+        chain.prepare(rate, block);
+        chain.setParams(p);
+        const auto y = renderWith(chain, rate, block, 2.5, p, {}, tone, 0.25);
+        // above 1 kHz: the carrier's own low-frequency pumping is not what this
+        // measures, and alias images fold down from above Nyquist
+        floors[(size_t) i] = measureSplatter(y.l, analysisAt, rate, tone, 60.0, lowest);
+        residue[(size_t) i] = lowResidueDb(y.l, analysisAt, rate, tone);
+        std::printf("      %dx at %s: tone %.0f Hz at %.1f dBFS, peak %.2f, alias floor %.1f dB "
+                    "below it, residue %.1f dB under 5 kHz, loudest at %.0f Hz\n",
+                    factors[i], hz.c_str(), tone, floors[(size_t) i].carrierDb,
+                    peakOf(y.l, analysisAt), floors[(size_t) i].otherDb,
+                    residue[(size_t) i], floors[(size_t) i].loudestHz);
+        // VoiceChain clamps its output at full scale (VoiceChain.cpp:340), and a
+        // clipped tone has its own folded harmonics: a run that hit that clamp
+        // would be measuring the clamp, not the oversampling
+        check(peakOf(y.l, analysisAt) < 0.99,
+              hz + ": " + std::to_string(factors[i]) + "x stays below the output clamp");
+    }
+
+    // The control: the same drive with the multiband out of the path. Nothing in
+    // the chain can produce energy above Nyquist then, and nothing under 5 kHz
+    // either, so a reading that found some would be measuring the window rather
+    // than the compressor.
+    {
+        voxatl::ChainParams p = aliasDrive(1);
+        p.mbOn = false;
+        voxatl::VoiceChain chain;
+        chain.prepare(rate, block);
+        chain.setParams(p);
+        const auto y = renderWith(chain, rate, block, 2.5, p, {}, tone, 0.25);
+        const auto control = measureSplatter(y.l, analysisAt, rate, tone, 60.0, lowest);
+        const double controlResidue = lowResidueDb(y.l, analysisAt, rate, tone);
+        std::printf("      no split at %s: %.1f dB below the tone, %.1f dB under 5 kHz, "
+                    "tone at %.1f dBFS\n",
+                    hz.c_str(), control.otherDb, controlResidue, control.carrierDb);
+        for (const auto& peak : loudestBins(y.l, analysisAt, rate, tone, 60.0, lowest, 4))
+            std::printf("        loudest at %.0f Hz: %.1f dBFS\n", peak.second,
+                        20.0 * std::log10(std::max(peak.first, 1e-30)));
+        check(control.otherDb < -95.0,
+              hz + ": with nothing driven the chain adds no splatter of its own ("
+                  + std::to_string(control.otherDb) + " dB)");
+        check(controlResidue < -110.0,
+              hz + ": with the split out of the path nothing sits under the alias floor ("
+                  + std::to_string(controlResidue) + " dB)");
+    }
+
+    // the drive has to be producing aliases before comparing them, or the three
+    // numbers below would be three measurements of nothing
+    check(floors[0].otherDb > -110.0,
+          hz + ": 1x driven this hard produces aliases to compare ("
+              + std::to_string(floors[0].otherDb) + " dB below the tone)");
+    check(floors[1].otherDb < floors[0].otherDb,
+          hz + ": 2x lowers the alias floor below 1x (" + std::to_string(floors[1].otherDb)
+              + " vs " + std::to_string(floors[0].otherDb) + " dB)");
+    check(floors[2].otherDb < floors[1].otherDb,
+          hz + ": and 4x lowers it below 2x (" + std::to_string(floors[2].otherDb)
+              + " vs " + std::to_string(floors[1].otherDb) + " dB)");
+    check(floors[2].otherDb < floors[0].otherDb - 12.0,
+          hz + ": 4x is at least 12 dB cleaner than 1x ("
+              + std::to_string(floors[0].otherDb - floors[2].otherDb) + " dB)");
+
+    // The band the alias floor steps over: where the driven band's envelope
+    // products land. Freezing that gain (band 6's threshold at 0 dB, so the
+    // split is linear again) moves the band from -80.4 to -123.4 dB at
+    // 44.1 kHz and from -80.9 to -120.8 at 48 (-78.0 to -127.6 at 96), so
+    // what the drive puts there is the envelope's, not the crossover's. At
+    // 176.4 and 192 kHz the two agree to a tenth of a dB (-127.1, -127.6):
+    // the products sit at 7.35 and 8 kHz, above the floor, and the band is
+    // only float noise. It is bounded anyway so a split that starts leaking
+    // cannot pass as a clean alias floor; the worst factor is the figure,
+    // each is printed above, and the control is the floor it is read
+    // against. Measured: -78.0 dB at 96 kHz / 1x (-80.4 at 44.1, -80.9 at
+    // 48, -78.9 at 88.2), -127.1 and -127.6 at 176.4 and 192 kHz / 1x, and
+    // -97 to -137 at the higher factors. -70 dB sits 8 dB above the worst,
+    // so a regression has to be real to fail this and a few dB of float
+    // noise does not.
+    const double worstResidue = std::max({residue[0], residue[1], residue[2]});
+    check(worstResidue < -70.0,
+          hz + ": the band under the alias floor stays 70 dB under the tone ("
+              + std::to_string(worstResidue) + " dB)");
+}
+
+/* The formant stage re-reads the spectral envelope at f / 2^(semis/12), so a
+   source with a shaped envelope comes out with that shape moved: +12 semitones
+   doubles every formant, -12 halves it. The frame is 1024 points below 88.2 kHz
+   and 2048 above, so this is one of the things a 48 kHz-only suite cannot see. */
+void checkFormantSpectrum(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = false;      // the shifter would move the harmonics as well
+    p.formantOn = true;
+    p.deessOn = false;
+    p.mbOn = false;
+    p.limiter = false;
+    p.oversample = 1;
+    p.mix = 100.0f;
+
+    const double seconds = 2.5;
+    const int analysisAt = int(rate * 1.5);
+    const float semis[3] = {0.0f, 12.0f, -12.0f}; // neutral, up, down
+    double centroid[3] = {0.0, 0.0, 0.0};
+    bool finite = true;
+    for (int i = 0; i < 3; ++i) {
+        voxatl::ChainParams q = p;
+        q.formantSemis = semis[i];
+        voxatl::VoiceChain chain;
+        chain.prepare(rate, block);
+        chain.setParams(q);
+        Signal s = formantVoice(rate, seconds);
+        run(chain, s, block);
+        centroid[i] = spectralCentroid(s.l, analysisAt, rate, 300.0, 6000.0);
+        finite = finite && allFinite(s.l) && peakOf(s.l, analysisAt) > 1e-3;
+    }
+
+    std::printf("      formant at %s: centroid neutral %.0f Hz, +12 st %.0f Hz, "
+                "-12 st %.0f Hz\n",
+                hz.c_str(), centroid[0], centroid[1], centroid[2]);
+    check(finite, hz + ": the formant sweeps stay finite and audible");
+    check(centroid[1] > centroid[0] * 1.15,
+          hz + ": +12 semitones moves the formant envelope up ("
+              + std::to_string(centroid[0]) + " -> " + std::to_string(centroid[1]) + " Hz)");
+    check(centroid[2] < centroid[0] * 0.85,
+          hz + ": -12 semitones moves it down ("
+              + std::to_string(centroid[0]) + " -> " + std::to_string(centroid[2]) + " Hz)");
+    check(centroid[1] > centroid[2] * 2.0,
+          hz + ": the two shifts sit more than an octave apart ("
+              + std::to_string(centroid[1] / std::max(1.0, centroid[2])) + "x)");
+}
+
+/* The stage's other job, and the one the run above cannot ask: the shifter moves
+   the harmonics, so it also drags the envelope with them, and KEEP has to put
+   the envelope back where the voice put it. The comb is 122 Hz, and in C penta
+   major the next note is C3, 121 cents up, so the tuner really moves the note by
+   a semitone and the shifter would carry the 1.5 kHz resonance up by the same
+   1.072x if nothing cancelled it. So the envelope's displacement is measured
+   twice, on the same pitched render with KEEP on and with it off, against the
+   source's envelope; the output's own f0 is detected from the render, so "the
+   pitch moved" is a measurement and not an assumption. The resonance is 600 Hz
+   half-wide here rather than the vowel's 900: a 7 % move of a broader hump is
+   hard to read on a comb that only samples it every 130 Hz. */
+void checkFormantPreservation(double rate, int block) {
+    const std::string hz = std::to_string(int(rate)) + " Hz";
+    const double source = 122.0;
+    const double target = 130.81; // C3, the penta-major note the tuner picks
+
+    voxatl::ChainParams p = baseParams();
+    p.pitchOn = true;
+    p.key = 0; // C
+    p.scale = voxatl::Scale::pentaMajor;
+    p.strength = 1.0f;
+    p.retuneMs = 12.0f;
+    p.deessOn = false;
+    p.mbOn = false;
+    p.limiter = false;
+    p.oversample = 1;
+    p.mix = 100.0f;
+
+    const double seconds = 2.5;
+    const int analysisAt = int(rate * 1.5);
+    const double inF0 = rate / std::round(rate / source); // the period formantVoice tiles
+    const Signal in = formantVoice(rate, seconds, source, 600.0);
+    double scale[2] = {0.0, 0.0}; // 0 = KEEP on, 1 = off
+    double outF0[2] = {0.0, 0.0};
+    bool finite = true;
+    for (int i = 0; i < 2; ++i) {
+        voxatl::ChainParams q = p;
+        q.formantOn = i == 0;
+        voxatl::VoiceChain chain;
+        chain.prepare(rate, block);
+        chain.setParams(q);
+        Signal s = formantVoice(rate, seconds, source, 600.0);
+        run(chain, s, block);
+        voxatl::PitchDetector probe(rate);
+        voxatl::PitchResult res {};
+        for (int n = analysisAt; n < int(s.l.size()); ++n) {
+            probe.push(s.l[(size_t) n]);
+            if ((n - analysisAt) % 128 == 0) res = probe.analyse();
+        }
+        outF0[i] = double(res.f0);
+        scale[i] = envelopeScale(in.l, analysisAt, rate, inF0, s.l, analysisAt, outF0[i]);
+        finite = finite && allFinite(s.l) && peakOf(s.l, analysisAt) > 1e-3;
+    }
+
+    const double movedCents = 1200.0 * std::log2(std::max(1.0, outF0[0]) / inF0);
+    std::printf("      formant preservation at %s: %.0f Hz in, %.0f Hz out (%.0f cents), "
+                "envelope scale keep %.3f, off %.3f\n",
+                hz.c_str(), inF0, outF0[0], movedCents, scale[0], scale[1]);
+    check(finite, hz + ": the pitched formant runs stay finite and audible");
+    check(movedCents > 80.0,
+          hz + ": the shifter really moves the note (" + std::to_string(int(movedCents))
+              + " cents, " + std::to_string(int(inF0)) + " -> " + std::to_string(int(outF0[0]))
+              + " Hz)");
+    check(std::fabs(outF0[0] - target) / target < 0.02,
+          hz + ": and lands on the scale's C3 (" + std::to_string(outF0[0]) + " Hz)");
+    check(std::fabs(scale[0] - 1.0) < 0.03,
+          hz + ": KEEP leaves the formants where the voice put them (envelope scale "
+              + std::to_string(scale[0]) + ")");
+    check(scale[1] > 1.04 && scale[1] > scale[0] + 0.03,
+          hz + ": without KEEP the shifter carries them with the pitch ("
+              + std::to_string(scale[0]) + " -> " + std::to_string(scale[1])
+              + ", the pitch moves by " + std::to_string(outF0[0] / inF0) + "x)");
+}
+
 int main() {
     // This test links no JUCE, so there is no GUI layer to start and no window
     // server to reach: a desk and a build machine run it identically. It says so in
@@ -402,16 +971,16 @@ int main() {
 
 
     // ---- the rates and block sizes a host hands over -------------------------
-    // Every check above runs at 48 kHz in 512-frame blocks. A host hands over what
-    // its interface and its buffer setting say: 44.1 through 192 kHz, and blocks
-    // from a single frame to a thousand. The grain, the hop, the crossovers and
-    // every envelope time are derived from the rate, so arithmetic that is wrong
-    // there is invisible at 48 kHz — and a one-frame block is the case where
-    // anything that assumes "at least a grain" of input shows up.
+    // The stage checks above ask every rate but keep the block at 512 frames.
+    // This one varies the block at each rate: a host hands over what its
+    // interface and its buffer setting say: 44.1 through 192 kHz, and blocks
+    // from a single frame to a thousand. The grain, the hop, the crossovers and every envelope time are
+    // derived from the rate, so arithmetic that is wrong there is invisible at
+    // 48 kHz — and a one-frame block is the case where anything that assumes
+    // "at least a grain" of input shows up.
     {
-        const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
         const int strides[] = {1, 2, 3, 7, 16, 64, 128, 256, 512, 1024};
-        for (double rate : rates) {
+        for (double rate : kHostRates) {
             voxatl::ChainParams p = baseParams();
             double worstF0 = 0.0, quietest = 1.0;
             int rough = 0, silent = 0, staleLatency = 0, firstBad = 0;
@@ -506,87 +1075,11 @@ int main() {
                   + std::to_string(int(std::lround(chain.latencySamples()))) + " samples)");
     }
 
-    // ---- de-esser bites on sibilance ----------------------------------------
-    {
-        voxatl::VoiceChain chain;
-        voxatl::ChainParams p = baseParams();
-        p.pitchOn = false;
-        p.formantOn = false;
-        p.mbOn = false;
-        p.oversample = 1;
-        p.deessOn = true;
-        p.deessFreq = 6500.0f;
-        p.deessThr = -40.0f;
-        p.deessRange = 12.0f;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-
-        Signal s = sine(sr, 1.0, 7500.0, 0.5);
-        run(chain, s, block);
-        const auto t = chain.telemetry();
-        check(t.deessGr > 1.0f, "de-esser reduces 7.5 kHz above threshold (gr "
-                                    + std::to_string(t.deessGr) + " dB)");
-        check(t.biteHz > 6000.0f, "sibilance readout lands in the bite band ("
-                                      + std::to_string(t.biteHz) + " Hz)");
-    }
-
-    // ---- limiter holds the ceiling ------------------------------------------
-    {
-        voxatl::VoiceChain chain;
-        voxatl::ChainParams p = baseParams();
-        p.pitchOn = false;
-        p.formantOn = false;
-        p.mbOn = false;
-        p.oversample = 1;
-        p.inGain = 12.0f;
-        p.limiter = true;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-
-        Signal s = sine(sr, 0.5, 220.0, 0.9);
-        run(chain, s, block);
-        const double pk = peakOf(s.l, int(s.l.size()) / 2);
-        // the ceiling is 0.891; the 0.0007 upward release drift lets a sample
-        // through at up to ~1% above it before the hard clamp, as in the JS
-        check(pk <= 0.9, "limiter holds its 0.891 ceiling within 1% at +12 dB input (peak "
-                             + std::to_string(pk) + ")");
-        check(chain.telemetry().limGr < -1.0f, "limiter reports gain reduction ("
-                                               + std::to_string(chain.telemetry().limGr) + " dB)");
-    }
-
-    // ---- the six bands are each fed by the five-way split -------------------
-    {
-        voxatl::ChainParams p = baseParams();
-        p.pitchOn = false;
-        p.formantOn = false;
-        p.deessOn = false;
-        p.oversample = 1;
-        p.bands[0].thr = -40.0f;
-        p.bands[0].ratio = 4.0f;
-        p.bands[5].thr = -40.0f;
-        p.bands[5].ratio = 4.0f;
-
-        voxatl::VoiceChain chain;
-        chain.prepare(sr, block);
-        chain.setParams(p);
-        Signal low = sine(sr, 1.0, 60.0, 0.4);
-        run(chain, low, block);
-        auto t = chain.telemetry();
-        check(t.gr[0] > 1.0f, "band 1 (below 80 Hz) compresses a loud 60 Hz tone (gr "
-                                  + std::to_string(t.gr[0]) + " dB)");
-        check(t.gr[5] < 0.5f, "the top band is not driven by a 60 Hz tone (gr "
-                                  + std::to_string(t.gr[5]) + " dB)");
-
-        voxatl::VoiceChain hiChain;
-        hiChain.prepare(sr, block);
-        hiChain.setParams(p);
-        Signal high = sine(sr, 1.0, 11000.0, 0.4);
-        run(hiChain, high, block);
-        t = hiChain.telemetry();
-        check(t.gr[5] > 1.0f, "band 6 (above 9 kHz) compresses an 11 kHz tone (gr "
-                                  + std::to_string(t.gr[5]) + " dB)");
-        check(t.gr[0] < 0.5f, "band 1 is not driven by an 11 kHz tone (gr "
-                                  + std::to_string(t.gr[0]) + " dB)");
+    // ---- de-esser, limiter and multiband at every host rate -----------------
+    for (double rate : kHostRates) {
+        checkDeEsser(rate, block);
+        checkLimiter(rate, block);
+        checkMultiband(rate, block);
     }
 
     // ---- silence and denormals ----------------------------------------------
@@ -614,179 +1107,16 @@ int main() {
         check(allFinite(s.r) && peakOf(s.r) < 1e-6, "a silent right channel stays silent");
     }
 
-    // ---- how cleanly a control moves: zipper noise ---------------------------
-    // A host writes a parameter once per block, so a swept control reaches the
-    // chain as a staircase. A 1 kHz tone whose trim or threshold is swept must
-    // come out as that tone and the sweep's own sidebands, and nothing at the
-    // rate the steps arrive at: a chain that applies each step as a step puts an
-    // image of the staircase one block rate either side of the tone.
-    {
-        const double tone = 1000.0;
-        const double sweepHz = 7.0;
-        const int analysisAt = int(sr * 1.5);
-        const double seconds = 2.5;
-        const double blockHz = sr / double(block);
+    // ---- how cleanly a control moves, at every host rate ---------------------
+    for (double rate : kHostRates) checkZipper(rate, block);
 
-        voxatl::ChainParams still = baseParams();
-        still.pitchOn = false;
-        still.formantOn = false;
-        still.deessOn = false;
-        still.mbOn = false;     // the trim on its own, so nothing else moves
-        still.limiter = false;
-        still.oversample = 2;
-        still.mix = 100.0f;
-
-        voxatl::VoiceChain quiet;
-        quiet.prepare(sr, block);
-        quiet.setParams(still);
-        const auto held = renderWith(quiet, sr, block, seconds, still, {}, tone, 0.25);
-
-        voxatl::VoiceChain gainSwept;
-        gainSwept.prepare(sr, block);
-        gainSwept.setParams(still);
-        const auto swept = renderWith(gainSwept, sr, block, seconds, still,
-            [sweepHz](voxatl::ChainParams& q, double t) {
-                q.inGain = float(6.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
-            }, tone, 0.25);
-
-        // the same tone, with a threshold swept across it: the tone sits inside
-        // band 3's slice (320 Hz - 1.2 kHz), so the compressor's gain moves
-        voxatl::ChainParams comp = still;
-        comp.mbOn = true;
-        comp.bands[2].ratio = 6.0f;
-        comp.bands[2].atk = 2.0f;
-        comp.bands[2].rel = 40.0f;
-        voxatl::VoiceChain thresholdSwept;
-        thresholdSwept.prepare(sr, block);
-        thresholdSwept.setParams(comp);
-        const auto thrSwept = renderWith(thresholdSwept, sr, block, seconds, comp,
-            [sweepHz](voxatl::ChainParams& q, double t) {
-                q.bands[2].thr = float(-30.0 + 20.0 * std::sin(2.0 * voxatl::kPi * sweepHz * t));
-            }, tone, 0.25);
-
-        const auto heldImage = sidebandImageDb(held.l, analysisAt, sr, tone, blockHz);
-        const auto gainImage = sidebandImageDb(swept.l, analysisAt, sr, tone, blockHz);
-        const auto thrImage = sidebandImageDb(thrSwept.l, analysisAt, sr, tone, blockHz);
-
-        std::printf("      zipper: block-rate image held %.1f dB, gain swept %.1f dB, "
-                    "threshold swept %.1f dB below the tone\n",
-                    heldImage, gainImage, thrImage);
-
-        check(allFinite(swept.l) && allFinite(thrSwept.l), "the swept runs stay finite");
-        check(heldImage < -90.0,
-              "a held control leaves nothing at the block rate (" + std::to_string(heldImage) + " dB)");
-
-        // The bound is measured against this same band with the smoothing off:
-        // the staircase of these two sweeps puts its image at -25.9 dB (trim) and
-        // -23.6 dB (threshold) when every constant is applied as a step, and at
-        // -39.8 and -37.5 with the 8 ms one-pole. -32 dB is 6 dB under the
-        // unsmoothed figures and 5-8 dB over the smoothed ones, and 4 ms of
-        // smoothing still clears it (-34.2 and -33.2), so this asks for the
-        // mechanism rather than for one particular time constant.
-        check(gainImage < -32.0,
-              "sweeping the trim holds its block-rate image 32 dB under the tone ("
-                  + std::to_string(gainImage) + " dB)");
-        check(thrImage < -32.0,
-              "sweeping the threshold holds its block-rate image 32 dB under the tone ("
-                  + std::to_string(thrImage) + " dB)");
+    // ---- aliasing and the formant stage's spectral envelope, every rate ------
+    for (double rate : kHostRates) {
+        checkAliasFloor(rate, block);
+        checkFormantSpectrum(rate, block);
+        checkFormantPreservation(rate, block);
     }
 
-    // ---- aliasing: what the oversampling factor is worth ---------------------
-    // 10 kHz at high drive, so the compressor's own harmonics run past Nyquist and
-    // fold back. Nothing of ours is up there to help but the halfband pair around
-    // the multiband, so the alias floor of each factor is the measurement: the
-    // tone's harmonics are excluded and everything else is aliasing.
-    {
-        const double tone = 10000.0;
-        const int analysisAt = int(sr * 1.5);
-        const int factors[3] = {1, 2, 4};
-        Splatter floors[3];
-        for (int i = 0; i < 3; ++i) {
-            voxatl::ChainParams p = baseParams();
-            p.pitchOn = false;
-            p.formantOn = false;
-            p.deessOn = false;
-            p.limiter = false;
-            p.oversample = factors[i];
-            p.inGain = 0.0f;
-            p.outGain = 0.0f;
-            p.mix = 100.0f;
-            for (auto& b : p.bands) {
-                b.on = true;
-                b.makeup = 0.0f;
-                b.thr = 0.0f;        // quiet bands: no compression, no distortion
-                b.ratio = 8.0f;
-                b.atk = 0.1f;
-                b.rel = 20.0f;
-            }
-            // 10 kHz falls in band 6 (>9 kHz), so only that band works on the
-            // tone, and a 0.1 ms attack lets its envelope follow the tone's own
-            // rectification — gain modulation at 20 kHz, whose products are the
-            // energy that runs past Nyquist at 1x and folds back
-            p.bands[5].thr = -30.0f;
-            voxatl::VoiceChain chain;
-            chain.prepare(sr, block);
-            chain.setParams(p);
-            const auto y = renderWith(chain, sr, block, 2.5, p, {}, tone, 0.25);
-            // above 1 kHz: the carrier's own low-frequency pumping is not what
-            // this measures, and alias images fold down from above Nyquist
-            floors[(size_t) i] = measureSplatter(y.l, analysisAt, sr, tone, 60.0, 1000.0);
-            std::printf("      %dx: tone at %.1f dBFS, peak %.2f, alias floor %.1f dB "
-                        "below it, loudest at %.0f Hz\n",
-                        factors[i], floors[(size_t) i].carrierDb, peakOf(y.l, analysisAt),
-                        floors[(size_t) i].otherDb, floors[(size_t) i].loudestHz);
-            // VoiceChain clamps its output at full scale (VoiceChain.cpp:340),
-            // and a clipped tone has its own folded harmonics: a run that hit
-            // that clamp would be measuring the clamp, not the oversampling
-            check(peakOf(y.l, analysisAt) < 0.99,
-                  std::to_string(factors[i]) + "x stays below the output clamp");
-        }
-
-        // The control: the same tone and the same trim with the multiband out of
-        // the path, which leaves nothing in the chain that can produce energy
-        // above Nyquist. If this were not clean, the three numbers above would be
-        // measuring something other than the compressor's aliasing.
-        {
-            voxatl::ChainParams p = baseParams();
-            p.pitchOn = false;
-            p.formantOn = false;
-            p.deessOn = false;
-            p.limiter = false;
-            p.mbOn = false;
-            p.oversample = 1;
-            p.inGain = 0.0f;
-            p.mix = 100.0f;
-            for (auto& b : p.bands) b.thr = 0.0f;
-            voxatl::VoiceChain chain;
-            chain.prepare(sr, block);
-            chain.setParams(p);
-            const auto y = renderWith(chain, sr, block, 2.5, p, {}, tone, 0.25);
-            const auto control = measureSplatter(y.l, analysisAt, sr, tone, 60.0, 1000.0);
-            std::printf("      no compression: %.1f dB below the tone, tone at %.1f dBFS\n",
-                        control.otherDb, control.carrierDb);
-            for (const auto& peak : loudestBins(y.l, analysisAt, sr, tone, 60.0, 1000.0, 4))
-                std::printf("        loudest at %.0f Hz: %.1f dBFS\n", peak.second,
-                            20.0 * std::log10(std::max(peak.first, 1e-30)));
-            check(control.otherDb < -95.0,
-                  "with nothing driven the chain adds no splatter of its own ("
-                      + std::to_string(control.otherDb) + " dB)");
-        }
-
-        // the drive has to be producing aliases before comparing them, or the
-        // three numbers below would be three measurements of nothing
-        check(floors[0].otherDb > -110.0,
-              "1x driven this hard produces aliases to compare ("
-                  + std::to_string(floors[0].otherDb) + " dB below the tone)");
-        check(floors[1].otherDb < floors[0].otherDb,
-              "2x lowers the alias floor below 1x (" + std::to_string(floors[1].otherDb)
-                  + " vs " + std::to_string(floors[0].otherDb) + " dB)");
-        check(floors[2].otherDb < floors[1].otherDb,
-              "and 4x lowers it below 2x (" + std::to_string(floors[2].otherDb)
-                  + " vs " + std::to_string(floors[1].otherDb) + " dB)");
-        check(floors[2].otherDb < floors[0].otherDb - 12.0,
-              "4x is at least 12 dB cleaner than 1x ("
-                  + std::to_string(floors[0].otherDb - floors[2].otherDb) + " dB)");
-    }
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
