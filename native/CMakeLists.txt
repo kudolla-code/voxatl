@@ -170,6 +170,22 @@ add_executable(render_compare Tests/render_compare.cpp Source/dsp/VoiceChain.cpp
 target_include_directories(render_compare PRIVATE Source)
 target_compile_features(render_compare PRIVATE cxx_std_17)
 
+# CPU cost and real-time headroom per rate, oversampling factor and latency
+# mode. The baseline is specific to this machine and build flags, so this is a
+# development guard rather than a target every build runs; `--update` records
+# a new one deliberately.
+add_executable(cpu_bench Tests/cpu_bench.cpp Source/dsp/VoiceChain.cpp)
+target_include_directories(cpu_bench PRIVATE Source)
+target_compile_features(cpu_bench PRIVATE cxx_std_17)
+target_compile_definitions(cpu_bench PRIVATE
+    VOXATL_CPU_BASELINE="${CMAKE_CURRENT_SOURCE_DIR}/Tests/cpu_baseline.txt")
+
+add_custom_target(cpu_bench_guard
+    COMMAND $<TARGET_FILE:cpu_bench>
+    DEPENDS cpu_bench
+    COMMENT "Checking chain CPU cost against Tests/cpu_baseline.txt"
+    VERBATIM)
+
 # The parameter-ID guard. AUv2 keys saved automation by a hash of the parameter
 # ID, so renaming an ID orphans every saved lane for it — this fails the build if
 # an ID that has shipped disappears. Adding one is safe and only reported.
