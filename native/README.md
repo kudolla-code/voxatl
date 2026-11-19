@@ -14,19 +14,18 @@ K-weighted LUFS readout.
 
 ## Build
 
-JUCE is fetched; the app icon is tracked. Prepare both once, from `native/`:
+Prepare what a fresh clone does not have, from `native/`:
 
 ```sh
 bash bootstrap.sh
 ```
 
-That fetches JUCE 8.0.4 at the pinned commit
-`51d11a2be6d5c97ccf12b4e5e827006e19f0555a` into `third_party/JUCE`, and copies
-the tracked `../packaging/icon/` into `../dist/icon/`. Only those two paths are
-generated: a fresh clone has nothing to copy from another working tree. The
-packaging skeleton (`dist/stage`) is likewise assembled by `tools/build-dmg.sh`
-from the tracked `../packaging/stage/`, not required as an input to the native
-build or its tests.
+That puts JUCE 8.0.4 at the pinned commit
+`51d11a2be6d5c97ccf12b4e5e827006e19f0555a` in `third_party/JUCE`, and copies the
+app skeleton and icon from the tracked `packaging/` into `dist/stage/` and
+`dist/icon/`. The icon is drawn by `tools/icon.py` when `packaging/icon/` is
+absent. `tools/build-dmg.sh` runs this script itself; the rest of `dist/` is
+build output.
 
 Then, still in `native/`:
 

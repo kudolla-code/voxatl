@@ -1,91 +1,94 @@
 #!/usr/bin/env bash
-# Prepare the native build inputs a fresh checkout does not generate:
+# Prepare the inputs a fresh checkout does not carry: JUCE 8.0.4 in
+# third_party/JUCE, and the app skeleton and icon in dist/. The rest of dist/
+# is build output.
 #
 #   bash bootstrap.sh
-#
-# * JUCE 8.0.4 (tag and exact commit) into third_party/JUCE, ignored by git.
-#   The tag is fetched, then checked against the commit it must resolve to, so
-#   a moved tag fails instead of silently building another JUCE.
-# * dist/icon/VoxAtl.icns and its .iconset, copied from the tracked
-#   packaging/icon/. dist/ itself stays disposable.
-#
-# dist/stage is seeded from packaging/stage by tools/build-dmg.sh, not here:
-# that skeleton belongs to packaging, and the native build only needs the icon.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
+juce="$here/third_party/JUCE"
+juce_tag="8.0.4"
+juce_commit="51d11a2be6d5c97ccf12b4e5e827006e19f0555a"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-need() {
-    command -v "$1" >/dev/null 2>&1 || die "$1 is needed but is not on PATH"
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is needed but is not on PATH"; }
+
+# Each input is built beside its destination and moved in whole, so a run that
+# fails or is interrupted leaves no half-downloaded JUCE and no half-copied dist.
+juce_tmp=""
+tmp=""
+cleanup() {
+    if [ -n "$juce_tmp" ]; then rm -rf "$juce_tmp"; fi
+    if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
+    return 0
 }
+trap cleanup EXIT
 
 [ "$(uname -s)" = "Darwin" ] || die "this builds macOS plug-ins"
 need git
 
-juce_tag="8.0.4"
-juce_commit="51d11a2be6d5c97ccf12b4e5e827006e19f0555a"
+# The tag and the commit have to agree: a moved tag is refused, not built.
+juce_pinned() {
+    [ -f "$1/CMakeLists.txt" ] &&
+    grep -Fq "project(JUCE VERSION $juce_tag" "$1/CMakeLists.txt" &&
+    { [ ! -d "$1/.git" ] ||
+      [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$juce_commit" ]; }
+}
 
-# ---- JUCE -----------------------------------------------------------------
-juce="$here/third_party/JUCE"
 if [ -f "$juce/CMakeLists.txt" ]; then
-    grep -Fq "project(JUCE VERSION $juce_tag" "$juce/CMakeLists.txt" \
-        || die "$juce exists but is not JUCE $juce_tag; remove it and run this again"
-    if [ -d "$juce/.git" ]; then
-        actual="$(git -C "$juce" rev-parse HEAD 2>/dev/null || true)"
-        [ "$actual" = "$juce_commit" ] \
-            || die "$juce is at ${actual:-an unknown commit}, not the pinned JUCE $juce_tag commit $juce_commit; remove it and run this again"
-    fi
+    juce_pinned "$juce" ||
+        die "$juce is not JUCE $juce_tag at $juce_commit: remove it"
 else
-    printf 'fetching JUCE %s (%s) into %s\n' "$juce_tag" "$juce_commit" "$juce"
+    printf 'fetching JUCE %s (%s)\n' "$juce_tag" "$juce_commit"
     mkdir -p "$here/third_party"
-    tmp="$juce.bootstrap.$$"
-    rm -rf "$tmp"
-    if ! git clone --depth 1 --branch "$juce_tag" https://github.com/juce-framework/JUCE "$tmp"; then
-        rm -rf "$tmp"
-        die "could not clone JUCE $juce_tag"
-    fi
-    actual="$(git -C "$tmp" rev-parse HEAD 2>/dev/null || true)"
-    if [ "$actual" != "$juce_commit" ]; then
-        rm -rf "$tmp"
-        die "JUCE tag $juce_tag resolved to ${actual:-an unknown commit}, not the pinned $juce_commit"
-    fi
-    grep -Fq "project(JUCE VERSION $juce_tag" "$tmp/CMakeLists.txt" \
-        || { rm -rf "$tmp"; die "the fetched JUCE does not declare version $juce_tag"; }
+    juce_tmp="$(mktemp -d "$here/third_party/.juce.XXXXXX")"
+    git clone --depth 1 --branch "$juce_tag" \
+        https://github.com/juce-framework/JUCE "$juce_tmp" \
+        || die "could not clone JUCE $juce_tag"
+    juce_pinned "$juce_tmp" || die "JUCE $juce_tag did not resolve to $juce_commit"
     rm -rf "$juce"
-    mv "$tmp" "$juce"
+    mv "$juce_tmp" "$juce"
+    juce_tmp=""
 fi
 
-# ---- icon -----------------------------------------------------------------
-out="$root/dist/icon"
-tracked="$root/packaging/icon"
-if [ -f "$tracked/VoxAtl.icns" ] && [ -d "$tracked/VoxAtl.iconset" ]; then
-    printf 'copying the tracked icon from %s\n' "$tracked"
-    need rsync
-    mkdir -p "$out"
-    rsync -a --delete "$tracked/" "$out/"
+mkdir -p "$root/dist"
+
+swap_in() { rm -rf "$2"; mv "$1" "$2"; }
+
+# The app skeleton and the icon are tracked under packaging/ and copied whole
+# into dist/, which is disposable. build-dmg.sh runs this script, so an edit to
+# packaging/stage reaches the image instead of being copied over by hand.
+put() { # put <src-dir> <dest-dir> <what>
+    [ -d "$1" ] || die "expected $1 — run this from the repository"
+    printf 'copying the %s from %s\n' "$3" "$1"
+    tmp="$(mktemp -d "$(dirname "$2")/.$(basename "$2").XXXXXX")"
+    cp -R "$1/." "$tmp/"
+    swap_in "$tmp" "$2"
+    tmp=""
+}
+
+icon="$root/packaging/icon"
+if [ -f "$icon/VoxAtl.icns" ] && [ -d "$icon/VoxAtl.iconset" ]; then
+    put "$icon" "$root/dist/icon" "app icon"
 else
-    # A source tree without packaging/ is not expected in this repository, but
-    # regenerating the drawing costs nothing and keeps this script useful for an
-    # isolated copy of the native tree.
-    printf 'packaging/icon is missing; drawing the app icon from %s\n' "$root/tools/icon.py"
+    printf 'drawing the app icon with %s\n' "$root/tools/icon.py"
     need python3
     need iconutil
-    iconset="$out/VoxAtl.iconset"
-    mkdir -p "$out"
-    rm -rf "$iconset"
+    tmp="$(mktemp -d "$root/dist/.icon.XXXXXX")"
+    iconset="$tmp/VoxAtl.iconset"
     mkdir -p "$iconset"
-    python3 "$root/tools/icon.py" "$out/VoxAtl-1024.png" 1024
     for spec in 16:icon_16x16 32:icon_16x16@2x 32:icon_32x32 64:icon_32x32@2x \
-                128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 512:icon_256x256@2x \
-                512:icon_512x512 1024:icon_512x512@2x; do
-        python3 "$root/tools/icon.py" \
-            "$iconset/${spec#*:}.png" "${spec%%:*}"
+                128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 \
+                512:icon_256x256@2x 512:icon_512x512 1024:icon_512x512@2x; do
+        python3 "$root/tools/icon.py" "$iconset/${spec#*:}.png" "${spec%%:*}"
     done
-    tmp_icns="$out/VoxAtl.bootstrap.$$.icns"
-    iconutil -c icns "$iconset" -o "$tmp_icns"
-    mv "$tmp_icns" "$out/VoxAtl.icns"
+    iconutil -c icns "$iconset" -o "$tmp/VoxAtl.icns"
+    swap_in "$tmp" "$root/dist/icon"
+    tmp=""
 fi
 
-printf 'bootstrap: JUCE %s and dist/icon/VoxAtl.icns are ready\n' "$juce_tag"
+put "$root/packaging/stage" "$root/dist/stage" "app skeleton"
+printf 'bootstrap: JUCE %s, the app skeleton and %s are ready\n' \
+    "$juce_tag" "$root/dist/icon/VoxAtl.icns"

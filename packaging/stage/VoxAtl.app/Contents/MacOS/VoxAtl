@@ -1,0 +1,118 @@
+#!/bin/sh
+# VoxAtl launcher.
+#
+# The panel is plain ES modules plus an AudioWorklet, and every browser refuses
+# to load those from file:// — so the app is served from this bundle on the
+# loopback interface and opened there. Loopback is a secure context, so the
+# microphone prompt works without a certificate. Quitting the app stops the
+# server (the trap below), leaving nothing behind.
+#
+# One server per user, not one per double-click: a second launch finds the
+# running one and simply reopens its tab. A second copy would bind another port
+# and open another tab into the same browser, which reads as the app having
+# "started twice" and leaves two servers to quit.
+#
+# The server is Resources/serve.py rather than `python3 -m http.server`, because
+# every response from it carries `Cache-Control: no-store`: the panel ships inside
+# the bundle, and a browser that keeps last launch's stylesheet would show a
+# stylesheet the image no longer has. The packaging step checks that header
+# before the app is signed.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+APP="$HERE/Resources/app"
+PY=/usr/bin/python3
+PORT="${VOXATL_PORT:-}"
+RUN="${TMPDIR:-/tmp}/voxatl-run-$(id -u)"
+RECORD="$APP/BUILD-RECORD.txt"
+
+# --about opens the app's own build record instead of the panel; --record prints
+# it and does not start anything, for a terminal or a script.
+START="index.html"
+RECORD_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --about)  START="about.html" ;;
+    --record) RECORD_ONLY=1 ;;
+  esac
+done
+
+if [ "$RECORD_ONLY" = "1" ]; then
+  if [ -f "$RECORD" ]; then
+    cat "$RECORD"
+  else
+    printf '%s\n' "No build record in this copy: it is written when the app is packaged."
+    exit 1
+  fi
+  exit 0
+fi
+
+alert() {
+  /usr/bin/osascript -e "display alert \"$1\" message \"$2\" as critical" >/dev/null 2>&1
+}
+
+probe() {
+  "$PY" -c "import socket,sys
+s = socket.socket()
+s.settimeout(0.4)
+sys.exit(0 if s.connect_ex(('127.0.0.1', int('$1'))) == 0 else 1)" 2>/dev/null
+}
+
+if [ ! -x "$PY" ]; then
+  alert "VoxAtl needs Python 3" "Install the Command Line Tools (xcode-select --install), then open VoxAtl again."
+  exit 1
+fi
+
+if [ ! -f "$APP/index.html" ]; then
+  alert "VoxAtl is damaged" "The bundled panel is missing. Copy VoxAtl.app out of the disk image again."
+  exit 1
+fi
+
+# an earlier launch still serving: show it rather than start a second one
+if [ -f "$RUN" ]; then
+  OLD=$(head -n 1 "$RUN" 2>/dev/null | tr -dc '0-9')
+  if [ -n "$OLD" ] && probe "$OLD"; then
+    [ "${VOXATL_OPEN:-1}" = "1" ] && /usr/bin/open "http://127.0.0.1:$OLD/$START"
+    exit 0
+  fi
+  rm -f "$RUN"
+fi
+
+if [ -z "$PORT" ]; then
+  PORT=$("$PY" -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()')
+elif probe "$PORT"; then
+  alert "Port $PORT is already in use" "Something else is listening there. Open VoxAtl normally (it picks a free port) or set VOXATL_PORT to another number."
+  exit 1
+fi
+
+"$PY" "$HERE/Resources/serve.py" "$PORT" "$APP" >/dev/null 2>&1 &
+SRV=$!
+printf '%s\n' "$PORT" >"$RUN"
+trap 'kill "$SRV" 2>/dev/null; rm -f "$RUN"' EXIT INT TERM HUP
+
+# wait for the listener rather than sleeping blind, and give up if python dies
+i=0
+up=0
+while [ "$i" -lt 80 ]; do
+  if probe "$PORT"; then
+    up=1
+    break
+  fi
+  kill -0 "$SRV" 2>/dev/null || break
+  i=$((i + 1))
+  sleep 0.1
+done
+
+if [ "$up" != "1" ]; then
+  alert "VoxAtl could not start" "The local server did not come up on port $PORT. Nothing is left running; try opening the app again."
+  exit 1
+fi
+
+[ "${VOXATL_OPEN:-1}" = "1" ] && /usr/bin/open "http://127.0.0.1:$PORT/$START"
+
+wait "$SRV"

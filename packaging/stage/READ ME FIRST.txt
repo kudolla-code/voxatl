@@ -1,0 +1,75 @@
+VoxAtl — first run
+==================
+
+The panel (VoxAtl.app)
+----------------------
+
+1. Drag VoxAtl.app into Applications.
+
+2. The first time, open it with right-click → Open → Open.
+   The app is signed to run on this Mac but it is not notarised by Apple, so a
+   plain double-click is refused if this image was downloaded (Gatekeeper says
+   the developer cannot be verified). Right-click → Open allows it once and
+   macOS remembers.
+
+   If macOS claims the app "is damaged", that is the quarantine flag, not the
+   file. Clear it once and open it again:
+       xattr -dr com.apple.quarantine /Applications/VoxAtl.app
+
+3. VoxAtl opens the panel in your browser. It serves the files on 127.0.0.1,
+   because a browser cannot load the audio modules from a file. Opening the app
+   again while it is running just brings the tab back; quitting the app stops
+   the server.
+
+4. Microphone: press ENGAGE (or Space with nothing focused). Localhost counts
+   as a secure origin, so the prompt appears normally.
+
+
+The plug-ins (AU and VST3)
+--------------------------
+
+This image also carries the native vocal chain, in the Plug-Ins folder:
+
+    Plug-Ins/VoxAtl.component   Audio Unit (Logic, GarageBand, Reaper, …)
+    Plug-Ins/VoxAtl.vst3        VST3 (Live, Studio One, Bitwig, Cubase, …)
+
+They run the same chain and the same 74 parameters as the panel, and a preset
+saved by either works in the other.
+
+1. Double-click "Install Plug-Ins.command" in this image.
+
+   It copies both bundles into your user plug-in folders, compares each copy
+   with the one in the image, clears the download flag from it (a host refuses a
+   bundle that still carries it), restarts the AudioUnit list so a host re-reads
+   it, and runs auval on the AU to prove macOS can load it.
+
+   If macOS will not open the script — it is not notarised either — right-click
+   → Open → Open. Nothing it does needs an administrator password.
+
+   The same two copies by hand, if you would rather:
+
+       VoxAtl.component  →  ~/Library/Audio/Plug-Ins/Components/
+       VoxAtl.vst3       →  ~/Library/Audio/Plug-Ins/VST3/
+
+   Not /Library: the user folders need no password and are where a host looks
+   first, and the app's panel compares those two with its own build.
+
+2. Quit and reopen the DAW, or run its plug-in rescan. The chain appears as
+   "VoxAtl" under the manufacturer "VoxAtl" in both cases.
+
+3. The bundles are ad-hoc signed, which is what macOS needs to load them
+   locally, but they are not notarised. If a host refuses to load one after this
+   image was downloaded, clear the flag:
+
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/VoxAtl.component
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3
+
+4. You can validate the Audio Unit without opening a DAW:
+
+       auval -v aufx Vx01 VxAt
+
+   It should finish with "AU VALIDATION SUCCEEDED".
+
+The plug-in reports 2049 samples of latency at 48 kHz in the NORMAL latency
+mode (LOW and SMOOTH trade latency for pitch-shift smoothness), so most hosts
+will compensate automatically.
