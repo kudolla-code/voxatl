@@ -280,7 +280,62 @@ cmake --build build --target host_test && \
     "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" ../dist/plugins/VoxAtl.vst3
 cmake --build build --target editor_snapshot && \
   ./build/editor_snapshot_artefacts/Release/editor_snapshot /tmp/voxatl-shots
+cmake --build build --target cpu_bench && ./build/cpu_bench
 ```
+
+The golden audio guard renders every factory program at 44.1, 48 and 96 kHz
+through all three oversampling factors, compares the PCM against
+`Tests/golden_audio.txt`, then runs the exact native-versus-Web-Audio render
+comparison over those same programs, rates and factors. Both halves read that
+matrix from `FactoryPresetParams.h` (`kRenderRates`, `kRenderOversampling`,
+`kRenderSeconds`), so a rate added for one is rendered by the other. It needs
+JavaScriptCore's `jsc` shell for the parity half:
+
+```sh
+cmake --build build --target golden_audio_guard
+# after a reviewed sound change, regenerate the native references:
+./build/golden_audio_test --generate
+```
+
+`golden_audio_test` is the sound regression rather than a property test: one
+case per factory program, rate and oversampling factor, with a compact
+fingerprint of the actual stereo PCM in `Tests/golden_audio.txt`. The reference is
+one line per case — `preset|rate|oversampling`, a tab, and the 16-hex
+fingerprint — because the fingerprint already covers every sample: a different
+length, a different level or one changed LSB moves it, so nothing else has to be
+stored or kept in step. A change that keeps the same levels and pitch but changes
+the sound fails it; `--generate` is the deliberate way to accept a reviewed change.
+
+The packaging gate runs both halves, so neither can sit in the tree unused:
+`tools/build-dmg.sh` builds `golden_audio_test` and `render_compare`, stops on a
+moved fingerprint or a parity mismatch, and records the browser half as skipped —
+with the reason — only on a machine with no JavaScriptCore `jsc` shell (the
+comparison script exits 3 for exactly that case). The image's `CHECKS.txt`
+carries the result, and the CI job insists on the golden audio line before it
+calls a run green.
+
+`cpu_bench` is the throughput counterpart to `rt_safety_test`: instead of asking
+whether the callback may run, it asks whether it finishes in time. One stereo
+instance is rendered through the full chain in 512-frame blocks with the
+parameters written once per block, and the wall time is compared with the
+audio's length. It covers all 54 combinations of rate (44.1 to 192 kHz),
+oversampling (1x, 2x, 4x) and latency mode (low, normal, high), and prints the
+share of one core and the number of instances one core could carry:
+
+```sh
+cmake --build build --target cpu_bench && ./build/cpu_bench
+cmake --build build --target cpu_bench_guard   # the same run as a build target
+# after a reviewed change, or on another machine, record a new baseline:
+./build/cpu_bench --update
+```
+
+A normal run compares each printed figure with `Tests/cpu_baseline.txt` and
+fails a configuration more than 25 % below it. The comparison is scaled by a
+small fixed arithmetic workload measured before and after the matrix, because
+the machine's clock moves by about that much between runs — two back-to-back
+runs here differed uniformly by 20 %, which would otherwise read as a
+regression. A change in the chain does not move the calibration and still
+fails. The baseline is specific to the machine and the build flags.
 
 `host_test` is a small host: it loads both bundles through JUCE's AudioUnit and
 VST3 formats (the same path a DAW takes), instantiates them, renders a 440 Hz
@@ -333,8 +388,10 @@ each other, so the two formats really do paint the same editor.
 back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto A4 by the
 tuner, bypass equal to the input delayed by the reported latency (sample for
 sample), de-esser gain reduction and its sibilance readout, the limiter ceiling,
-band and floating-band compression, all three oversampling settings, silence,
-and a silent right channel.
+low-band and top-band compression, all three oversampling settings, silence,
+a silent right channel, a swept control's block-rate image, the alias floor of
+each oversampling factor and the formant stage's moved spectral envelope. The
+stage checks run at 44.1 through 192 kHz, not only at 48.
 
 `preset_test` is the "presets survive" check: it loads a preset in the browser
 panel's saved shape, asserts every host parameter holds that value in the
@@ -607,37 +664,75 @@ the tool takes the logs only:
   reference is `proc` (it shadowed `AudioProcessorEditor::processor`), and two
   dead captures / a deprecated `Font` constructor are gone.
 
-- `build/chain_test`: **102 checks, 0 failures**. Pitch detection on a 440 Hz
+- `build/chain_test`: **268 checks, 0 failures**. Pitch detection on a 440 Hz
   tone, a 455 Hz tone pulled 58 cents onto A4 by the tuner (residual 0.35 cents),
   bypass equal to the input delayed by the reported latency with zero error,
-  de-esser reduction of 12 dB at 7.5 kHz with the sibilance readout inside the
-  bite band, the limiter ceiling under +12 dB input, low-band and floating-band
-  reduction on a 180 Hz tone, all three oversampling settings, silence, and a
-  silent right channel. Pitch and confidence, the formant stage's contribution
-  to latency, the bypass null and each oversampling setting are checked at
-  44.1, 48, 88.2, 96 and 192 kHz — not just at 48 — and every rate and block
-  size a host can hand over is covered: 44.1, 48, 88.2, 96, 176.4 and 192 kHz
-  in blocks of 1, 2, 3, 7, 16, 64, 128, 256, 512 and 1024 frames, each required
-  to stay finite, audible, within 5 % of 440 Hz
-  and reporting its own latency — 1966 samples at 44.1 kHz, 2049 at 48, 3931 at
+  de-esser reduction at 7.5 kHz with the sibilance readout inside the bite
+  band, the limiter ceiling under +12 dB input, low-band and top-band
+  compression at 60 Hz and 11 kHz, all three oversampling settings, silence,
+  and a silent right channel. The de-esser, the limiter, the six bands, the
+  zipper noise and the alias floor are asked at every rate a host can open —
+  44.1, 48, 88.2, 96, 176.4 and 192 kHz — not only at 48, because each of them
+  derives an envelope time, a crossover or a frame from the rate. Pitch and
+  confidence, the formant stage's contribution to latency, the bypass null and
+  each oversampling setting are checked at 44.1, 48, 88.2, 96 and 192 kHz, and
+  every rate and block size a host can hand over is covered: 44.1, 48, 88.2,
+  96, 176.4 and 192 kHz in blocks of 1, 2, 3, 7, 16, 64, 128, 256, 512 and 1024
+  frames, each required to stay finite, audible, within 5 % of 440 Hz and
+  reporting its own latency — 1966 samples at 44.1 kHz, 2049 at 48, 3931 at
   88.2, 4097 at 96 and above, where the shifter's grain is clamped. A chain
-  re-prepared from 44.1 to 96 kHz mid-session, and one prepared twice at the same
-  size and then at a smaller one, are three further checks. Two of the rest ask
-  how cleanly the chain works, not how
-  much it does, and both are spectra — the file carries its own FFT and a
-  Blackman-Harris window because it links no JUCE. A 10 kHz tone is driven into
-  the top band and its alias floor read at each factor: −70.7 dB below the tone
-  at 1x, −74.3 at 2x, −92.9 at 4x, each one below the one before and 4x at least
-  12 dB below 1x. And a 1 kHz tone has its trim and its own band's threshold swept
-  across it once per block; the test reads the image those steps leave one block
-  rate either side of the tone and requires it 32 dB under the tone (−39.8 dB for
-  the trim, −37.5 dB for the threshold). The same sweeps put that image at −25.9
-  and −23.6 dB with every constant applied as a step, which is the failure the
+  re-prepared from 44.1 to 96 kHz mid-session, and one prepared twice at the
+     same size and then at a smaller one, are three further checks.   Five of the rest ask how cleanly the chain works, not how much it does, and
+  all five are spectra — the file carries its own FFT and a Blackman-Harris
+  window because it links no JUCE. A tone at 10 kHz at 48 kHz, held at the same
+  fraction of Nyquist at every rate, is driven into the top band and its alias
+  floor read at each factor: at 48 kHz it is −71.1 dB below the tone at 1x,
+  −74.3 at 2x and −94.5 at 4x, each one below the one before and 4x at least
+  12 dB below 1x; the same ordering and margin hold at each of the six rates.
+  The measurement starts at 5 kHz: below it sit the products the driven
+  band's own envelope throws down, its rectification folded back, which
+  are not alias images of the tone. That band is read on the same render
+  at every rate and held 70 dB under the tone. It is worst where the
+  envelope runs slowest — at 1x the band is at the host rate, and the
+  residue is −78.0 dB at 96 kHz, −80.4 at 44.1, −80.9 at 48 and −78.9 at
+  88.2, with the loudest line at 1.84, 2.0 or 4.0 kHz — and falls as the
+  internal rate rises: −127.1 and −127.6 dB at 176.4 and 192 kHz, where
+  those products sit at 7.35 and 8 kHz, above the floor, and the band
+  holds only float noise. Freezing the gain, by raising band 6's
+  threshold to 0 dB so the split is linear again, moves the 1x figures
+  to −123.4, −120.8 and −127.6 dB at 44.1, 48 and 96 kHz and leaves the
+  high-rate ones unchanged: what the bound covers is the envelope's
+  intermodulation, not the crossover's arithmetic. The control is the
+  same drive with the split out of the path, where the band reads −120.7
+  to −135.7 dB and is required below −110 dB, so the figure is not the
+  window's. DC is left out of both figures, and the render carries none:
+  the DC bin reads −178 to −188 dBFS at 176.4 and 192 kHz. The bound
+  sits 8 dB above the worst reading, so a regression has to be real to
+  fail it.
+  And a 1 kHz tone has its trim and its own band's threshold swept across it
+  once per block; the test reads the image those steps leave one block rate
+  either side of the tone and requires it 32 dB under the tone (−39.8 dB for
+  the trim, −37.5 dB for the threshold at 48 kHz; the tightest rate is 44.1,
+  where they are −38.0 and −35.3). The same sweeps put that image at −25.9 and
+  −23.6 dB with every constant applied as a step, which is the failure the
   bound is for: per-sample smoothing over 8 ms is what takes it down, and 4 ms
   still clears the bound at −34.2 dB, so the test asks for the mechanism rather
   than for the time constant. A control left held is the reference: it sits at
-  −109.7 dB at the block rate, so the figure is the automation and not the
-  measurement.
+  −109.7 dB at the block rate at 48 kHz, so the figure is the automation and
+  not the measurement. The third spectrum runs a 100 Hz harmonic comb with a
+  1.5 kHz formant through the formant stage at 0, +12 and −12 semitones: the
+  spectral centroid moves from 1598 Hz to 3050 and 875 Hz at 48 kHz, and by the
+  same proportion at every rate, including 88.2 kHz and above where the frame
+  doubles to 2048 points. The fourth puts the shifter in the path, since a
+  semitone control the shifter is stopped for says nothing about preservation:
+  a 122 Hz comb in C penta major is pulled 103–121 cents up to C3 by the
+  tuner, and the envelope the shifter carried is fitted as a frequency scale
+  against the source's, sampled at the render's own harmonics. With KEEP on
+  that scale is 0.995–1.017 at the six rates (0.995 at 48 kHz); with KEEP off
+  it is 1.060–1.076 (1.076 at 48 kHz), the pitch's own 1.07x, so the formants
+  stay where the voice put them only when the stage is on. The pitch figure
+  is detected from the render itself, so the shift the test is about is
+  measured too.
 - `build/preset_test_artefacts/Release/preset_test`: **0 failures**. A preset in
   the panel's saved shape loads with all 80 parameters applied (`mask` skipped as
   derived), each value checked in the panel's units, exported back to the panel's
@@ -701,6 +796,14 @@ the tool takes the logs only:
   the packaging run, so a broken harness or a regression fails in a minute rather
   than at the end of a packaging run, and its "what the image records" step
   refuses a record that carries no verdict.
+- `build/cpu_bench`: **54 configurations, 0 failures** against
+  `Tests/cpu_baseline.txt` at a 25 % threshold. The full chain carries 15.9
+  instances per core at 48 kHz / 2x / normal (6.3 % of one core per instance) on
+  the development machine; the slowest configuration is 192 kHz / 4x at 3.2
+  instances per core (31 %). 4x costs 1.5x the 2x load at the same rate and
+  latency, the known price of the oversampled multiband, and 192 kHz / 4x still
+  fits three instances on a core. `rt_safety_test` covers whether the callback
+  may run; this covers whether it finishes inside the block.
 - `host_test --state`: **35 checks, 0 failures** — the round trip a DAW performs
   when it saves and reopens. Both wrappers are driven through
   `getStateInformation` and `setStateInformation`, which nothing else in this
@@ -1135,25 +1238,41 @@ with no imports, so JavaScriptCore's `jsc` shell runs it with three shims
 worklet globals — no browser and no Node needed:
 
     python3 -m cmake --build build --target render_compare
-    native/Tests/render_compare.sh /tmp/vx-render
+    native/Tests/render_compare.sh /tmp/vx-render             # profiles and programs
+    native/Tests/render_compare.sh /tmp/vx-render --presets  # programs only
+    native/Tests/render_compare.sh /tmp/vx-render --profiles # profiles only
 
 `tools/render-web-chain.js` generates a 2 s recording (220 Hz with vibrato,
 three harmonics, a noise floor and fades) and writes it out next to the worklet's
 render; the C++ test reads that same file, so both chains see identical samples
 rather than two attempts at the same waveform. It then processes the recording
 through `VoiceChain` in the worklet's 128-frame render quantum and compares every
-sample, reporting the largest difference, where it is, the RMS difference and how
-many samples exceed 1e-4.
+sample. A case that agrees prints one line with its largest difference; one that
+does not adds the level of both sides, the best alignment and the first mismatched
+samples, so a drift can be read without a second run.
 
-Nine profiles separate the stages, so a mismatch points at one of them rather
-than at "the chain": `bypass` (dry path), `bare` (trims and limiter), `nomb`
-(de-esser only), `nopitch`, `nostrength` (shifter at unity), `nobands`,
-`noformant` and `default`. The suite currently passes all eight:
-bypass is bit-identical, `bare` and `nomb` are within 1.8e-7, and the full chain
-with the panel's defaults lands within **8.5e-5** of the browser render (about
--64 dB against the signal's peak) — float32 rounding, not different maths.
+The suite has two halves. Eight diagnostic profiles at 48 kHz separate the
+stages, so a mismatch points at one of them rather than at "the chain": `bypass`
+(dry path), `bare` (trims and limiter), `nomb` (de-esser only), `nopitch`,
+`nostrength` (shifter at unity), `nobands`, `noformant` and `default`. The
+factory-program matrix is the configuration set the golden audio half
+fingerprints: every program in `FactoryPresets.h`, at 44.1, 48 and 96 kHz,
+through all three oversampling factors, 0.4 s per case. The programs reach the
+browser side as JSON that `render_compare --write-cases` writes from
+`FactoryPresets.h` in the worklet's parameter shape, so the web render of a
+program is that program rather than a second transcription of it. The same call
+prints the matrix one case per line, so the runner iterates the configurations in
+`FactoryPresetParams.h` instead of keeping its own copy of the rates and factors.
+A profile name neither side knows is an error, not a fallback to the defaults: a
+case that quietly compared the panel with itself would pass without testing
+anything.
 
-Written against the port as it stood, the test found four real differences, all
+All eighty cases pass: `bypass` is bit-identical, the stage profiles land within
+1.5e-7, `noformant` and `default` within 8.5e-5, and the worst factory-program
+case (Podcast Warm at 96 kHz) is **1.93e-4** — float32 rounding in the chain's
+filters and shifter, not different maths.
+
+Written against the port as it stood, the test found six real differences, all
 fixed:
 
 - `multiband` was prepared at the base rate while the worklet configures it with
@@ -1169,6 +1288,18 @@ fixed:
   away from the browser's.
 - With that fixed, the remaining 1.5e-4 was the shifter doing in `float` what
   the worklet does in `double`; matching the precision took it to 8.5e-5.
+- The first configuration after `prepare()` glided instead of starting: the
+  shifter slid from the default grain and the gain trims from 0 dB, while the
+  worklet snaps at construction. A program with the high latency mode (Smooth
+  Take) was 431 samples late for its first second. Both now snap until the chain
+  has rendered a sample; a live change still glides.
+- `LR4` crossovers summed in `float`. At the 384 kHz an oversampled 96 kHz host
+  reaches, their 80 Hz band edges sit close enough to 1 that float rounding left
+  the six bands 3.8e-3 short of the input, so the crossover split now runs in
+  `double` as the worklet does; the envelope follower keeps its coefficients and
+  state in `double` for the same reason. The rest of the chain's filters stay in
+  `float`: doing them all in double cost up to 40 % of the real-time headroom at
+  192 kHz.
 
 Two things the test surfaced that are not plug-in bugs: `>> float` stops at the
 first float32 subnormal, which silently truncated a reference file (the comparator
