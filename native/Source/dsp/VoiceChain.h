@@ -85,6 +85,9 @@ private:
 
     // movement detector, so a still control costs no coefficient work
     int cachedLatencyMode {-1};
+    // a latency-mode change before anything has been rendered is a starting
+    // configuration, not a live move: the shifter snaps instead of gliding to it
+    bool hasRendered {false};
     int cachedOversample {0};
     bool cachedFormantOn {true};
 

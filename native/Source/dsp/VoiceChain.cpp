@@ -41,6 +41,7 @@ void VoiceChain::prepare(double sampleRate, int maxBlockSize) {
 
     gainSmooth = float(1.0 - std::exp(-1.0 / (0.008 * sr)));
     gainSnapped = false;
+    hasRendered = false;
 
     prepared = true;
     configureOversampling(current.oversample);
@@ -49,6 +50,7 @@ void VoiceChain::prepare(double sampleRate, int maxBlockSize) {
 }
 
 void VoiceChain::reset() {
+    hasRendered = false;
     detector.reset();
     shifter.reset();
     shifter.snapToTargets();
@@ -139,9 +141,10 @@ void VoiceChain::setParams(const ChainParams& p) {
     inGainT = float(dbToGain(clampd(p.inGain, -24.0, 24.0)));
     outGainT = float(dbToGain(clampd(p.outGain, -24.0, 24.0)));
     mixT = clampf(p.mix / 100.0f, 0.0f, 1.0f);
-    // the first setting after prepare()/reset() is where the chain starts; every
-    // later one is a target the sample loop slides towards (8 ms, as in Multiband)
-    if (!gainSnapped) {
+    // the first setting after prepare()/reset() is where the chain starts, and a
+    // setting made before anything has been rendered is a start too; only later
+    // ones are targets the sample loop slides towards (8 ms, as in Multiband)
+    if (!gainSnapped || !hasRendered) {
         inGainLin = inGainT;
         outGainLin = outGainT;
         mixW = mixT;
@@ -152,7 +155,7 @@ void VoiceChain::setParams(const ChainParams& p) {
     shifter.setGrain(std::round(lat * (sr / 48000.0)));
     latencyOut.store(targetLatency(sr, p.latencyMode, formantActive), std::memory_order_relaxed);
     hop = int(std::round(512.0 * (sr / 48000.0)));
-    if (cachedLatencyMode == -1) shifter.snapToTargets();
+    if (cachedLatencyMode == -1 || !hasRendered) shifter.snapToTargets();
     cachedLatencyMode = p.latencyMode;
 
     telem.oversample = os;
@@ -216,6 +219,7 @@ void VoiceChain::runMultiband(float l, float r) {
 
 void VoiceChain::process(float* left, float* right, int numSamples) {
     if (!prepared) return;
+    if (numSamples > 0) hasRendered = true;
     const ChainParams& p = current;
     const double hopSec = hop / sr;
     const int dryMask = drySize - 1;
