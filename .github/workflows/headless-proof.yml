@@ -253,22 +253,31 @@ jobs:
           if-no-files-found: warn
 
       # A failed run still has evidence worth keeping beyond the log above: the
-      # snapshots a "changed this machine" verdict is made of, and the restore
-      # script written from them. Uploaded only on failure, so a good run ships
-      # only the image.
+      # snapshots a "changed this machine" verdict is made of, the restore script
+      # written from them, and the installer's own report from the clean-install
+      # step. That last one matters most when it is the step that failed: its
+      # FAIL line and the log the script printed are the only account of what the
+      # image's installer did, and scrollback is gone once the job ends. Uploaded
+      # only on failure, so a good run ships only the image.
       #
-      # They live under the runner's Application Support directory, which
-      # upload-artifact cannot name (no `~`, no $HOME in an expression), so they
-      # are copied into the workspace first.
+      # They live outside the workspace — Application Support, and the runner's
+      # temp directory — neither of which upload-artifact can name (no `~`, no
+      # $HOME and no $RUNNER_TEMP in a `path`), so they are copied into the
+      # workspace first.
       - name: keep the proof's record
         if: failure()
         run: |
           set -eu
           record="$HOME/Library/Application Support/VoxAtl/headless-proof"
           rm -rf dist/headless-record
+          mkdir -p dist/headless-record
           if [ -d "$record" ]; then
-            mkdir -p dist/headless-record
             cp -R "$record"/. dist/headless-record/
+          fi
+          # tee created this file even when the script failed before its first
+          # check, so a missing one only means the step never ran at all.
+          if [ -f "$RUNNER_TEMP/clean-install.log" ]; then
+            cp "$RUNNER_TEMP/clean-install.log" dist/headless-record/clean-install.log
           fi
 
       - name: the snapshots and the restore script

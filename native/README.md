@@ -1030,8 +1030,10 @@ The headless proof, and why this Mac cannot show it:
     run prints a summary of the same shape, and neither check lets a green job
     read as one that opened the Audio Unit;
   - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
-    `/tmp/voxatl-headless-packaging.log` on every outcome, and the state
-    snapshots as a second artifact when the job failed. That upload is
+    `/tmp/voxatl-headless-packaging.log` on every outcome, and, when the job
+    failed, a second artifact holding the state snapshots, the restore script and
+    the clean-install log — the installer's own report, kept as a file because a
+    failed step's scrollback is gone once the job ends. That upload is
     `always()`, not `success()`: a run that fails at a gate wrote no image, and
     the log is exactly what explains that. Nothing stale can be
     shipped in its place, because the run starts with no image on disk.
