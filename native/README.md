@@ -53,10 +53,10 @@ below.
 
 ### Pro Tools (AAX)
 
-Pro Tools loads a format of its own, and the SDK for it is proprietary — Avid's
-licence, commercial or GPLv3. The JUCE checkout `bootstrap.sh` pins carries a copy
-(`third_party/JUCE/modules/juce_audio_plugin_client/AAX/SDK`), and JUCE's CMake
-uses that copy without being pointed at it, so the format needs nothing
+Pro Tools loads a format of its own, and its SDK is proprietary — Avid's
+licence, commercial or GPLv3. The JUCE checkout `bootstrap.sh` pins carries a
+copy (`third_party/JUCE/modules/juce_audio_plugin_client/AAX/SDK`), and JUCE's
+CMake uses that copy without being pointed at it, so the format needs nothing
 downloaded. From `native/`:
 
 ```sh
@@ -66,15 +66,35 @@ cmake --build build --target VoxAtl_All -j 8
 
 `VoxAtl.aaxplugin` lands in `build/VoxAtl_artefacts/Release/AAX/`, with the same
 icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` builds
-against another copy of the SDK instead, and juceaide stops with that path in the
-message when the folder is not one.
+against another copy of the SDK instead, and juceaide stops with that path in
+its message when the folder is not one.
 
-The format is off by default, and the disk image and the 10.11 payload stay AU and
-VST3: Pro Tools loads only a PACE-signed AAX, and that signature needs the
-certificate and `wraptool` from Avid's developer programme, so a bundle this build
-can make is not one Pro Tools would open and the image does not pretend to carry
-it. Sign your own copy with `wraptool` and install it under
-`/Library/Application Support/Avid/Audio/Plug-Ins`.
+The format is off by default, and the disk image and the 10.11 payload stay AU
+and VST3: Pro Tools loads only a PACE-signed AAX, so the bundle this build makes
+is not one Pro Tools would open and the image does not pretend to carry it.
+
+`tools/sign-aax.sh` is the signing step rather than a paragraph to assemble
+commands from. It signs the built bundle in place against the wrap configuration
+PACE Central keeps for the plug-in, then has wraptool verify the result and
+codesign name the identity it asked for:
+
+```sh
+PACE_ACCOUNT=<ilok account> PACE_PASSWORD=<its password> \
+PACE_WCGUID=<wrap configuration GUID> \
+PACE_SIGNID="Developer ID Application: Name (TEAMID)" \
+    bash tools/sign-aax.sh
+```
+
+It signs `build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin` unless another
+bundle is named; `WRAPTOOL=<path>` points at a copy of the tool that is not
+where PACE's install puts it, and `WRAPTOOL_FLAGS` carries extra arguments for
+accounts that need them, such as `--dsig1-compat off`. A missing tool, a missing
+variable, a signature wraptool cannot make, or one codesign does not name end
+the run non-zero with a line saying which of those it was — and the ad-hoc
+signature the build leaves is never reported as a signed bundle. A cloud iLok
+needs `iloktool cloud --open` around the run; a plugged-in one does not. Pro
+Tools reads the bundle from `/Library/Application Support/Avid/Audio/Plug-Ins`,
+and the next `VoxAtl_AAX` build replaces the signature with the ad-hoc one.
 
 This is the native AAX target over the same DSP code as the other two formats;
 AAX DSP is not built.
