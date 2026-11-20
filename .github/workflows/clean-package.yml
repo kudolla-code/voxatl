@@ -1,0 +1,114 @@
+name: clean-checkout packaging
+
+# HEAD must be packageable from a bare checkout. build-dmg.sh once required a
+# dist/stage someone had seeded by hand and packaging/icon next to it, so a fresh
+# clone could not package at all — and the counts gate sat behind a build that
+# never ran. This job starts from a checkout with no dist/, no build tree and no
+# fetched JUCE, runs the counts gate, then the packaging run itself, so a change
+# that reintroduces a hand-prepared input fails on the commit that made it rather
+# than in somebody's clean clone later.
+#
+# It packages with --no-install. A hosted runner has no console session for auval
+# to read an installed Audio Unit from, and writing into /Applications would test
+# the runner's permissions as much as this tree; the image is still fetched,
+# drawn, built, staged, signed and checked, and the record names the checks the
+# flag skipped. The installed-AU path belongs to the self-hosted headless proof.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/clean-package.yml"
+      - "packaging/**"
+      - "native/**"
+      - "tools/**"
+      - "index.html"
+      - "README.md"
+      - ".gitignore"
+  workflow_dispatch:
+
+concurrency:
+  group: clean-package
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # "Clean" is the claim this job exists to check, so it is stated first: no
+      # seeded stage, no build tree, no fetched JUCE, nothing modified. A checkout
+      # that already carries one of these would let the job pass without proving
+      # anything.
+      - name: the checkout is bare
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the checkout is not clean"
+            git status --porcelain
+            exit 1
+          fi
+          for path in dist native/build native/third_party/JUCE; do
+            if [ -e "$path" ]; then
+              echo "::error::$path is present in a fresh checkout, so this run would not prove packaging from nothing"
+              exit 1
+            fi
+          done
+          echo "no dist/, no build tree, no JUCE, no modified files"
+
+      # The scripts run CMake as `python3 -m cmake`, so the module has to be in
+      # the interpreter the scripts call. A venv keeps that out of the runner's
+      # system Python (which refuses --user installs on recent images).
+      - name: the tools the run needs
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/pkg"
+          "$RUNNER_TEMP/pkg/bin/python3" -m pip install --quiet --upgrade pip cmake
+          echo "$RUNNER_TEMP/pkg/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pkg/bin/python3" -m cmake --version
+          xcode-select -p
+          codesign --version
+          command -v hdiutil rsync shasum
+
+      # The gate's own tests, before the build they sit behind: they cost a
+      # second and fail on the sentence that moved.
+      - name: the README counts gate
+        run: python3 native/Tools/test_readme_counts.py
+
+      # One command, as the README says. It fetches the pinned JUCE, draws the
+      # icon, materialises the app skeleton, builds, checks and writes the image,
+      # and stops with its own message on the first thing it cannot do.
+      - name: package from the clean checkout
+        run: bash tools/build-dmg.sh --no-install
+
+      - name: the run made an image
+        run: |
+          set -euo pipefail
+          test -s dist/VoxAtl.dmg
+          ls -l dist/VoxAtl.dmg
+          shasum -a 256 dist/VoxAtl.dmg
+
+      # Which checks the flag skipped, so a green job is not read as having taken
+      # them. The record is small enough to keep whatever the verdict was.
+      - name: what the record says it met
+        if: always()
+        run: |
+          if [ -f dist/stage/CHECKS.txt ]; then
+            sed -n '1,16p' dist/stage/CHECKS.txt
+          else
+            echo "no dist/stage/CHECKS.txt: the run stopped before it wrote one"
+          fi
+
+      - name: the record, when the run failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-package-record
+          path: |
+            dist/stage/CHECKS.txt
+            dist/stage/CHECKS-NOT-RUN.txt
+          if-no-files-found: warn
