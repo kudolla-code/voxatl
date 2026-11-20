@@ -897,6 +897,19 @@ the tool takes the logs only:
   `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
   — so a reader could have typed the rounded `-24 dB` back into a knob holding
   `-23.9`. Both builders and the band-face builder now pass `true`.
+- `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
+  of it. Run it by hand after a packaging run, ideally on a Mac that has never had
+  VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
+  the folder beside it, and requires what landed to be the image's bundles byte
+  for byte, signed, unquarantined, validated by `auval` and loaded by
+  `host_test` — then removes them and requires the AU to stop validating and the
+  VST3 to stop loading. Anything already installed is kept aside and put back
+  however the script ends, so it is also safe on a Mac that plays them. It needs
+  `build/host_test_artefacts/Release/host_test` and a login session for the AU
+  half; without one that half is recorded as skipped and the VST3 half still runs.
+  It is not part of the packaging gate: that installs the bundles it just built,
+  and an image's installer being right on a machine that never had the plug-ins is
+  a check for a clean Mac, not for every run.
 - A direct AudioToolbox probe (throwaway, not in the tree) confirmed the AU
   accepts `AudioUnitSetParameter` with `noErr` and reads the value back, which is
   what `auval` passing implies.
