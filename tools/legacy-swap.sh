@@ -16,7 +16,7 @@
 #       it fails, so the exit trap tries again rather than leaving the Intel build
 #       on the Mac with nothing pending.
 #
-#   legacy_swap_traps [<command to run after the restore>]
+#   legacy_swap_traps <command to run after the restore>
 #       Run the restore from EXIT. INT and TERM are turned into an exit — 130 and
 #       143, the codes a shell reports for them — because a signal does not run an
 #       EXIT trap by itself, so a Ctrl-C would skip the restore entirely.
@@ -52,15 +52,11 @@ legacy_swap_restore() {
     return 0
 }
 
-legacy_swap_traps() { # legacy_swap_traps [<command after the restore>]
+legacy_swap_traps() { # legacy_swap_traps <command after the restore>
     # `|| true`: the restore has already said what went wrong, and a script running
     # under set -e must still reach the command after it — build-dmg.sh's workdir
     # is removed there — rather than leave it behind on the way out.
-    if [ -n "${1:-}" ]; then
-        trap "legacy_swap_restore || true; $1" EXIT
-    else
-        trap 'legacy_swap_restore || true' EXIT
-    fi
+    trap "legacy_swap_restore || true; $1" EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 }

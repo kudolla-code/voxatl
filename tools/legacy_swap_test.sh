@@ -193,18 +193,16 @@ cancelled() { # cancelled <signal> <expected exit status>
     expect "the restore ran as one install pass after $1" 2 \
            "$(grep -c '  installed ' "$box/restore.log" 2>/dev/null || echo 0)"
     contains "the restore installed from the shipped folder after $1" "$box/shipped" "$box/restore.log"
-    if cmp -s "$box/shipped/VoxAtl.component/Contents/MacOS/VoxAtl" \
-              "$box/home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl"; then
-        ok "the AU restored after $1 is the shipped file, byte for byte"
-    else
-        fail "the AU restored after $1 is not the shipped file"
-    fi
-    if cmp -s "$box/shipped/VoxAtl.vst3/Contents/MacOS/VoxAtl" \
-              "$box/home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl"; then
-        ok "the VST3 restored after $1 is the shipped file, byte for byte"
-    else
-        fail "the VST3 restored after $1 is not the shipped file"
-    fi
+    # The log says the installer ran over the shipped folder; this says what it
+    # left behind, which is the guarantee the trap exists for.
+    for bundle in Components/VoxAtl.component VST3/VoxAtl.vst3; do
+        if cmp -s "$box/shipped/${bundle#*/}/Contents/MacOS/VoxAtl" \
+                  "$box/home/Library/Audio/Plug-Ins/$bundle/Contents/MacOS/VoxAtl"; then
+            ok "the ${bundle#*/} after $1 is the shipped file, byte for byte"
+        else
+            fail "the ${bundle#*/} after $1 is not the shipped file"
+        fi
+    done
 }
 
 # ---- the step's own restore, and a control that must fail ------------------

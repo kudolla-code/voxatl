@@ -1033,14 +1033,9 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         note "10.11 build     Plug-Ins-10.11 carries it for macOS 10.11–11"
     fi
 else
-    # Nothing to load. Without a note here the summary below said "every check
-    # ran ... none skipped", which reads as though this payload had been loaded
-    # and passed; the absence has to be in the record too, and named as absence.
-    if [ -f "$legacy_au" ]; then
-        legacy_why="dist/legacy was not staged into Plug-Ins-10.11"
-    else
-        legacy_why="dist/legacy is absent"
-    fi
+    # Nothing to load: record that as a skip, or the summary below claims
+    # "none skipped" and reads as a payload that was staged and passed.
+    legacy_why="no Intel build staged from dist/legacy"
     say "no Plug-Ins-10.11: $legacy_why"
     skip_note "10.11 build" "$legacy_why, so the image carries no Plug-Ins-10.11"
 fi
