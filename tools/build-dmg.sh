@@ -10,7 +10,8 @@
 # It builds the AU and VST3, copies them into dist/plugins, refreshes the panel
 # copy inside the app bundle, signs the app, stages everything and writes
 # dist/VoxAtl.dmg. Then it runs the checks that do not need a DAW (codesign,
-# auval, the DSP chain test, the host test, the editor's offscreen audit, the
+# auval, the DSP chain test, the factory programs' golden renders and their
+# native-versus-browser comparison, the host test, the editor's offscreen audit, the
 # README's test counts against the logs those runs wrote, the literal decoder against the old listing reader —
 # that last one only when the tool has changed since a run that passed — and the
 # panel's layout at each width it is built for),
@@ -212,7 +213,7 @@ if [ ! -f native/build/CMakeCache.txt ]; then
     python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
 fi
 python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test chain_test \
-    editor_snapshot rt_safety_test -j "$jobs"
+    editor_snapshot rt_safety_test golden_audio_test render_compare -j "$jobs"
 
 # the minimum the bundles must report, kept here so the check above is a check
 # and not a restatement of whatever the compiler happened to emit
@@ -637,6 +638,50 @@ step "checking the plug-ins were built from the editor sources in this tree"
         # one has to exist for the skip to be named rather than simply absent.
         skip_note "chain test" "chain_test is not built"
     fi
+
+    # chain_test asks whether the chain behaves — bypass, latency, the tuner, the
+    # limiter. It does not notice when a change keeps every level and the pitch
+    # and reaches them with a different sound, so the factory programs are
+    # rendered at every host rate and oversampling factor and held to the PCM
+    # fingerprint in Tests/golden_audio.txt. Both binaries are in the build's
+    # target list above: a missing one is a broken build, not a reason to skip.
+    step "checking the factory programs' sound"
+    golden_test=native/build/golden_audio_test
+    [ -x "$golden_test" ] \
+        || die "golden_audio_test was not built, and the sound regression is part of this gate"
+    if ! "$golden_test" > /tmp/voxatl-golden_audio.log 2>&1; then
+        grep FAIL /tmp/voxatl-golden_audio.log | head -10
+        tail -5 /tmp/voxatl-golden_audio.log
+        die "a factory program no longer renders what Tests/golden_audio.txt records (full log: /tmp/voxatl-golden_audio.log); regenerate that file with --generate only after reviewing the change"
+    fi
+    require_headless_start /tmp/voxatl-golden_audio.log "the golden audio test"
+    say "golden audio: $(tail -1 /tmp/voxatl-golden_audio.log)"
+    note "golden audio    $(tail -1 /tmp/voxatl-golden_audio.log)"
+
+    # The browser's worklet is a second implementation of the same chain, and this
+    # is the only thing that compares the two: the same factory programs, rendered
+    # in JavaScriptCore and diffed against the plug-in's samples. jsc is not part
+    # of the build, so a machine without it records the browser half as skipped —
+    # and only that reason is excused (the script exits 3 for it). A mismatch, a
+    # crash, or a comparator that was not built stops the release.
+    step "comparing the plug-in chain with the browser chain"
+    parity_out=/tmp/voxatl-render-parity
+    parity_log=/tmp/voxatl-render_parity.log
+    rm -rf "$parity_out"
+    parity_status=0
+    RENDER_COMPARE="$root/native/build/render_compare" \
+        bash native/Tests/render_compare.sh "$parity_out" > "$parity_log" 2>&1 || parity_status=$?
+    case "$parity_status" in
+        0)
+            say "  $(tail -1 "$parity_log")"
+            note "web parity      $(tail -1 "$parity_log")" ;;
+        3)
+            say "  skipped: $(tail -1 "$parity_log")"
+            skip_note "web parity" "$(tail -1 "$parity_log")" ;;
+        *)
+            tail -20 "$parity_log" | sed 's/^/  /'
+            die "the plug-in chain and the browser chain no longer render the same samples (full log: $parity_log)" ;;
+    esac
 
     # The callback is the one part of this plug-in that cannot be checked by
     # listening to it: a block that allocates still renders the right samples and
