@@ -20,6 +20,10 @@
 # prints the image's hash. --no-install stops short of that last step, for a
 # machine that builds the image for other people rather than playing through it.
 #
+# The finished image is then opened by tools/verify-image.sh and checked against
+# the record it carries; a run whose image does not match fails before any
+# plug-in is installed.
+#
 # Notarisation is opt-in and fails before building anything if it cannot work:
 # it needs a "Developer ID Application" certificate (--identity or SIGN_IDENTITY)
 # and credentials, either NOTARY_PROFILE (from `xcrun notarytool store-credentials`)
@@ -32,6 +36,10 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
+
+# What this run was asked to do. The arguments select checks and an identity, so
+# the record names them with everything else that could have produced the image.
+run_arguments="${*:-none}"
 
 # The user's installed Audio Unit. An AU is reached through the Audio Component
 # registrar, which loads the installed copy and not a path a caller names, so this
@@ -87,7 +95,7 @@ done
 # dist/ is disposable output: the app skeleton and the icon are materialised
 # into it by native/bootstrap.sh from the tracked packaging/, so what this build
 # reads directly is the sources below, not a tree someone prepared by hand.
-for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage; do
+for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage tools/verify-image.sh; do
     [ -e "$path" ] || die "expected $path — run this from the repository"
 done
 
@@ -1097,7 +1105,11 @@ fi
 # The image is built from more than the commit: the diff of a dirty tree, the JUCE
 # checkout actually compiled, and the stage template and icon that were copied in.
 # Those are named here too, so two runs that quote the same lines were built from
-# the same sources rather than from the same commit and different files.
+# the same sources rather than from the same commit and different files. The
+# toolchain and the flags are named for the same reason: the compiler, the CMake
+# that generated the build, the slices' architecture and deployment target, and
+# the options this run passed all move the bytes, and the header only says which
+# commit and which files they came from.
 # A directory and a dirty tree are described the same way: one "<hash or link
 # target>  <path>" line per entry, sorted, then hashed. A symlink's target is its
 # entry — hashing what it points at would call two different links the same.
@@ -1150,6 +1162,37 @@ fi
 record_stage="$(tree_hash "$root/packaging/stage")"
 stage_files="$(find "$root/packaging/stage" \( -type f -o -type l \) | wc -l | tr -d ' ')"
 record_icon="$(shasum -a 256 "$root/dist/icon/VoxAtl.icns" | cut -d' ' -f1)"
+
+# The toolchain, read from the tools themselves rather than from a constant. A
+# Command Line Tools install has no Xcode, and that is worth saying: the clang,
+# codesign and auval that produced and checked this image are that install's.
+record_developer="$(xcode-select -p 2>/dev/null || true)"
+# `|| true` on each probe: a Command Line Tools install has no xcodebuild, and a
+# missing tool must be recorded, not turn the assignment into the run's exit.
+record_xcode="$(xcodebuild -version 2>/dev/null | paste -sd' ' - || true)"
+if [ -n "$record_xcode" ]; then
+    record_xcode="$record_xcode ($record_developer)"
+else
+    record_xcode="no Xcode: $record_developer"
+fi
+record_clang="$("$record_developer/usr/bin/clang" --version 2>/dev/null | head -1 || true)"
+[ -n "$record_clang" ] || record_clang="no clang at $record_developer"
+record_cmake="$(command python3 -m cmake --version 2>/dev/null | head -1 | sed 's/^cmake version //' || true)"
+[ -n "$record_cmake" ] || record_cmake="no CMake behind python3 -m cmake"
+# The flags that are not in the build type, read from the cache this build used.
+# An option with spaces is quoted whole, so a reader can copy the line back.
+record_flags=""
+for option in CMAKE_BUILD_TYPE CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_RELEASE \
+              CMAKE_C_FLAGS_RELEASE CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET; do
+    value="$(grep -m1 "^$option:" "$root/native/build/CMakeCache.txt" 2>/dev/null | cut -d= -f2- || true)"
+    [ -n "$value" ] || continue
+    case "$value" in *" "*) value="'$value'" ;; esac
+    record_flags="${record_flags}${record_flags:+ }$option=$value"
+done
+[ -n "$record_flags" ] || record_flags="the build was configured outside native/build"
+# The fixed rules CMakeLists.txt adds to every compile and archive, named here
+# because they are as much part of what produced the bytes as the cache values.
+record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
 {
     printf 'VoxAtl — build record\n\n'
     printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -1160,6 +1203,13 @@ record_icon="$(shasum -a 256 "$root/dist/icon/VoxAtl.icns" | cut -d' ' -f1)"
     printf 'juce            %s\n' "$record_juce"
     printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$record_stage" "$stage_files"
     printf 'icon            dist/icon/VoxAtl.icns sha256 %s\n' "$record_icon"
+    printf 'xcode           %s\n' "$record_xcode"
+    printf 'clang           %s\n' "$record_clang"
+    printf 'cmake           %s\n' "$record_cmake"
+    printf 'archs           %s\n' "$archs"
+    printf 'deployment      macOS %s\n' "$minos"
+    printf 'flags           %s\n' "$record_flags"
+    printf 'arguments       %s\n' "$run_arguments"
     printf 'python          %s\n' "$(command python3 --version 2>&1)"
     printf 'system          macOS %s (%s) — codesign, auval, iconutil and lipo are this build of it\n' \
         "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)"
@@ -1209,6 +1259,21 @@ else
     say ""
     say "not notarised: signed '$identity'. A Developer ID and credentials turn the"
     say "notarisation step on — see READ ME FIRST for what a plain user then sees."
+fi
+
+# ---- the image against the record it carries ------------------------------
+# Everything so far wrote the image and its record from the same run, so only a
+# reader that opens the finished file can catch a record that does not describe
+# what is inside it. It runs before the plug-ins reach a host: an image that fails
+# here is never installed. An unchecked image is skipped, not excused: its record
+# deliberately says nothing to check against.
+if [ "$checks" -eq 1 ]; then
+    step "verifying the image against its record"
+    bash tools/verify-image.sh "$dmg" \
+        || die "$dmg does not match the record it carries (the FAIL lines above say where)"
+else
+    step "not verifying the image against its record"
+    say "--no-checks wrote a record with nothing to verify; $dmg is unverified."
 fi
 
 # ---- this user's plug-in folders ------------------------------------------

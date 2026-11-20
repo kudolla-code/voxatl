@@ -114,9 +114,11 @@ cannot be notarised. The ticket is stapled to the **image**, not the app: the
 app's executable is the launcher script, so Gatekeeper judges the image it
 arrived in.
 
-(`dist/stage` holds the app bundle source — `Info.plist`, the launcher script,
-the icon and `Contents/Resources/app/` with a copy of the site — plus `Plug-Ins/`
-and the `/Applications` symlink the disk image needs.)
+(`packaging/stage` holds the tracked app skeleton — `Info.plist`, the launcher
+script, `serve.py`, the README and the `/Applications` symlink.
+`native/bootstrap.sh` materialises it as `dist/stage`; `build-dmg.sh` runs that
+step, adds the panel copy, the icon and `Plug-Ins/`, and writes the disk image
+from that output.)
 
 The icon is drawn by `tools/icon.py`, which needs no image library: the shapes
 are signed distance fields sampled per pixel and the PNG is written by hand, in
