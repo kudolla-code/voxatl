@@ -8,6 +8,7 @@ plants exactly that omission and requires the tool to fail on both sentences.
 import contextlib
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -20,10 +21,9 @@ LOGS = ("chain", "preset", "host", "state", "selftest")
 
 
 def readmes():
-    return {
-        "native/README.md": (ROOT / "native/README.md").read_text(),
-        "README.md": (ROOT / "README.md").read_text(),
-    }
+    """Every text the suite table quotes from, as it is tracked."""
+    return {name: (ROOT / name).read_text()
+            for name in {suite["readme"] for suite in readme_counts.SUITES}}
 
 
 def log_text(suite, texts):
@@ -48,13 +48,20 @@ class UnanchoredFigureTest(unittest.TestCase):
         """Run main() against the real READMEs with `suites` as its anchors."""
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            (root / "native").mkdir()
             for name, text in self.texts.items():
-                (root / name).write_text(text)
-            (root / "native" / "Tests").mkdir()
-            if baseline is None:
-                baseline = (ROOT / "native/Tests/cpu_baseline.txt").read_text()
-            (root / "native/Tests/cpu_baseline.txt").write_text(baseline)
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            # The figures a suite reads from a file rather than a log: the bench's
+            # baseline and the parameter contract, copied as they are tracked.
+            for suite in suites:
+                if "source" not in suite:
+                    continue
+                path = root / suite["source"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text((ROOT / suite["source"]).read_text())
+            if baseline is not None:      # the bench's control case edits the rows
+                (root / "native/Tests/cpu_baseline.txt").write_text(baseline)
 
             logs = []
             for name in LOGS:
@@ -88,6 +95,17 @@ class UnanchoredFigureTest(unittest.TestCase):
         self.assertEqual(1, status, errors)
         self.assertIn("cpu_bench", errors)
         self.assertIn("the README says 54 configurations; the truth is 53", errors)
+
+    def test_a_stale_parameter_count_in_the_image_fails(self):
+        """The READ ME inside the image is held to the contract, not to itself."""
+        self.texts = {name: re.sub(r"the same \d+ parameters", "the same 7 parameters", text)
+                      for name, text in self.texts.items()}
+
+        status, errors = self.run_tool(self.suites)
+
+        self.assertEqual(1, status, errors)
+        self.assertIn("READ ME FIRST.txt: parameters: the README says 7 parameters",
+                      errors)
 
     def test_four_logs_are_rejected(self):
         errors = io.StringIO()

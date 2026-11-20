@@ -33,7 +33,7 @@ This image also carries the native vocal chain, in the Plug-Ins folder:
     Plug-Ins/VoxAtl.component   Audio Unit (Logic, GarageBand, Reaper, …)
     Plug-Ins/VoxAtl.vst3        VST3 (Live, Studio One, Bitwig, Cubase, …)
 
-They run the same chain and the same 74 parameters as the panel, and a preset
+They run the same chain and the same 80 parameters as the panel, and a preset
 saved by either works in the other.
 
 1. Double-click "Install Plug-Ins.command" in this image.

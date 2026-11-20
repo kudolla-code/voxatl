@@ -67,6 +67,32 @@ swap_in() { rm -rf "$2"; mv "$1" "$2"; }
 printf 'copying the app skeleton from %s\n' "$root/packaging/stage"
 tmp="$(mktemp -d "$root/dist/.stage.XXXXXX")"
 cp -R "$root/packaging/stage/." "$tmp/"
+
+# The READ ME the image carries says how many parameters the plug-ins run, and
+# that figure is a fact about the build rather than a line of prose: it said 74
+# while the plug-in shipped 80, and nothing inside the image could tell. Count
+# them here, from the manifest param_id_guard checks the bundles against, and
+# write the count into the copy being staged. The sentence has one shape on
+# purpose — a reworded one stops this rather than shipping a number nothing
+# derives.
+need python3
+python3 - "$here/Tests/param_ids.txt" "$tmp/READ ME FIRST.txt" <<'PARAMS'
+import pathlib, re, sys
+manifest, readme = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+# a row of the contract: id, name, min, max, unit, options — comments are not rows
+params = sum(1 for line in manifest.read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")
+             and len(line.split("\t")) >= 6)
+text, found = re.subn(r"the same \d+ parameters as the panel",
+                      "the same %d parameters as the panel" % params,
+                      readme.read_text())
+if found != 1:
+    sys.exit("error: %s no longer states its parameter count the way "
+             "this stages it" % readme)
+readme.write_text(text)
+print("staged the parameter count: %d (%s)" % (params, manifest))
+PARAMS
+
 swap_in "$tmp" "$root/dist/stage"
 tmp=""
 

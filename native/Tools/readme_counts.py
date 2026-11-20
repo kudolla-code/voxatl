@@ -35,9 +35,17 @@ a log; its sentence is held to the number of configuration rows that file has, s
 the README's matrix size and the baseline cannot drift apart without a bench run,
 while the pass counts stay unquoted because only a quiet machine can produce them.
 
-The suites are a list of what is watched, and a list can be out of date. So both
-READMEs are swept afterwards for any other count of checks, failures, tests or
-assertions that no suite sentence accounts for, and each one is a failure: a
+The image carries its own READ ME, and its parameter count is one more figure no
+log can answer: `packaging/stage/READ ME FIRST.txt` said "the same 74 parameters
+as the panel" while the plug-in shipped 80. It is held to `Tests/param_ids.txt`
+like `cpu_bench` is held to its baseline — and `native/bootstrap.sh` writes the
+contract's count into the text it stages, so the copy inside the image cannot be
+the stale one even on a run whose checks were skipped. This is what fails when
+the tracked text is the stale copy.
+
+The suites are a list of what is watched, and a list can be out of date. So every
+text a suite quotes from is swept afterwards for any other count of checks,
+failures, tests or assertions that no suite sentence accounts for, and each one is a failure: a
 number nobody holds is exactly the kind that rots. Counts inside fenced blocks are
 left alone — those are transcripts of what a tool printed, not claims about this
 build. The panel's self-test is covered like the rest: `tools/selftest_check.py`
@@ -136,6 +144,20 @@ SUITES = (
         "source": "native/Tests/cpu_baseline.txt",
         "counts": re.compile(r"^\d+\t\d+\t\d+\t[\d.]+$", re.MULTILINE),
         "unit": "configurations",
+    },
+    {
+        # the READ ME a downloader reads first, staged into dist/stage and
+        # shipped inside the DMG: it said 74 parameters while the plug-in had 80,
+        # and nothing inside the image compared the two. The manifest the build
+        # already guards is what counts, here and in native/bootstrap.sh.
+        "name": "parameters",
+        "readme": "packaging/stage/READ ME FIRST.txt",
+        "sentence": re.compile(r"the same (\d+) parameters as the panel"),
+        "source": "native/Tests/param_ids.txt",
+        # a row of the contract is six tab-separated cells; comments are not rows
+        "counts": re.compile(r"^[^#\n][^\n]*\t[^\n]*\t[^\n]*\t[^\n]*\t[^\n]*\t[^\n]*$",
+                             re.MULTILINE),
+        "unit": "parameters",
     },
 )
 
