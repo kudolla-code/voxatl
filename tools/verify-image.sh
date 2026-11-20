@@ -9,7 +9,11 @@
 # the record match the Mach-O headers, for both universal bundles and for the
 # Intel 10.11 payload when the image carries it; Editor-SHA.txt is the hash the
 # record names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
-# and the image's signature matches the record's signature line. Every expectation
+# and the image's signature matches the record's signature line. The image, the app
+# and every bundle must also carry one TeamIdentifier, or none: a bundle signed by
+# a different Developer ID still verifies on its own. When the record claims a
+# Developer ID, Gatekeeper is asked about the image and each bundle as well, since
+# an intact seal is not the same as a file this Mac would open. Every expectation
 # is read from the record — nothing here names an architecture or a macOS version.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
@@ -26,7 +30,7 @@ if [ ! -f "$image" ]; then
     exit 1
 fi
 
-for tool in hdiutil codesign lipo vtool cmp; do
+for tool in hdiutil codesign lipo vtool cmp spctl; do
     command -v "$tool" >/dev/null 2>&1 \
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
@@ -63,6 +67,34 @@ verifies() { # verifies <bundle> <what>
     fi
 }
 
+# gate <path> <what> [spctl arguments]
+# Gatekeeper's verdict, which is not the same question as codesign --verify: a
+# seal can be intact while the certificate behind it is revoked, or the bundle is
+# one this Mac would refuse to open. Only the record's Developer ID claim can
+# justify asking, so this is called from there and nowhere else.
+gate() {
+    local path="$1" what="$2" verdict detail
+    shift 2
+    if verdict="$(spctl --assess --verbose "$@" "$path" 2>&1)"; then
+        ok "Gatekeeper accepts $what"
+    else
+        detail="$(printf '%s\n' "$verdict" | grep -E '^(source|origin)=' | paste -sd' ' - || true)"
+        fail "Gatekeeper rejects $what${detail:+ ($detail)}"
+    fi
+}
+
+# team <path>: the TeamIdentifier codesign reports, without a trailing newline or
+# the words "not set". An ad-hoc signature has no team, and neither has an
+# unsigned file, so both come back empty.
+team() {
+    local line
+    # An unsigned image makes codesign -dv fail, and pipefail would take that as
+    # this function's answer; the failure is the answer the callers want (no team).
+    line="$(codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)"
+    [ "$line" = "not set" ] && line=""
+    printf '%s' "$line"
+}
+
 # ---- what has to be there ---------------------------------------------------
 
 present "$vol/VoxAtl.app" "the app"
@@ -84,6 +116,30 @@ if [ -d "$vol/Plug-Ins-10.11" ]; then
         verifies "$bundle" "the 10.11 $(basename "$bundle")"
     done
 fi
+
+# ---- one identity across the image -----------------------------------------
+
+# The image, the app and every plug-in: one team or none. Each bundle passes
+# codesign --verify on its own even when it was signed with a different Developer
+# ID, so without this an image can vouch for two identities at once, and a host
+# would load a bundle from a team nothing else in the image belongs to.
+signed_paths=("$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3")
+if [ -d "$vol/Plug-Ins-10.11" ]; then
+    for bundle in "$vol/Plug-Ins-10.11"/*; do
+        [ -d "$bundle" ] || continue
+        signed_paths+=("$bundle")
+    done
+fi
+image_team="$(team "$image")"
+for path in "${signed_paths[@]}"; do
+    what="${path#"$vol"/}"
+    path_team="$(team "$path")"
+    if [ "$path_team" = "$image_team" ]; then
+        ok "$what carries the same team as the image (${path_team:-none})"
+    else
+        fail "$what is signed by team '${path_team:-none}', the image by '${image_team:-none}'"
+    fi
+done
 
 # ---- what the record claims about the machines it opens on ------------------
 
@@ -201,7 +257,17 @@ case "$record_sig" in
         case "$image_sig" in
             *"$want"*) ok "the image is signed by $want" ;;
             *) fail "the image is not signed by $want" ;;
-        esac ;;
+        esac
+        # A Developer ID is a claim about Gatekeeper, and the seal checks above do
+        # not ask it: a certificate that has been revoked, or a bundle this Mac
+        # would refuse to open, still verifies. So the claim is put to Gatekeeper
+        # itself — the image as a downloaded disk image, each bundle as a host
+        # would see it — and a rejection is a failure here like any other.
+        gate "$image" "the image as a downloaded disk image" \
+            --type open --context context:primary-signature
+        for path in "${signed_paths[@]}"; do
+            gate "$path" "${path#"$vol"/}"
+        done ;;
     "")
         fail "the record states no signature" ;;
     *)
