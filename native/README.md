@@ -325,9 +325,10 @@ calls a run green.
 whether the callback may run, it asks whether it finishes in time. One stereo
 instance is rendered through the full chain in 512-frame blocks with the
 parameters written once per block, and the wall time is compared with the
-audio's length. It covers all 54 combinations of rate (44.1 to 192 kHz),
-oversampling (1x, 2x, 4x) and latency mode (low, normal, high), and prints the
-share of one core and the number of instances one core could carry:
+audio's length. It covers every combination of rate (44.1 to 192 kHz),
+oversampling (1x, 2x, 4x) and latency mode (low, normal, high) that
+`Tests/cpu_baseline.txt` records, and prints the share of one core and the number
+of instances one core could carry:
 
 ```sh
 cmake --build build --target cpu_bench && ./build/cpu_bench
@@ -803,10 +804,11 @@ the tool takes the logs only:
   the packaging run, so a broken harness or a regression fails in a minute rather
   than at the end of a packaging run, and its "what the image records" step
   refuses a record that carries no verdict.
-- `build/cpu_bench`: the desk run, measured against `Tests/cpu_baseline.txt`
-  at a 25 % threshold. It is not part of the packaging gate — the bench times
-  this machine, and a build running beside it moves the result — so no pass
-  count is quoted here. The full chain carries 15.9
+- `build/cpu_bench`: **54 configurations**, the rows of `Tests/cpu_baseline.txt`
+  and the list a desk run walks, measured at a 25 % threshold. It is not part of
+  the packaging gate — the bench times this machine, and a build running beside it
+  moves the result — so no pass count is quoted here; the count gate holds the
+  matrix size to the baseline file instead. The full chain carries 15.9
   instances per core at 48 kHz / 2x / normal (6.3 % of one core per instance) on
   the development machine; the slowest configuration is 192 kHz / 4x at 3.2
   instances per core (31 %). 4x costs 1.5x the 2x load at the same rate and

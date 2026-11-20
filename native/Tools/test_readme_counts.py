@@ -44,17 +44,21 @@ class UnanchoredFigureTest(unittest.TestCase):
         self.texts = readmes()
         self.suites = list(readme_counts.SUITES)
 
-    def run_tool(self, suites):
+    def run_tool(self, suites, baseline=None):
         """Run main() against the real READMEs with `suites` as its anchors."""
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             (root / "native").mkdir()
             for name, text in self.texts.items():
                 (root / name).write_text(text)
+            (root / "native" / "Tests").mkdir()
+            if baseline is None:
+                baseline = (ROOT / "native/Tests/cpu_baseline.txt").read_text()
+            (root / "native/Tests/cpu_baseline.txt").write_text(baseline)
 
             logs = []
             for name in LOGS:
-                suite = next(suite for suite in self.suites if suite["log"] == name)
+                suite = next(suite for suite in self.suites if suite.get("log") == name)
                 path = root / (name + ".log")
                 path.write_text(log_text(suite, self.texts))
                 logs.append(str(path))
@@ -70,6 +74,20 @@ class UnanchoredFigureTest(unittest.TestCase):
     def test_state_and_au_figures_are_anchored_today(self):
         status, errors = self.run_tool(self.suites)
         self.assertEqual(0, status, errors)
+
+    def test_cpu_matrix_is_held_to_the_baseline(self):
+        """The matrix size is checked against the baseline, not a bench run."""
+        baseline = (ROOT / "native/Tests/cpu_baseline.txt").read_text().splitlines()
+        for at, row in enumerate(baseline):
+            if row and not row.startswith("#") and row.split("\t")[0].isdigit():
+                del baseline[at]
+                break
+
+        status, errors = self.run_tool(self.suites, baseline="\n".join(baseline) + "\n")
+
+        self.assertEqual(1, status, errors)
+        self.assertIn("cpu_bench", errors)
+        self.assertIn("the README says 54 configurations; the truth is 53", errors)
 
     def test_four_logs_are_rejected(self):
         errors = io.StringIO()

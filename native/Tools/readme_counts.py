@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Holds the README's test counts to the logs the packaging run produces.
+"""Holds the README's test counts to the logs the packaging run produces, and the
+bench's matrix size to the baseline that lists it.
 
 `native/README.md` states what each test reported — "**26 checks, 0 failures**",
 "**0 failures**", "**50 checks, 0 failures**" — and those numbers are the only
@@ -26,6 +27,13 @@ A sentence that has disappeared is a failure too, for the same reason the option
 table's is: a number nothing repeats is a number that can drift back. A log that
 reports failures fails the check as well — the README says every suite is clean,
 so the tool refuses to certify a run that was not.
+
+One figure is not a log's: `cpu_bench` is a desk run, so the packaging gate never
+produces its pass counts, but the matrix it walks is not a measurement either — it
+is the list in `Tests/cpu_baseline.txt`. A suite may name a `source` file instead of
+a log; its sentence is held to the number of configuration rows that file has, so
+the README's matrix size and the baseline cannot drift apart without a bench run,
+while the pass counts stay unquoted because only a quiet machine can produce them.
 
 The suites are a list of what is watched, and a list can be out of date. So both
 READMEs are swept afterwards for any other count of checks, failures, tests or
@@ -116,6 +124,18 @@ SUITES = (
         "log": "selftest",
         "counts": re.compile(r"(\d+) checks, (\d+) failures"),
         "unit": "checks",
+    },
+    {
+        # cpu_bench's size is the one figure the packaging run can hold without
+        # timing anything: every configuration a run walks is a row of the
+        # checked-in baseline, so the README's "54 configurations" is compared
+        # with that file rather than with a log this gate never writes.
+        "name": "cpu_bench",
+        "readme": "native/README.md",
+        "sentence": re.compile(r"`build/cpu_bench`: \*\*(\d+) configurations\*\*"),
+        "source": "native/Tests/cpu_baseline.txt",
+        "counts": re.compile(r"^\d+\t\d+\t\d+\t[\d.]+$", re.MULTILINE),
+        "unit": "configurations",
     },
 )
 
@@ -223,22 +243,30 @@ def main(argv):
             problems.append("%s: it no longer states its result, so nothing holds the "
                             "number" % where)
             continue
-        log_path = logs.get(suite["log"])
-        if log_path is None or log_path == "-":
-            # not run this time (no browser to run it in, or the host test was handed
-            # the VST3 alone): the packaging run says so in its own record, and said
-            # so before reaching this tool. One name can anchor more than one
-            # sentence, so report it once.
-            if suite["name"] not in skipped:
-                skipped.append(suite["name"])
-            continue
-        actual = read_tail(log_path, suite["counts"])
-        if actual is None:
-            problems.append("%s: %s carries no count" % (where, log_path))
-            continue
-        if actual[-1] != 0:
-            problems.append("%s: the log reports %d failure(s); the README says none"
-                            % (where, actual[-1]))
+        if "source" in suite:
+            try:
+                rows = suite["counts"].findall((root / suite["source"]).read_text())
+            except OSError:
+                problems.append("%s: %s cannot be read" % (where, suite["source"]))
+                continue
+            actual = (len(rows),)
+        else:
+            log_path = logs.get(suite["log"])
+            if log_path is None or log_path == "-":
+                # not run this time (no browser to run it in, or the host test was
+                # handed the VST3 alone): the packaging run says so in its own
+                # record, and said so before reaching this tool. One name can
+                # anchor more than one sentence, so report it once.
+                if suite["name"] not in skipped:
+                    skipped.append(suite["name"])
+                continue
+            actual = read_tail(log_path, suite["counts"])
+            if actual is None:
+                problems.append("%s: %s carries no count" % (where, log_path))
+                continue
+            if actual[-1] != 0:
+                problems.append("%s: the log reports %d failure(s); the README says none"
+                                % (where, actual[-1]))
         for match in stated:
             said = tuple(int(group) for group in match.groups())
             if len(said) == len(actual):
