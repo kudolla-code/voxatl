@@ -1093,25 +1093,73 @@ fi
 # repository, or one changed since its last commit, says so rather than quoting a
 # hash that does not describe what was built — the record's job is to be checkable,
 # not to look complete.
-record_root="$(cd "$(dirname "$0")/.." && pwd)"
-if git -C "$record_root" rev-parse --git-dir >/dev/null 2>&1; then
-    record_head="$(git -C "$record_root" rev-parse --short=12 HEAD 2>/dev/null)"
+#
+# The image is built from more than the commit: the diff of a dirty tree, the JUCE
+# checkout actually compiled, and the stage template and icon that were copied in.
+# Those are named here too, so two runs that quote the same lines were built from
+# the same sources rather than from the same commit and different files.
+# A directory and a dirty tree are described the same way: one "<hash or link
+# target>  <path>" line per entry, sorted, then hashed. A symlink's target is its
+# entry — hashing what it points at would call two different links the same.
+hash_entries() {
+    while IFS= read -r path; do
+        if [ -L "$path" ]; then
+            printf 'link  %s  %s\n' "$(readlink "$path")" "$path"
+        else
+            printf '%s  %s\n' "$(shasum -a 256 "$path" | cut -d' ' -f1)" "$path"
+        fi
+    done | shasum -a 256 | cut -d' ' -f1
+}
+
+tree_hash() { # tree_hash <dir>
+    ( cd "$1" && find . \( -type f -o -type l \) | LC_ALL=C sort | hash_entries )
+}
+
+changes_hash() { # changes_hash: this repository's diff against HEAD and its untracked files
+    ( cd "$root" || exit 1
+      { git diff --binary HEAD
+        git ls-files --others --exclude-standard | LC_ALL=C sort | hash_entries
+      } | shasum -a 256 | cut -d' ' -f1 )
+}
+
+record_changes="not a git repository: nothing to diff"
+if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    record_head="$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null)"
     if [ -z "$record_head" ]; then
         record_commit="a repository with no commits yet"
-    elif [ -n "$(git -C "$record_root" status --porcelain 2>/dev/null)" ]; then
+        record_changes="a repository with no commits: nothing to diff"
+    elif [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then
         record_commit="$record_head, with changes since that commit"
+        record_changes="sha256 $(changes_hash) over git diff HEAD and untracked files"
     else
         record_commit="$record_head"
+        record_changes="none: the tree matches the commit"
     fi
 else
     record_commit="not a git repository: no commit to name"
 fi
+
+record_juce="native/third_party/JUCE is not a git checkout"
+if git -C "$root/native/third_party/JUCE" rev-parse --git-dir >/dev/null 2>&1; then
+    record_juce="$(git -C "$root/native/third_party/JUCE" rev-parse HEAD)"
+    juce_tag_used="$(git -C "$root/native/third_party/JUCE" describe --tags --exact-match 2>/dev/null || true)"
+    if [ -n "$juce_tag_used" ]; then
+        record_juce="$juce_tag_used at $record_juce"
+    fi
+fi
+record_stage="$(tree_hash "$root/packaging/stage")"
+stage_files="$(find "$root/packaging/stage" \( -type f -o -type l \) | wc -l | tr -d ' ')"
+record_icon="$(shasum -a 256 "$root/dist/icon/VoxAtl.icns" | cut -d' ' -f1)"
 {
     printf 'VoxAtl — build record\n\n'
     printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
     printf 'signature       %s\n' "$signature"
     printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
     printf 'commit          %s\n' "$record_commit"
+    printf 'changes         %s\n' "$record_changes"
+    printf 'juce            %s\n' "$record_juce"
+    printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$record_stage" "$stage_files"
+    printf 'icon            dist/icon/VoxAtl.icns sha256 %s\n' "$record_icon"
     printf 'python          %s\n' "$(command python3 --version 2>&1)"
     printf 'system          macOS %s (%s) — codesign, auval, iconutil and lipo are this build of it\n' \
         "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)"
