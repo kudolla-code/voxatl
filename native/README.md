@@ -1023,8 +1023,12 @@ The headless proof, and why this Mac cannot show it:
     the packaging run never runs — it installs the bundles it has just built — so
     the only installer in play here is the image's own copy. The AU half is
     recorded as skipped, for the same reason the ranges come from the VST3, and
-    the step fails a run whose log does not say so: a green job must not read as
-    one that opened the Audio Unit;
+    the step does not take the run's exit code as the whole claim: a run whose
+    VST3 checks vanished also ends with two skips and nothing failing. So it
+    matches the summary line whole — its check count, its zero failures and its
+    two skips — and requires the line naming the VST3 the host opened. A shorter
+    run prints a summary of the same shape, and neither check lets a green job
+    read as one that opened the Audio Unit;
   - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
     `/tmp/voxatl-headless-packaging.log` on every outcome, and the state
     snapshots as a second artifact when the job failed. That upload is

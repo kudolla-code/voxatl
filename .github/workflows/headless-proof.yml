@@ -33,7 +33,9 @@ name: headless packaging proof
 # to stop loading. The AU half of that is recorded as skipped here — there is no
 # session for the registrar to answer in, which is this job's premise — and the
 # step holds the run to saying so, so a green job cannot read as one that opened
-# the Audio Unit.
+# the Audio Unit. It holds the run to more than that, because a skip is how this
+# step could pass while proving nothing: the summary must match whole and the line
+# naming the VST3 the host opened is required too.
 
 on:
   workflow_dispatch:        # the proof is a deliberate run, not a per-push gate
@@ -180,36 +182,29 @@ jobs:
       - name: the image, read back by verify-image.sh
         run: bash tools/verify-image.sh dist/VoxAtl.dmg
 
-      # The image's own installer, run for real on a Mac that has none of it. This
-      # is the part of the image nothing else exercises: build-dmg.sh installs the
-      # bundles it just built, which is the only way the path a user takes gets
-      # walked on every packaging run, but it never runs the copy of the installer
-      # that ends up inside the image. Here that copy is the only installer in
-      # play, its source is the image's own Plug-Ins folder, and the check is on
-      # what a downloader would then have in ~/Library. Nothing is excused: the
-      # claim is about the shipped file, not the build tree.
+      # build-dmg.sh installs the bundles it has just built, so the copy of the
+      # installer inside the image is the one thing nothing else runs. Here it is
+      # the only installer in play, its source is the image's own Plug-Ins folder,
+      # and the claim is what a downloader then has in ~/Library.
       #
-      # The AU half is recorded as skipped, and the run is held to saying so. The
-      # registrar answers only inside a login session and this runner has none —
-      # the first step in this job insists on it — so auval cannot see an installed
-      # Audio Unit however well it is installed. A VST3 loads from its own bundle,
-      # so that half runs here, which is why this step is worth having without a
-      # console.
+      # The AU half is skipped: the registrar answers only inside a login session
+      # and this job's first step insists there is none. A VST3 loads from its own
+      # bundle, so that half runs. Two skips and a "0 failures" summary are also
+      # what a run looks like when the VST3 half went missing, so the summary is
+      # matched whole — this script's 27 checks with two skips — and the VST3 the
+      # host opened is required by name.
       - name: the image's installer, on a Mac that has none of it
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/clean-install.log"
-          if ! bash tools/clean_install_test.sh dist/VoxAtl.dmg | tee "$log"; then
-            echo "::error::the image's own installer, run from the image, did not pass (the FAIL lines above say which claim); the image is uploaded so the bundles can be read by hand"
-            exit 1
-          fi
-          grep -qE '^clean  [0-9]+ checks, 0 failures' "$log" \
-            || { echo "::error::the clean-install run printed no summary with 0 failures"; exit 1; }
-          grep -q '^skip  auval skipped: no console login' "$log" \
-            || { echo "::error::the clean-install log does not record the AU half as skipped for want of a console session, so this job's coverage is not what it reports"; exit 1; }
-          grep -q '^skip  auval after removal skipped' "$log" \
-            || { echo "::error::the clean-install log does not record the AU's removal as skipped, so that half of the removal check is unaccounted for"; exit 1; }
-          echo "::notice::the image's installer is proven here for the VST3; the AU half is skipped, because a Mac with nobody at the console has no registrar to find it"
+          # 2>&1 because the script's own refusals — no image, could not mount —
+          # are on stderr, and this file is what a failed run keeps.
+          bash tools/clean_install_test.sh dist/VoxAtl.dmg 2>&1 | tee "$log" \
+            || { echo "::error::the image's own installer did not pass (the FAIL lines above say which claim); the image is in voxatl-dmg, this log in headless-diagnostics"; exit 1; }
+          grep -qx 'clean  27 checks, 0 failures, 2 skipped' "$log" \
+            || { echo "::error::the run ended with '$(tail -1 "$log")', not 'clean  27 checks, 0 failures, 2 skipped': 27 checks with the AU half skipped is what this script makes on a Mac with no console"; exit 1; }
+          grep -q '^ok    the VST3 the host opened is the one installed from the image' "$log" \
+            || { echo "::error::no line names the VST3 the host opened, so the VST3 half did not run"; exit 1; }
 
       # What the image claims it met, before it is handed over — and the one claim
       # this job is in a position to insist on. The AU cannot be opened here, so the
