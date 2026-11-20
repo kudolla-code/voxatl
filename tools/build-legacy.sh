@@ -11,7 +11,9 @@
 #
 # The build is checked, not assumed: each bundle's minimum is read back out of
 # its Mach-O header and the script fails when it is newer than 10.11 or when a
-# second architecture crept in.
+# second architecture crept in. What was read back is written to BUILD.txt beside
+# the bundles, and the packaging run's record states that instead of a floor of
+# its own: a claim these binaries do not carry is then one nothing makes.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$HERE/native/build-legacy"
@@ -33,6 +35,8 @@ $CMAKE -S "$HERE/native" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
 $CMAKE --build "$BUILD" --target VoxAtl_All -j 4 > /tmp/voxatl-legacy-build.log 2>&1 \
     || { tail -20 /tmp/voxatl-legacy-build.log; die "build failed"; }
 
+built_min=""
+built_archs=""
 for bundle in "$AU" "$VST"; do
     [ -d "$bundle" ] || die "$bundle was not built"
     binary="$bundle/Contents/MacOS/VoxAtl"
@@ -44,6 +48,14 @@ for bundle in "$AU" "$VST"; do
     # "10.11" vs "10.11.0": compare the two components that matter
     newer=$(printf '%s\n%s\n' "$MIN" "$got" | sort -V | tail -1)
     [ "$newer" = "$got" ] || die "$(basename "$bundle") needs macOS $got, newer than $MIN"
+    # BUILD.txt states one floor and one architecture for both bundles, so the two
+    # have to report the same ones
+    if [ -z "$built_min" ]; then
+        built_min="$got"
+        built_archs="$archs"
+    elif [ "$got" != "$built_min" ] || [ "$archs" != "$built_archs" ]; then
+        die "$(basename "$bundle") is $archs macOS $got+ and the other bundle is $built_archs macOS $built_min+: BUILD.txt can only state one"
+    fi
     say "  $(basename "$bundle")  $archs  macOS $got+"
 done
 
@@ -54,6 +66,16 @@ ditto "$VST" "$OUT/VoxAtl.vst3" || die "could not copy the VST3"
 codesign --force --deep --sign - "$OUT/VoxAtl.component" >/dev/null 2>&1
 codesign --force --deep --sign - "$OUT/VoxAtl.vst3" >/dev/null 2>&1
 
+# From the headers, not from MIN: this is what the packaging run puts in the
+# image's record, and the image's verifier reads that claim back against the
+# headers. Writing the target it asked for would make the record check itself.
+{
+    printf 'VoxAtl legacy build — what these bundles report\n\n'
+    printf 'arches          %s\n' "$built_archs"
+    printf 'deployment      %s\n' "$built_min"
+} > "$OUT/BUILD.txt" || die "could not write $OUT/BUILD.txt"
+
 say ""
-say "wrote $OUT — Intel, macOS $MIN and later"
+say "wrote $OUT — $built_archs, macOS $built_min and later"
+say "  BUILD.txt records that, and the image's own record takes it from there"
 say "install them with: bash tools/install-plugins.sh \"$OUT\""

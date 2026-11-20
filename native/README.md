@@ -55,7 +55,10 @@ bundles once shipped claiming macOS 14.0 — and `tools/build-dmg.sh` reads them
 out of the Mach-O headers before it makes an image. For Intel Macs on 10.11–11,
 `bash tools/build-legacy.sh` builds the same sources for macOS 10.11, the oldest
 JUCE 8 will compile for; nothing here can produce a Snow Leopard (10.6) build,
-because JUCE 8 refuses it outright and the tree is C++17.
+because JUCE 8 refuses it outright and the tree is C++17. It reads the floor and
+the architecture back out of both bundles and writes them down in
+`dist/legacy/BUILD.txt`: that file, not a constant in `tools/build-dmg.sh`, is
+what the image's record claims about the payload.
 
 Install them where the host looks:
 
@@ -903,8 +906,11 @@ the tool takes the logs only:
   the folder beside it, and requires what landed to be the image's bundles byte
   for byte, signed, unquarantined, validated by `auval` and loaded by
   `host_test` — then removes them and requires the AU to stop validating and the
-  VST3 to stop loading. Anything already installed is kept aside and put back
-  however the script ends, so it is also safe on a Mac that plays them. It needs
+  VST3 to stop loading. It installs once more from a copy of the folder that was
+  quarantined first, because an image built here never carries that flag: what
+  lands has to come out clean. Anything already installed is copied aside and
+  compared with the original before either is removed, then put back however the
+  script ends, so it is also safe on a Mac that plays them. It needs
   `build/host_test_artefacts/Release/host_test` and a login session for the AU
   half; without one that half is recorded as skipped and the VST3 half still runs.
   It is not part of the packaging gate: that installs the bundles it just built,
@@ -1009,14 +1015,13 @@ The headless proof, and why this Mac cannot show it:
     it;
   - reads the finished image back with the same verifier the packaging run ends
     with, `tools/verify-image.sh`, instead of a copy of its checks: the app and
-    both plug-in folders are present and verify, the architectures and minimum
-    macOS in their Mach-O headers are the ones the record claims — for both
-    universal bundles and for `Plug-Ins-10.11` when the image carries it — the
-    app's `Editor-SHA.txt` is the hash the record names, `CHECKS.txt` is
-    byte-identical to the record sealed inside the app, and the image's signature
-    is the one the record describes. Nothing in the workflow names an
-    architecture or a macOS version: the record is what the image is held to, so
-    a constant that drifts from the build fails here instead of passing;
+    every plug-in folder present and verifying, the architectures and minimum
+    macOS in their Mach-O headers the ones the record claims, `Editor-SHA.txt`
+    the hash it names, `CHECKS.txt` byte-identical to the record sealed inside
+    the app, and the image's signature the one it describes. Nothing in the
+    workflow names an architecture or a macOS version: the record is what the
+    image is held to, so a constant that drifts from the build fails here
+    instead of passing;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles

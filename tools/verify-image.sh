@@ -90,9 +90,7 @@ fi
 record="$vol/CHECKS.txt"
 
 # headers <bundle> <what> <archs the record claims> <minimum it claims>
-# Only the Mach-O headers are read; what they must say comes from the record. vtool
-# reads every slice of a fat binary in one call, so slices that disagree come out as
-# two versions rather than being missed by reading the one the record names.
+# Only the Mach-O headers are read; what they must say comes from the record.
 headers() {
     local bundle="$1" what="$2" want_archs="$3" want_min="$4"
     local binary="$bundle/Contents/MacOS/VoxAtl" archs mins want_rule
@@ -108,8 +106,11 @@ headers() {
     else
         fail "$what carries '${archs}', the record says '$want_archs'"
     fi
+    # vtool reads every slice in one call, and names the floor "minos" under
+    # LC_BUILD_VERSION and "version" under the older LC_VERSION_MIN_MACOSX, which
+    # is what a 10.11 deployment target still writes.
     mins="$(vtool -show-build "$binary" 2>/dev/null \
-            | awk '$1 == "minos" { print $2 }' \
+            | awk '$1 == "minos" { print $2 } /LC_VERSION_MIN_MACOSX/ { legacy = 1; next } legacy && $1 == "version" { print $2; legacy = 0 }' \
             | sed -E 's/(\.0)+$//' | LC_ALL=C sort -u | paste -sd' ' - || true)"
     if [ "$mins" = "$want_rule" ]; then
         ok "$what needs macOS $want_min on every slice"
@@ -118,33 +119,30 @@ headers() {
     fi
 }
 
-claim="$(sed -n 's/^  plug-ins macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p' "$record" | head -1)"
-if [ -n "$claim" ]; then
-    claimed_minos="${claim%% *}"
-    claimed_archs="${claim#* }"
-    ok "the record claims macOS $claimed_minos+, $claimed_archs"
-    for name in VoxAtl.component VoxAtl.vst3; do
-        headers "$vol/Plug-Ins/$name" "$name" "$claimed_archs" "$claimed_minos"
-    done
-else
-    fail "the record states no 'plug-ins macOS X+, Y, both bundles' line"
-fi
-
-# The Intel payload is a second product with its own floor, and the record makes
-# its claim only when the folder survived the 10.11 build's own gate. A folder
-# without a claim is an unchecked payload, not one that passes quietly.
-legacy_claim="$(sed -n 's/^  plug-ins 10\.11 macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p' "$record" | head -1)"
-if [ -d "$vol/Plug-Ins-10.11" ]; then
-    if [ -n "$legacy_claim" ]; then
-        legacy_minos="${legacy_claim%% *}"
-        legacy_archs="${legacy_claim#* }"
-        ok "the record claims the 10.11 payload is macOS $legacy_minos+, $legacy_archs"
-        for name in VoxAtl.component VoxAtl.vst3; do
-            headers "$vol/Plug-Ins-10.11/$name" "the 10.11 $name" "$legacy_archs" "$legacy_minos"
-        done
-    else
-        fail "the image carries Plug-Ins-10.11 but the record states no claim for it"
+# Each folder is held to the line the record writes for it and to nothing else,
+# since that line is the only place a floor or an architecture is named: a payload
+# with no line is an unchecked payload, not one that passes quietly.
+payload() { # payload <folder> <how the record's line starts>
+    local folder="$1" start="$2" line minos archs name
+    line="$(sed -n "s/^  ${start//\./\\.} macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p" \
+            "$record" | head -1)"
+    if [ -z "$line" ]; then
+        fail "the record states no '$start macOS X+, Y, both bundles' line"
+        return 0
     fi
+    minos="${line%% *}"
+    archs="${line#* }"
+    ok "the record claims macOS $minos+, $archs for $folder"
+    for name in VoxAtl.component VoxAtl.vst3; do
+        headers "$vol/$folder/$name" "$folder/$name" "$archs" "$minos"
+    done
+}
+
+payload Plug-Ins "plug-ins"
+# The Intel payload is optional: its folder is there only on a run that built
+# dist/legacy, and then its own line has to be too.
+if [ -d "$vol/Plug-Ins-10.11" ]; then
+    payload Plug-Ins-10.11 "plug-ins 10.11"
 fi
 
 # ---- the editor hash the app and its plug-ins share ------------------------

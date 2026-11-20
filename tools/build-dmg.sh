@@ -226,11 +226,6 @@ python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test 
 # the minimum the bundles must report, kept here so the check above is a check
 # and not a restatement of whatever the compiler happened to emit
 plugs_min="12.0"
-# The Intel payload in dist/legacy is what serves 10.11–11, and build-legacy.sh
-# builds it to this floor. The record has to state it: the image's own verifier
-# reads the claim from the record instead of being told what to expect.
-legacy_min="10.11"
-legacy_archs="x86_64"
 au="native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component"
 vst="native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3"
 for bundle in "$au" "$vst"; do
@@ -401,6 +396,14 @@ cp -R dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 dist/stage/Plug-Ins
 # open is taken back out. The installer will copy Plug-Ins-10.11 onto the Mac that
 # needs it, so the folder has to be one a gate opened, not one that exists.
 if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
+    # The floor and the architecture the record will claim are the ones
+    # build-legacy.sh read out of these bundles, not a constant kept here: a
+    # number of this file's own could outlive the build it describes, and the
+    # image's verifier would then hold the folder to a claim it never made.
+    legacy_min="$(sed -n 's/^deployment  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_archs="$(sed -n 's/^arches  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    [ -n "$legacy_min" ] && [ -n "$legacy_archs" ] \
+        || die "dist/legacy carries no BUILD.txt saying what it was built for, so the record cannot claim anything about it: rebuild it with bash tools/build-legacy.sh"
     mkdir -p dist/stage/Plug-Ins-10.11
     ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
     ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
@@ -1041,7 +1044,7 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         # this Mac while it reports why it stopped
         require_headless_start /tmp/voxatl-legacy-host_test.log "the 10.11 build"
         say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
-        say "  staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
+        say "  staged Plug-Ins-10.11 ($legacy_archs, macOS $legacy_min+)"
         note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         # A claim, not a result: verify-image.sh reads it back out of the folder's
         # Mach-O headers, which is the only place its floor is checked.
@@ -1276,8 +1279,7 @@ fi
 # deliberately says nothing to check against.
 if [ "$checks" -eq 1 ]; then
     step "verifying the image against its record"
-    bash tools/verify-image.sh "$dmg" \
-        || die "$dmg does not match the record it carries (the FAIL lines above say where)"
+    bash tools/verify-image.sh "$dmg" || die "$dmg does not match the record it carries (the FAIL lines above say where)"
 else
     step "not verifying the image against its record"
     say "--no-checks wrote a record with nothing to verify; $dmg is unverified."

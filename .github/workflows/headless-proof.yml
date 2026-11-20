@@ -174,13 +174,9 @@ jobs:
           exit "$rc"
 
       # The image as a downloader gets it, read back by the verifier the packaging
-      # run ends with rather than a second copy of its checks: tools/verify-image.sh
-      # mounts the image read-only and checks the app and both plug-in folders, the
-      # architectures and minimum macOS the record claims against the Mach-O
-      # headers, the editor hash the app carries, CHECKS.txt against the record
-      # sealed inside the app, and the image's own signature. Every expected value
-      # comes from the record, so none is typed here: a claim the image makes is
-      # what this job holds it to.
+      # run ends with rather than a second copy of its checks, so the two cannot
+      # disagree about what an image has to be: every expected value comes from the
+      # record the image carries, and none is typed here.
       - name: the image, read back by verify-image.sh
         run: bash tools/verify-image.sh dist/VoxAtl.dmg
 
@@ -193,7 +189,7 @@ jobs:
       # and this job's first step insists there is none. A VST3 loads from its own
       # bundle, so that half runs. Two skips and a "0 failures" summary are also
       # what a run looks like when the VST3 half went missing, so the summary is
-      # matched whole — this script's 27 checks with two skips — and the VST3 the
+      # matched whole — this script's 31 checks with two skips — and the VST3 the
       # host opened is required by name.
       - name: the image's installer, on a Mac that has none of it
         run: |
@@ -203,8 +199,8 @@ jobs:
           # are on stderr, and this file is what a failed run keeps.
           bash tools/clean_install_test.sh dist/VoxAtl.dmg 2>&1 | tee "$log" \
             || { echo "::error::the image's own installer did not pass (the FAIL lines above say which claim); the image is in voxatl-dmg, this log in headless-diagnostics"; exit 1; }
-          grep -qx 'clean  27 checks, 0 failures, 2 skipped' "$log" \
-            || { echo "::error::the run ended with '$(tail -1 "$log")', not 'clean  27 checks, 0 failures, 2 skipped': 27 checks with the AU half skipped is what this script makes on a Mac with no console"; exit 1; }
+          grep -qx 'clean  31 checks, 0 failures, 2 skipped' "$log" \
+            || { echo "::error::the run ended with '$(tail -1 "$log")', not 'clean  31 checks, 0 failures, 2 skipped': 31 checks with the AU half skipped is what this script makes on a Mac with no console"; exit 1; }
           grep -q '^ok    the VST3 the host opened is the one installed from the image' "$log" \
             || { echo "::error::no line names the VST3 the host opened, so the VST3 half did not run"; exit 1; }
 
