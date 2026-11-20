@@ -6,10 +6,12 @@
 # Mounts the image read-only and checks what a person opening it relies on: the
 # app, both plug-in folders, the installer and the record are there and readable;
 # the app and every bundle verify; the architecture and minimum-version claims in
-# the record match the Mach-O headers; Editor-SHA.txt is the hash the record
-# names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt; and the
-# image's signature matches the record's signature line. Nothing is written to the
-# image or to this Mac's plug-in folders.
+# the record match the Mach-O headers, for both universal bundles and for the
+# Intel 10.11 payload when the image carries it; Editor-SHA.txt is the hash the
+# record names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
+# and the image's signature matches the record's signature line. Every expectation
+# is read from the record — nothing here names an architecture or a macOS version.
+# Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
 set -euo pipefail
@@ -86,41 +88,64 @@ fi
 # ---- what the record claims about the machines it opens on ------------------
 
 record="$vol/CHECKS.txt"
+
+# headers <bundle> <what> <archs the record claims> <minimum it claims>
+# Only the Mach-O headers are read; what they must say comes from the record. vtool
+# reads every slice of a fat binary in one call, so slices that disagree come out as
+# two versions rather than being missed by reading the one the record names.
+headers() {
+    local bundle="$1" what="$2" want_archs="$3" want_min="$4"
+    local binary="$bundle/Contents/MacOS/VoxAtl" archs mins want_rule
+    # 12.0.0 and 12.0 are the same claim, and 12 is what the headers print.
+    want_rule="$(printf '%s' "$want_min" | sed -E 's/(\.0)+$//')"
+    if [ ! -f "$binary" ]; then
+        fail "$what carries no binary to read its headers"
+        return 0
+    fi
+    archs="$(lipo -archs "$binary" 2>/dev/null || true)"
+    if [ "$archs" = "$want_archs" ]; then
+        ok "$what carries $archs"
+    else
+        fail "$what carries '${archs}', the record says '$want_archs'"
+    fi
+    mins="$(vtool -show-build "$binary" 2>/dev/null \
+            | awk '$1 == "minos" { print $2 }' \
+            | sed -E 's/(\.0)+$//' | LC_ALL=C sort -u | paste -sd' ' - || true)"
+    if [ "$mins" = "$want_rule" ]; then
+        ok "$what needs macOS $want_min on every slice"
+    else
+        fail "$what needs macOS ${mins:-nothing}, the record says $want_min"
+    fi
+}
+
 claim="$(sed -n 's/^  plug-ins macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p' "$record" | head -1)"
-claimed_minos="${claim%% *}"
-claimed_archs="${claim#* }"
-# 12.0.0 and 12.0 are the same claim, and 12 is what the headers print.
-claimed_rule="$(printf '%s' "$claimed_minos" | sed -E 's/(\.0)+$//')"
 if [ -n "$claim" ]; then
+    claimed_minos="${claim%% *}"
+    claimed_archs="${claim#* }"
     ok "the record claims macOS $claimed_minos+, $claimed_archs"
+    for name in VoxAtl.component VoxAtl.vst3; do
+        headers "$vol/Plug-Ins/$name" "$name" "$claimed_archs" "$claimed_minos"
+    done
 else
     fail "the record states no 'plug-ins macOS X+, Y, both bundles' line"
 fi
 
-for name in VoxAtl.component VoxAtl.vst3; do
-    binary="$vol/Plug-Ins/$name/Contents/MacOS/VoxAtl"
-    if [ ! -f "$binary" ]; then
-        fail "$name carries no binary to read its headers"
-        continue
-    fi
-    archs="$(lipo -archs "$binary" 2>/dev/null || true)"
-    if [ "$archs" = "$claimed_archs" ]; then
-        ok "$name carries $archs"
+# The Intel payload is a second product with its own floor, and the record makes
+# its claim only when the folder survived the 10.11 build's own gate. A folder
+# without a claim is an unchecked payload, not one that passes quietly.
+legacy_claim="$(sed -n 's/^  plug-ins 10\.11 macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p' "$record" | head -1)"
+if [ -d "$vol/Plug-Ins-10.11" ]; then
+    if [ -n "$legacy_claim" ]; then
+        legacy_minos="${legacy_claim%% *}"
+        legacy_archs="${legacy_claim#* }"
+        ok "the record claims the 10.11 payload is macOS $legacy_minos+, $legacy_archs"
+        for name in VoxAtl.component VoxAtl.vst3; do
+            headers "$vol/Plug-Ins-10.11/$name" "the 10.11 $name" "$legacy_archs" "$legacy_minos"
+        done
     else
-        fail "$name carries '${archs}', the record says '$claimed_archs'"
+        fail "the image carries Plug-Ins-10.11 but the record states no claim for it"
     fi
-    # vtool reads every slice of a fat binary in one call, so slices that disagree
-    # come out as two versions here rather than being missed by reading the ones
-    # the record happens to name.
-    mins="$(vtool -show-build "$binary" 2>/dev/null \
-            | awk '$1 == "minos" { print $2 }' \
-            | sed -E 's/(\.0)+$//' | LC_ALL=C sort -u | paste -sd' ' - || true)"
-    if [ "$mins" = "$claimed_rule" ]; then
-        ok "$name needs macOS $claimed_minos on every slice"
-    else
-        fail "$name needs macOS ${mins:-nothing}, the record says $claimed_minos"
-    fi
-done
+fi
 
 # ---- the editor hash the app and its plug-ins share ------------------------
 

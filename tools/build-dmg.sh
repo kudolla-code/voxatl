@@ -226,6 +226,11 @@ python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test 
 # the minimum the bundles must report, kept here so the check above is a check
 # and not a restatement of whatever the compiler happened to emit
 plugs_min="12.0"
+# The Intel payload in dist/legacy is what serves 10.11–11, and build-legacy.sh
+# builds it to this floor. The record has to state it: the image's own verifier
+# reads the claim from the record instead of being told what to expect.
+legacy_min="10.11"
+legacy_archs="x86_64"
 au="native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component"
 vst="native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3"
 for bundle in "$au" "$vst"; do
@@ -1038,7 +1043,9 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         say "  staged Plug-Ins-10.11 (Intel, macOS 10.11+)"
         note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
-        note "10.11 build     Plug-Ins-10.11 carries it for macOS 10.11–11"
+        # A claim, not a result: verify-image.sh reads it back out of the folder's
+        # Mach-O headers, which is the only place its floor is checked.
+        note "plug-ins 10.11 macOS $legacy_min+, $legacy_archs, both bundles"
     fi
 else
     # Nothing to load: record that as a skip, or the summary below claims

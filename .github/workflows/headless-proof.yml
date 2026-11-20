@@ -20,9 +20,10 @@ name: headless packaging proof
 # both: the VST3 ranges, and a host test that loaded the plug-in and passed. Exit
 # codes are in tools/headless_proof.sh and native/README.md.
 #
-# A run that does finish is not taken at its word: the image is mounted and the
-# plug-ins inside it are read back, both slices and each slice's minimum macOS,
-# and the image and the packaging log are uploaded whichever way the job went.
+# A run that does finish is not taken at its word: the image is read back by
+# tools/verify-image.sh, the same verifier the packaging run ends with, and held
+# to the architectures, minimum macOS and hashes its own record claims; the image
+# and the packaging log are uploaded whichever way the job went.
 #
 # Nor is the installer. The packaging run installs what it has just built, so the
 # script the image carries is the one thing about it nothing had run: a release
@@ -168,83 +169,16 @@ jobs:
           esac
           exit "$rc"
 
-      # The plug-ins as a downloader gets them: the slices and the minimum macOS
-      # are in their Mach-O headers, so they are read from the mounted image rather
-      # than trusted from the build log. build-dmg.sh checks the tree it just
-      # built; this checks the artefact.
-      - name: the image's signatures, architectures and minimum macOS
-        run: |
-          set -euo pipefail
-          image=dist/VoxAtl.dmg
-          mount="$(mktemp -d)"
-          trap 'hdiutil detach "$mount" -quiet >/dev/null 2>&1 || true; rmdir "$mount" 2>/dev/null || true' EXIT
-          hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mount" -quiet \
-            || { echo "::error::could not mount $image read-only to read it back"; exit 1; }
-
-          failures=0
-          # A signature that does not verify is the first thing a downloader meets:
-          # the app will not launch and a host will not load the plug-in. --deep
-          # covers the code nested inside the bundle. Prints nothing when the bundle
-          # verifies, and the last line codesign printed when it does not.
-          verify_signature() {
-            local out
-            out="$(codesign --verify --deep --strict "$1" 2>&1)" && return 0
-            printf '%s' "$out" | tail -1
-          }
-
-          # vtool prints the build version of every slice, so one call covers a fat
-          # binary; otool -l shows one slice only. "12.0" and "12.0.0" are
-          # the same claim, and slices that disagree come out as two numbers. The
-          # `|| true` keeps a header read that fails from aborting the step under
-          # -e: it leaves the value empty, and the comparison below reports that.
-          check_bundle() {
-            local bundle="$1" want="$2" want_min="$3" binary archs mins problem signature
-            binary="$bundle/Contents/MacOS/VoxAtl"
-            archs="$(lipo -archs "$binary" 2>/dev/null | tr ' ' '\n' | LC_ALL=C sort | paste -sd' ' - || true)"
-            [ "$archs" = "$want" ] \
-              || { echo "::error::$(basename "$bundle") carries '${archs:-nothing}', expected '$want'"; failures=$((failures + 1)); }
-            mins="$(vtool -show-build "$binary" 2>/dev/null |
-                awk '$1 == "minos" { print $2 }' | sed -E 's/(\.0)+$//' |
-                LC_ALL=C sort -u | paste -sd' ' - || true)"
-            [ "$mins" = "$want_min" ] \
-              || { echo "::error::$(basename "$bundle") needs macOS ${mins:-no recorded version}, not $want_min"; failures=$((failures + 1)); }
-            problem="$(verify_signature "$bundle")"
-            signature=signed
-            [ -z "$problem" ] \
-              || { echo "::error::$(basename "$bundle") does not verify with codesign: $problem"; signature=unsigned; failures=$((failures + 1)); }
-            printf '  %-22s %-14s macOS%-7s %s\n' "$(basename "$bundle")" "${archs:-none}" "${mins:-?}" "$signature"
-          }
-
-          # The app, whose signature the downloader meets before any plug-in loads.
-          problem="$(verify_signature "$mount/VoxAtl.app")"
-          if [ -z "$problem" ]; then
-            printf '  %-22s %s\n' "VoxAtl.app" "signed"
-          else
-            echo "::error::VoxAtl.app does not verify with codesign: $problem"
-            failures=$((failures + 1))
-          fi
-
-          # The two bundles the image links to on macOS 12 and later, both claiming
-          # the 12.0 the sources ask for.
-          check_bundle "$mount/Plug-Ins/VoxAtl.component" "arm64 x86_64" "12"
-          check_bundle "$mount/Plug-Ins/VoxAtl.vst3" "arm64 x86_64" "12"
-
-          # The Intel-only 10.11 build, when the tree carried dist/legacy. Its
-          # headers are all that is read: the image only carries the folder from a
-          # packaging run that installed it, validated it with auval and drove it
-          # through host_test, and that run stops rather than ships it otherwise.
-          if [ -d "$mount/Plug-Ins-10.11" ]; then
-            check_bundle "$mount/Plug-Ins-10.11/VoxAtl.component" "x86_64" "10.11"
-            check_bundle "$mount/Plug-Ins-10.11/VoxAtl.vst3" "x86_64" "10.11"
-          else
-            echo "  no Plug-Ins-10.11: no dist/legacy, or this run could not execute the Intel build"
-          fi
-
-          if [ "$failures" -ne 0 ]; then
-            echo "::error::$failures signature, architecture or minimum-macOS claim(s) in $image are wrong; the image is uploaded so the headers can be read by hand"
-            exit 1
-          fi
-          echo "the image's app and plug-ins carry the signatures, slices and minimum macOS the build claims"
+      # The image as a downloader gets it, read back by the verifier the packaging
+      # run ends with rather than a second copy of its checks: tools/verify-image.sh
+      # mounts the image read-only and checks the app and both plug-in folders, the
+      # architectures and minimum macOS the record claims against the Mach-O
+      # headers, the editor hash the app carries, CHECKS.txt against the record
+      # sealed inside the app, and the image's own signature. Every expected value
+      # comes from the record, so none is typed here: a claim the image makes is
+      # what this job holds it to.
+      - name: the image, read back by verify-image.sh
+        run: bash tools/verify-image.sh dist/VoxAtl.dmg
 
       # The image's own installer, run for real on a Mac that has none of it. This
       # is the part of the image nothing else exercises: build-dmg.sh installs the

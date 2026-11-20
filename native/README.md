@@ -1005,16 +1005,16 @@ The headless proof, and why this Mac cannot show it:
     regression costs a minute here instead of the whole run;
   - runs the one command and annotates a failure with the exit code that explains
     it;
-  - reads the finished image back: it mounts `dist/VoxAtl.dmg`, verifies the app
-    and the plug-ins with `codesign --verify --deep --strict`, and checks the two
-    bundles in `Plug-Ins` with `lipo -archs` and `vtool -show-build`, requiring
-    both slices at macOS 12; `Plug-Ins-10.11`, when the image carries it, must
-    verify the same way and be `x86_64` at 10.11. `build-dmg.sh` already reads those headers for the tree it
-    just built; this reads them from the artefact as it will be downloaded. Only
-    the headers are read for the 10.11 folder, because its presence is already
-    the stronger claim: the image receives it only from a packaging run that
-    installed it, validated it with `auval` and ran `host_test` against it, and
-    such a run stops rather than ships it when either fails;
+  - reads the finished image back with the same verifier the packaging run ends
+    with, `tools/verify-image.sh`, instead of a copy of its checks: the app and
+    both plug-in folders are present and verify, the architectures and minimum
+    macOS in their Mach-O headers are the ones the record claims — for both
+    universal bundles and for `Plug-Ins-10.11` when the image carries it — the
+    app's `Editor-SHA.txt` is the hash the record names, `CHECKS.txt` is
+    byte-identical to the record sealed inside the app, and the image's signature
+    is the one the record describes. Nothing in the workflow names an
+    architecture or a macOS version: the record is what the image is held to, so
+    a constant that drifts from the build fails here instead of passing;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles
