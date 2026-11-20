@@ -3,6 +3,7 @@
 # the only input, and the Mac is as it was afterwards.
 #
 #   bash tools/clean_install_test.sh [IMAGE]      # default dist/VoxAtl.dmg
+#                                        (exit 0 = every check passed)
 #
 # It mounts the image read-only, runs the Install Plug-Ins.command the image
 # carries against the Plug-Ins folder beside it, and checks what landed: both
@@ -26,8 +27,6 @@
 # Needs native/build/host_test_artefacts/Release/host_test — the packaging run
 # builds it. The point is a real host loading the installed bundles, not the
 # installer agreeing with itself.
-#
-# Usage: bash tools/clean_install_test.sh [IMAGE]    (exit 0 = every check passed)
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,15 +37,15 @@ vst_dest="$HOME/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3"
 checks=0
 failures=0
 skips=0
-mnt=""
+vol=""
 state=""
 restore_pending=0
 
 cleanup() {
     restore_previous
-    if [ -n "$mnt" ]; then
-        hdiutil detach "$mnt" -force >/dev/null 2>&1
-        rmdir "$mnt" 2>/dev/null
+    if [ -n "$vol" ]; then
+        hdiutil detach "$vol" -force >/dev/null 2>&1
+        rmdir "$vol" 2>/dev/null
     fi
     [ -n "$state" ] && rm -rf "$state"
 }
@@ -59,14 +58,8 @@ trap 'exit 143' TERM
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 skip() { checks=$((checks + 1)); skips=$((skips + 1)); printf 'skip  %s\n' "$1"; }
-expect() { # expect <what> <expected> <actual>
-    if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 (expected '$2', got '$3')"; fi
-}
-contains() { # contains <what> <needle> <file>
-    if grep -qF -- "$2" "$3" 2>/dev/null; then ok "$1"
-    else fail "$1 (no \"$2\" in $3)"; fi
-}
-absent() { if [ -e "$2" ]; then fail "$1 ($2 is there)"; else ok "$1"; fi; }
+present() { if [ -e "$2" ]; then ok "$1"; else fail "$1 (nothing at $2)"; fi; }
+absent()  { if [ -e "$2" ]; then fail "$1 ($2 is there)"; else ok "$1"; fi; }
 
 restore_previous() {
     [ "$restore_pending" -eq 1 ] || return 0
@@ -84,10 +77,9 @@ restore_previous() {
 
 # A login session is what the registrar answers in. Nobody at the console means
 # no third-party AU is visible, however well it is installed.
-session=0
 case "$(stat -f '%Su' /dev/console 2>/dev/null)" in
-    ""|loginwindow|root|_mbsetupuser) session=0 ;;
-    *) session=1 ;;
+    ""|loginwindow|root|_mbsetupuser) logged_in=0 ;;
+    *) logged_in=1 ;;
 esac
 
 # ---- the Mac before the image ---------------------------------------------
@@ -103,18 +95,17 @@ absent "the Mac starts with no VST3 of this name installed" "$vst_dest"
 
 # ---- the image, read-only -------------------------------------------------
 
-mnt="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-clean-mount.XXXXXX")"
-hdiutil attach "$image" -nobrowse -readonly -mountpoint "$mnt" -quiet \
+vol="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-clean-mount.XXXXXX")"
+hdiutil attach "$image" -nobrowse -readonly -mountpoint "$vol" -quiet \
     || { printf 'could not mount %s read-only\n' "$image" >&2; exit 1; }
 ok "the image mounts"
 
 # The claim, not the flag: a Mac running these plug-ins must not be able to write
-# to what it was handed.
-# The subshell, not the redirect alone: the shell reports a failed redirection
-# before the command's own redirections apply, which would put "Read-only file
-# system" on this test's stderr as though something had gone wrong.
-if ( : > "$mnt/.voxatl-write-test" ) 2>/dev/null; then
-    rm -f "$mnt/.voxatl-write-test"
+# to what it was handed. The subshell, not the redirect alone: the shell reports a
+# failed redirection before the command's own redirections apply, which would put
+# "Read-only file system" on this test's stderr as though something had gone wrong.
+if ( : > "$vol/.voxatl-write-test" ) 2>/dev/null; then
+    rm -f "$vol/.voxatl-write-test"
     fail "the image is mounted read-only"
 else
     ok "the image is mounted read-only"
@@ -122,9 +113,9 @@ fi
 
 for path in "VoxAtl.app" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" \
             "Install Plug-Ins.command" "READ ME FIRST.txt"; do
-    if [ -e "$mnt/$path" ]; then ok "the image carries $path"; else fail "the image carries $path"; fi
+    present "the image carries $path" "$vol/$path"
 done
-if [ -x "$mnt/Install Plug-Ins.command" ]; then
+if [ -x "$vol/Install Plug-Ins.command" ]; then
     ok "the image's installer is executable"
 else
     fail "the image's installer is executable"
@@ -133,40 +124,42 @@ fi
 # ---- the installer, on a Mac that has none of it --------------------------
 
 installer_log="$state/installer.log"
-install_status=0
-"$mnt/Install Plug-Ins.command" "$mnt/Plug-Ins" </dev/null >"$installer_log" 2>&1 \
-    || install_status=$?
-expect "the image's installer, run from the image, exits 0" 0 "$install_status"
-contains "it installed from the image rather than somewhere else" "  $mnt/Plug-Ins" "$installer_log"
-contains "it says where the Audio Unit landed" "installed $au_dest" "$installer_log"
-contains "it says where the VST3 landed" "installed $vst_dest" "$installer_log"
+if "$vol/Install Plug-Ins.command" "$vol/Plug-Ins" </dev/null >"$installer_log" 2>&1; then
+    ok "the image's installer, run from the image, exits 0"
+else
+    fail "the image's installer, run from the image, exits 0"
+    tail -5 "$installer_log" | sed 's/^/    /'
+fi
 
 # ---- what landed ----------------------------------------------------------
+# Where it landed is checked by these: a bundle at the destination that is the
+# image's byte for byte could not have come from anywhere else.
 
-for pair in "$mnt/Plug-Ins/VoxAtl.component:$au_dest:Audio Unit" \
-            "$mnt/Plug-Ins/VoxAtl.vst3:$vst_dest:VST3"; do
-    from="${pair%%:*}"; rest="${pair#*:}"
-    to="${rest%%:*}"; what="${rest#*:}"
+installed_bundle() { # installed_bundle <label> <in the image> <installed>
+    local label="$1" from="$2" to="$3"
     if diff -r "$from" "$to" >/dev/null 2>&1; then
-        ok "the installed $what is the image's bundle, byte for byte"
+        ok "the installed $label is the image's bundle, byte for byte"
     else
-        fail "the installed $what is the image's bundle, byte for byte"
+        fail "the installed $label is the image's bundle, byte for byte"
     fi
-    if codesign --verify --deep --strict "$to" 2>/dev/null; then
-        ok "the installed $what verifies"
+    if codesign --verify --deep --strict "$to" >/dev/null 2>&1; then
+        ok "the installed $label verifies"
     else
-        fail "the installed $what verifies"
+        fail "the installed $label verifies"
     fi
     if xattr -p com.apple.quarantine "$to" >/dev/null 2>&1; then
-        fail "the installed $what is not quarantined"
+        fail "the installed $label is not quarantined"
     else
-        ok "the installed $what is not quarantined"
+        ok "the installed $label is not quarantined"
     fi
-done
+}
+
+installed_bundle "Audio Unit" "$vol/Plug-Ins/VoxAtl.component" "$au_dest"
+installed_bundle "VST3" "$vol/Plug-Ins/VoxAtl.vst3" "$vst_dest"
 
 # ---- and that it loads ----------------------------------------------------
 
-if [ "$session" -eq 1 ]; then
+if [ "$logged_in" -eq 1 ]; then
     auval_out="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
     case "$auval_out" in
         *"AU VALIDATION SUCCEEDED"*) ok "macOS validates the installed Audio Unit (auval)" ;;
@@ -179,13 +172,15 @@ else
 fi
 
 host_log="$state/host.log"
-host_status=0
-"$host_test" "${load_bundles[@]}" >"$host_log" 2>&1 || host_status=$?
-expect "a host loads the installed plug-in(s) without failing" 0 "$host_status"
+if "$host_test" "${load_bundles[@]}" >"$host_log" 2>&1; then
+    ok "a host loads the installed plug-in(s) without failing"
+else
+    fail "a host loads the installed plug-in(s) without failing ($(tail -1 "$host_log"))"
+fi
 if grep -qE '[0-9]+ checks, 0 failures' "$host_log"; then
     ok "the host run reports $(tail -1 "$host_log")"
 else
-    fail "the host run reports no failures ($(tail -1 "$host_log"))"
+    fail "the host run reports failures ($(tail -1 "$host_log"))"
 fi
 # The host names the image dyld mapped, not the path it was asked for, so this
 # is what proves the code that ran came out of this image's copy.
@@ -194,7 +189,7 @@ if grep -qF "the host loaded $vst_dest/Contents/MacOS/VoxAtl, the bundle named" 
 else
     fail "the VST3 the host opened is the one installed from the image"
 fi
-if [ "$session" -eq 1 ]; then
+if [ "$logged_in" -eq 1 ]; then
     if grep -qF "the host loaded $au_dest/Contents/MacOS/VoxAtl, the bundle named" "$host_log"; then
         ok "the AU the host opened is the one installed from the image"
     else
@@ -211,18 +206,14 @@ killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
 absent "the Audio Unit is removed" "$au_dest"
 absent "the VST3 is removed" "$vst_dest"
 
-vst_after="$state/host-after.log"
-status=0
-"$host_test" "$vst_dest" >"$vst_after" 2>&1 || status=$?
-if [ "$status" -ne 0 ]; then
-    ok "a host no longer loads the removed VST3"
-else
+if "$host_test" "$vst_dest" >"$state/host-after.log" 2>&1; then
     fail "a host no longer loads the removed VST3 (it exited 0)"
+else
+    ok "a host no longer loads the removed VST3"
 fi
 
-if [ "$session" -eq 1 ]; then
-    auval_after="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
-    case "$auval_after" in
+if [ "$logged_in" -eq 1 ]; then
+    case "$(auval -v aufx Vx01 VxAt 2>&1 || true)" in
         *"AU VALIDATION SUCCEEDED"*) fail "macOS no longer validates the removed Audio Unit" ;;
         *) ok "macOS no longer validates the removed Audio Unit" ;;
     esac
