@@ -909,7 +909,9 @@ the tool takes the logs only:
   half; without one that half is recorded as skipped and the VST3 half still runs.
   It is not part of the packaging gate: that installs the bundles it just built,
   and an image's installer being right on a machine that never had the plug-ins is
-  a check for a clean Mac, not for every run.
+  a check for a clean Mac, not for every run. It is part of the release proof
+  instead: the `headless` job runs it against the image a release tag just wrote,
+  and fails a run whose log does not record the AU half as skipped.
 - A direct AudioToolbox probe (throwaway, not in the tree) confirmed the AU
   accepts `AudioUnitSetParameter` with `noErr` and reads the value back, which is
   what `auval` passing implies.
@@ -980,7 +982,7 @@ The headless proof, and why this Mac cannot show it:
   A bundle `host_test` calls `STALE` or `MISSING`, or a VST3 it cannot read, is a
   gate failure — exit 1 — and `build-dmg.sh`'s message says which of those it was.
 - The whole CI job is that one command, which is the point of the script.
-  `.github/workflows/headless-proof.yml` is that job, and it does seven things
+  `.github/workflows/headless-proof.yml` is that job, and it does eight things
   around the command:
 
   - names the console owner and the build's tools before anything is built, so a
@@ -1013,6 +1015,16 @@ The headless proof, and why this Mac cannot show it:
     the stronger claim: the image receives it only from a packaging run that
     installed it, validated it with `auval` and ran `host_test` against it, and
     such a run stops rather than ships it when either fails;
+  - runs the image's own installer against it: `clean_install_test.sh` mounts
+    `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
+    `Plug-Ins` folder beside it, and requires what lands to be the image's bundles
+    byte for byte, signed, unquarantined and loaded by `host_test`, then removes
+    them and requires the VST3 to stop loading. This is the one part of the image
+    the packaging run never runs — it installs the bundles it has just built — so
+    the only installer in play here is the image's own copy. The AU half is
+    recorded as skipped, for the same reason the ranges come from the VST3, and
+    the step fails a run whose log does not say so: a green job must not read as
+    one that opened the Audio Unit;
   - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
     `/tmp/voxatl-headless-packaging.log` on every outcome, and the state
     snapshots as a second artifact when the job failed. That upload is

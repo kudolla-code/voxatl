@@ -23,6 +23,16 @@ name: headless packaging proof
 # A run that does finish is not taken at its word: the image is mounted and the
 # plug-ins inside it are read back, both slices and each slice's minimum macOS,
 # and the image and the packaging log are uploaded whichever way the job went.
+#
+# Nor is the installer. The packaging run installs what it has just built, so the
+# script the image carries is the one thing about it nothing had run: a release
+# tag now runs it against the image that tag wrote, on this Mac, which has none of
+# the plug-ins installed. What lands is checked byte for byte against the image's
+# bundles, signed, unquarantined and loaded by a host, then removed and required
+# to stop loading. The AU half of that is recorded as skipped here — there is no
+# session for the registrar to answer in, which is this job's premise — and the
+# step holds the run to saying so, so a green job cannot read as one that opened
+# the Audio Unit.
 
 on:
   workflow_dispatch:        # the proof is a deliberate run, not a per-push gate
@@ -235,6 +245,37 @@ jobs:
             exit 1
           fi
           echo "the image's app and plug-ins carry the signatures, slices and minimum macOS the build claims"
+
+      # The image's own installer, run for real on a Mac that has none of it. This
+      # is the part of the image nothing else exercises: build-dmg.sh installs the
+      # bundles it just built, which is the only way the path a user takes gets
+      # walked on every packaging run, but it never runs the copy of the installer
+      # that ends up inside the image. Here that copy is the only installer in
+      # play, its source is the image's own Plug-Ins folder, and the check is on
+      # what a downloader would then have in ~/Library. Nothing is excused: the
+      # claim is about the shipped file, not the build tree.
+      #
+      # The AU half is recorded as skipped, and the run is held to saying so. The
+      # registrar answers only inside a login session and this runner has none —
+      # the first step in this job insists on it — so auval cannot see an installed
+      # Audio Unit however well it is installed. A VST3 loads from its own bundle,
+      # so that half runs here, which is why this step is worth having without a
+      # console.
+      - name: the image's installer, on a Mac that has none of it
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/clean-install.log"
+          if ! bash tools/clean_install_test.sh dist/VoxAtl.dmg | tee "$log"; then
+            echo "::error::the image's own installer, run from the image, did not pass (the FAIL lines above say which claim); the image is uploaded so the bundles can be read by hand"
+            exit 1
+          fi
+          grep -qE '^clean  [0-9]+ checks, 0 failures' "$log" \
+            || { echo "::error::the clean-install run printed no summary with 0 failures"; exit 1; }
+          grep -q '^skip  auval skipped: no console login' "$log" \
+            || { echo "::error::the clean-install log does not record the AU half as skipped for want of a console session, so this job's coverage is not what it reports"; exit 1; }
+          grep -q '^skip  auval after removal skipped' "$log" \
+            || { echo "::error::the clean-install log does not record the AU's removal as skipped, so that half of the removal check is unaccounted for"; exit 1; }
+          echo "::notice::the image's installer is proven here for the VST3; the AU half is skipped, because a Mac with nobody at the console has no registrar to find it"
 
       # What the image claims it met, before it is handed over — and the one claim
       # this job is in a position to insist on. The AU cannot be opened here, so the
