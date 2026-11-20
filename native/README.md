@@ -22,8 +22,10 @@ bash bootstrap.sh
 
 That puts JUCE 8.0.4 at the pinned commit
 `51d11a2be6d5c97ccf12b4e5e827006e19f0555a` in `third_party/JUCE`, copies the app
-skeleton from the tracked `packaging/` into `dist/stage/`, and draws the icon into
-`dist/icon/` with `tools/icon.py`. The drawing is deterministic, so every checkout
+skeleton from the tracked `packaging/` into `dist/stage/` — writing the parameter
+count from `Tests/param_ids.txt` into the `READ ME FIRST.txt` it stages, so the
+figure inside the image is the contract's — and draws the icon into `dist/icon/`
+with `tools/icon.py`. The drawing is deterministic, so every checkout
 builds the same icon. `tools/build-dmg.sh` runs this script itself; the rest of
 `dist/` is build output.
 
@@ -34,19 +36,48 @@ cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target VoxAtl_All -j 8
 ```
 
-Products land in `build/VoxAtl_artefacts/Release/`; the build ad-hoc signs both
-bundles, because macOS 14 refuses to list an unsigned Audio Unit with its
-registrar (which is how `auval` and every host look for it):
+Products land in `build/VoxAtl_artefacts/Release/`:
 
 ```
 AU/VoxAtl.component
 VST3/VoxAtl.vst3
 ```
 
-Both carry the app's icon: `Tools/bundle_icon.py` copies `dist/icon/VoxAtl.icns`
-into `Contents/Resources` and names it in `CFBundleIconFile`, before the ad-hoc
-signing the build does, so Finder and hosts that read a bundle's icon show the
-mark rather than a blank page.
+Each one gets the app's mark and then an ad-hoc signature as it is built:
+`Tools/bundle_icon.py` copies `dist/icon/VoxAtl.icns` into `Contents/Resources`
+and names it in `CFBundleIconFile`, so Finder and hosts that read a bundle's icon
+show the mark rather than a blank page, and the signature comes after — macOS 14
+refuses to list an unsigned Audio Unit with its registrar, which is how `auval`
+and every host look for it. An AAX bundle joins the two when it is asked for,
+below.
+
+### Pro Tools (AAX)
+
+Pro Tools loads a format of its own, and the SDK for it is proprietary — Avid's
+licence, commercial or GPLv3. The JUCE checkout `bootstrap.sh` pins carries a copy
+(`third_party/JUCE/modules/juce_audio_plugin_client/AAX/SDK`), and JUCE's CMake
+uses that copy without being pointed at it, so the format needs nothing
+downloaded. From `native/`:
+
+```sh
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DVOXATL_BUILD_AAX=ON
+cmake --build build --target VoxAtl_All -j 8
+```
+
+`VoxAtl.aaxplugin` lands in `build/VoxAtl_artefacts/Release/AAX/`, with the same
+icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` builds
+against another copy of the SDK instead, and juceaide stops with that path in the
+message when the folder is not one.
+
+The format is off by default, and the disk image and the 10.11 payload stay AU and
+VST3: Pro Tools loads only a PACE-signed AAX, and that signature needs the
+certificate and `wraptool` from Avid's developer programme, so a bundle this build
+can make is not one Pro Tools would open and the image does not pretend to carry
+it. Sign your own copy with `wraptool` and install it under
+`/Library/Application Support/Avid/Audio/Plug-Ins`.
+
+This is the native AAX target over the same DSP code as the other two formats;
+AAX DSP is not built.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
@@ -71,9 +102,13 @@ killall -9 AudioComponentRegistrar     # makes a host re-scan the AU
 tools/install-plugins.sh dist/plugins
 ```
 
-That copy is only for the hand-build loop above. `tools/build-dmg.sh` installs the
-bundles it has just checked into the same two folders as its last step, so a
-packaged build needs no manual copy.
+That copy is only for the hand-build loop above. `tools/build-dmg.sh` runs the
+same installed copies as its last step, but into a throwaway HOME by default — a
+package built for other people must not replace the plug-ins on the Mac that built
+it. `--install-here` puts them in the two folders above instead, so a packaged
+build on the Mac that plays them needs no manual copy — and it is also what puts
+`Plug-Ins-10.11` in an image, since that folder is only staged after the Intel
+build was loaded from an installed copy.
 
 The plugin reports its own latency (`shifter grain + 1 + formant stage`), so the
 host can compensate. With the default NORMAL latency mode and formant
@@ -630,9 +665,10 @@ rebuilds it as the guard's dependency.
   presets live in `Source/FactoryPresets.h` and reach hosts through the program
   API described above, not as a bundled bank. The panel's LOAD PRESET still
   takes a JSON object exported from it.
-- No AAX, AUv3, VST2 or CLAP, and no Windows/Linux binaries here: those are
-  built from this same tree on those platforms (`cmake --build ... --target
-  VoxAtl_VST3`).
+- No AUv3, VST2 or CLAP, and no Windows/Linux binaries here: those are built
+  from this same tree on those platforms (`cmake --build ... --target
+  VoxAtl_VST3`). AAX is built only when it is asked for, under *Pro Tools (AAX)*
+  above.
 
 ## Shipping
 
@@ -650,6 +686,12 @@ it with the sentence that quotes it, failing on a number that moved, on a log th
 reports failures, and on a sentence that has disappeared — a figure nothing repeats
 can drift back. It is only as good as the run: `tools/build-dmg.sh` runs those
 three tests itself, so the logs belong to the image being built.
+
+The image's own `READ ME FIRST.txt` is held too, to `Tests/param_ids.txt` rather
+than to a log: it stated 74 parameters while the plug-in had 80, a number typed
+into text that ships inside the DMG. `bootstrap.sh` writes the contract's count
+into the copy it stages, so the text in the image cannot drift, and this gate is
+what fails when the tracked copy is the stale one.
 
 The root `README.md` states the same `host_test` result as well, in its own words
 in the line about the minimal host, and the same run holds that sentence to the
@@ -913,6 +955,9 @@ the tool takes the logs only:
   script ends, so it is also safe on a Mac that plays them. It needs
   `build/host_test_artefacts/Release/host_test` and a login session for the AU
   half; without one that half is recorded as skipped and the VST3 half still runs.
+  Those two are the only skips the run allows — the count of them is its own
+  check, so a check that quietly stops running fails the run instead of hiding
+  behind the same summary line.
   It is not part of the packaging gate: that installs the bundles it just built,
   and an image's installer being right on a machine that never had the plug-ins is
   a check for a clean Mac, not for every run. It is part of the release proof
@@ -1015,12 +1060,16 @@ The headless proof, and why this Mac cannot show it:
     it;
   - reads the finished image back with the same verifier the packaging run ends
     with, `tools/verify-image.sh`, instead of a copy of its checks: the app and
-    every plug-in folder present and verifying, the architectures and minimum
-    macOS in their Mach-O headers the ones the record claims, `Editor-SHA.txt`
-    the hash it names, `CHECKS.txt` byte-identical to the record sealed inside
-    the app, and the image's signature the one it describes. Nothing in the
-    workflow names an architecture or a macOS version: the record is what the
-    image is held to, so a constant that drifts from the build fails here
+    every plug-in folder present and verifying; the image, the app and every
+    bundle carrying one `TeamIdentifier` or none, because a bundle signed by a
+    second Developer ID still verifies on its own; the architectures and minimum
+    macOS in their Mach-O headers the ones the record claims; `Editor-SHA.txt`
+    the hash it names; `CHECKS.txt` byte-identical to the record sealed inside
+    the app; and the image's signature the one it describes — put to Gatekeeper
+    as well, for the image and each bundle, when that line claims a Developer ID,
+    since a seal stays intact when the certificate behind it is revoked. Nothing
+    in the workflow names an architecture or a macOS version: the record is what
+    the image is held to, so a constant that drifts from the build fails here
     instead of passing;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
@@ -1033,9 +1082,11 @@ The headless proof, and why this Mac cannot show it:
     the step does not take the run's exit code as the whole claim: a run whose
     VST3 checks vanished also ends with two skips and nothing failing. So it
     matches the summary line whole — its check count, its zero failures and its
-    two skips — and requires the line naming the VST3 the host opened. A shorter
-    run prints a summary of the same shape, and neither check lets a green job
-    read as one that opened the Audio Unit;
+    two skips — and requires the line naming the VST3 the host opened. The script
+    also fails a third skip: a skip counts without replacing the check it stands
+    in for, so one more would leave the summary reading exactly the same. A
+    shorter run prints a summary of the same shape, and none of these checks lets
+    a green job read as one that opened the Audio Unit;
   - uploads `dist/VoxAtl.dmg`, `CHECKS.txt` and
     `/tmp/voxatl-headless-packaging.log` on every outcome, and, when the job
     failed, a second artifact holding the state snapshots, the restore script and

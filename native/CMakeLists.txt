@@ -84,13 +84,28 @@ get_filename_component(VOXATL_PACKAGED "${CMAKE_CURRENT_SOURCE_DIR}/../dist/plug
 juce_add_binary_data(VoxAtlFonts
     SOURCES ../assets/fonts/PermanentMarker-Regular.ttf)
 
+# AAX is Pro Tools' format. Its SDK is proprietary, but the JUCE checkout
+# bootstrap.sh pins carries a copy of it (AAX/SDK, under Avid's licence) and JUCE's
+# CMake uses that copy on its own, so the format needs nothing downloaded. It stays
+# off by default because Pro Tools loads only a PACE-signed plug-in, which takes
+# tools and a certificate from Avid's developer programme.
+option(VOXATL_BUILD_AAX "Build VoxAtl.aaxplugin too, for Pro Tools" OFF)
+set(VOXATL_FORMATS AU VST3)
+if (VOXATL_BUILD_AAX)
+    if (AAX_SDK_PATH)
+        # Another copy than the bundled one; juceaide stops on a folder that is not.
+        juce_set_aax_sdk_path("${AAX_SDK_PATH}")
+    endif()
+    list(APPEND VOXATL_FORMATS AAX)
+endif()
+
 juce_add_plugin(VoxAtl
     COMPANY_NAME "VoxAtl"
     BUNDLE_ID "local.voxatl.plugin"
     PLUGIN_MANUFACTURER_CODE VxAt
     PLUGIN_CODE Vx01
     PRODUCT_NAME "VoxAtl"
-    FORMATS AU VST3
+    FORMATS ${VOXATL_FORMATS}
     AU_MAIN_TYPE kAudioUnitType_Effect
     VST3_CATEGORIES Fx Vocal
     IS_SYNTH FALSE
@@ -149,34 +164,25 @@ if (NOT VOXATL_NO_LTO)
     target_link_libraries(VoxAtl PUBLIC juce::juce_recommended_lto_flags)
 endif()
 
-# The bundles carry the app's icon. juceaide leaves CFBundleIconFile empty and
-# copies no .icns, so both formats opened in Finder as a blank page; the drawing
-# the app carries is copied in and named. This runs before the signing below,
-# because a resource added after codesign leaves the signature stale.
-set(VOXATL_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../dist/icon/VoxAtl.icns")
 if (APPLE)
+    # juceaide leaves CFBundleIconFile empty and copies no .icns, so the bundles
+    # opened in Finder as a blank page; the drawing the app carries is copied in and
+    # named, and then the bundle is ad-hoc signed, because macOS 14 will not list an
+    # unsigned Audio Unit with its registrar and a host would not see it. Both steps
+    # hang off the format's own target, so a build of one format alone still leaves
+    # a bundle a host can load.
+    set(VOXATL_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../dist/icon/VoxAtl.icns")
     if (NOT EXISTS "${VOXATL_ICON}")
         message(FATAL_ERROR "${VOXATL_ICON} is missing: run `bash bootstrap.sh` from native/ first")
     endif()
-    add_custom_command(TARGET VoxAtl_All POST_BUILD
-        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
-                --icns "${VOXATL_ICON}"
-                "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/AU/VoxAtl.component"
-                "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/VST3/VoxAtl.vst3"
-        COMMENT "Giving the AU and VST3 their icon"
-        VERBATIM)
-endif()
-
-# macOS 14 will not list an unsigned Audio Unit with its registrar, so `auval`
-# and every host would simply not see the plug-in. Ad-hoc sign both bundles as
-# part of the build, which is enough for local use and validation.
-if (APPLE)
-    foreach (bundle
-             "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/AU/VoxAtl.component"
-             "${CMAKE_CURRENT_BINARY_DIR}/VoxAtl_artefacts/$<CONFIG>/VST3/VoxAtl.vst3")
-        add_custom_command(TARGET VoxAtl_All POST_BUILD
-            COMMAND codesign --force --deep --sign - "${bundle}"
-            COMMENT "Ad-hoc signing ${bundle}"
+    foreach (format IN LISTS VOXATL_FORMATS)
+        # JUCE knows where it put the bundle — every format here is a CFBundle —
+        # so asking the target beats spelling the path and extension out again.
+        add_custom_command(TARGET VoxAtl_${format} POST_BUILD
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
+                    --icns "${VOXATL_ICON}" "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+            COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+            COMMENT "Giving the ${format} bundle its icon and an ad-hoc signature"
             VERBATIM)
     endforeach()
 endif()
