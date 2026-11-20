@@ -396,10 +396,8 @@ cp -R dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3 dist/stage/Plug-Ins
 # open is taken back out. The installer will copy Plug-Ins-10.11 onto the Mac that
 # needs it, so the folder has to be one a gate opened, not one that exists.
 if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
-    # The floor and the architecture the record will claim are the ones
-    # build-legacy.sh read out of these bundles, not a constant kept here: a
-    # number of this file's own could outlive the build it describes, and the
-    # image's verifier would then hold the folder to a claim it never made.
+    # What the record claims is what build-legacy.sh read out of these bundles:
+    # a number kept here could outlive the build it describes.
     legacy_min="$(sed -n 's/^deployment  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
     legacy_archs="$(sed -n 's/^arches  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
     [ -n "$legacy_min" ] && [ -n "$legacy_archs" ] \

@@ -89,11 +89,12 @@ fi
 
 record="$vol/CHECKS.txt"
 
-# headers <bundle> <what> <archs the record claims> <minimum it claims>
-# Only the Mach-O headers are read; what they must say comes from the record.
+# headers <bundle> <archs the record claims> <minimum it claims>
+# Only the Mach-O headers are read, and what they must say comes from the record;
+# what they are reported against is the bundle's path in the image.
 headers() {
-    local bundle="$1" what="$2" want_archs="$3" want_min="$4"
-    local binary="$bundle/Contents/MacOS/VoxAtl" archs mins want_rule
+    local bundle="$1" want_archs="$2" want_min="$3"
+    local what="${bundle#"$vol"/}" binary="$bundle/Contents/MacOS/VoxAtl" archs mins want_rule
     # 12.0.0 and 12.0 are the same claim, and 12 is what the headers print.
     want_rule="$(printf '%s' "$want_min" | sed -E 's/(\.0)+$//')"
     if [ ! -f "$binary" ]; then
@@ -123,8 +124,10 @@ headers() {
 # since that line is the only place a floor or an architecture is named: a payload
 # with no line is an unchecked payload, not one that passes quietly.
 payload() { # payload <folder> <how the record's line starts>
-    local folder="$1" start="$2" line minos archs name
-    line="$(sed -n "s/^  ${start//\./\\.} macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p" \
+    local folder="$1" start="$2" line minos archs name pattern
+    # The dot is made literal, so 10.11 selects its own line and not 10x11.
+    pattern="${start//\./\\.}"
+    line="$(sed -n "s/^  $pattern macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p" \
             "$record" | head -1)"
     if [ -z "$line" ]; then
         fail "the record states no '$start macOS X+, Y, both bundles' line"
@@ -134,7 +137,7 @@ payload() { # payload <folder> <how the record's line starts>
     archs="${line#* }"
     ok "the record claims macOS $minos+, $archs for $folder"
     for name in VoxAtl.component VoxAtl.vst3; do
-        headers "$vol/$folder/$name" "$folder/$name" "$archs" "$minos"
+        headers "$vol/$folder/$name" "$archs" "$minos"
     done
 }
 

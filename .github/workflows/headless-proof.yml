@@ -174,9 +174,8 @@ jobs:
           exit "$rc"
 
       # The image as a downloader gets it, read back by the verifier the packaging
-      # run ends with rather than a second copy of its checks, so the two cannot
-      # disagree about what an image has to be: every expected value comes from the
-      # record the image carries, and none is typed here.
+      # run ends with rather than a second copy of its checks: every expected value
+      # comes from the record the image carries, and none is typed here.
       - name: the image, read back by verify-image.sh
         run: bash tools/verify-image.sh dist/VoxAtl.dmg
 
