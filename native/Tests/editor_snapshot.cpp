@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,48 @@ struct GestureLog final : juce::AudioProcessorParameter::Listener {
     void parameterGestureChanged (int index, bool starting) override
     { events.push_back ({starting ? 'b' : 'e', index}); }
 };
+
+/* A window normally turns a click into a MouseEvent and calls the component's
+   handler. These tests have no window, so they build the same event and call the
+   same handler; the position and the down-position are what the component reads
+   during the drag. */
+juce::MouseEvent makeMouseEvent(juce::Component& target, juce::Point<float> position,
+                                juce::Point<float> downPosition, bool dragged,
+                                juce::ModifierKeys modifiers = {}, int clicks = 1) {
+    const auto now = juce::Time::getCurrentTime();
+    return { juce::Desktop::getInstance().getMainMouseSource(), position, modifiers,
+             juce::MouseInputSource::defaultPressure,
+             juce::MouseInputSource::defaultOrientation,
+             juce::MouseInputSource::defaultRotation,
+             juce::MouseInputSource::defaultTiltX,
+             juce::MouseInputSource::defaultTiltY,
+             &target, &target, now, downPosition, now, clicks, dragged };
+}
+
+void sendMouseDown(juce::Component& target, juce::Point<float> position) {
+    target.mouseDown(makeMouseEvent(target, position, position, false));
+}
+
+void sendMouseDrag(juce::Component& target, juce::Point<float> from, juce::Point<float> to) {
+    target.mouseDrag(makeMouseEvent(target, to, from, true));
+}
+
+void sendMouseUp(juce::Component& target, juce::Point<float> position) {
+    target.mouseUp(makeMouseEvent(target, position, position, false));
+}
+
+void sendMouseDoubleClick(juce::Component& target, juce::Point<float> position) {
+    target.mouseDoubleClick(makeMouseEvent(target, position, position, false, {}, 2));
+}
+
+void sendMouseWheel(juce::Component& target, juce::Point<float> position, float deltaY) {
+    juce::MouseWheelDetails wheel;
+    wheel.deltaX = 0.0f;
+    wheel.deltaY = deltaY;
+    wheel.isReversed = false;
+    wheel.isSmooth = false;
+    target.mouseWheelMove(makeMouseEvent(target, position, position, false), wheel);
+}
 
 float singleLineWidth(const juce::Font& font, const juce::String& text) {
     if (text.isEmpty()) return 0.0f;
@@ -900,9 +943,9 @@ int main(int argc, char** argv) {
     // ---- the EQ window takes the mouse. Six band grab points and the five
     // crossover ticks are aimed at where they are drawn, and a drag has to move
     // the parameter its handle stands for, select the band for the face, and keep
-    // the splits in order. The drags are the
-    // editor's own calls, the same ones its mouse handlers make, so this checks the
-    // path a hand takes rather than a copy of it.
+    // the splits in order. The drags are the events a window delivers to the
+    // editor's own mouse handlers, so this checks the path a hand takes rather
+    // than a copy of it.
     if (editor->getWidth() == 1240 && editor->getHeight() == 831) {
         auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get());
         if (ed == nullptr) {
@@ -955,9 +998,23 @@ int main(int argc, char** argv) {
             // A drag is one host edit, and that is the part a parameter-API check
             // cannot vouch for: host_test opens and closes the gesture itself, so
             // it would pass with a node whose drag never told the host anything.
-            // This drives the three calls the mouse makes on the face these
-            // sources build — begin on taking the node, the drag steps, end on
-            // release — and listens to the parameters the editor writes.
+            // So the events a window would deliver go to the eqCurve component
+            // itself — press, steps, release — and the parameters it writes are
+            // listened to: one begin on the first step, its changes, one end on
+            // release, and nothing at all for a press that never moves.
+            //
+            // One lookup and one set of points for both halves of this section:
+            // the gesture checks and the drag-range checks below aim at the same
+            // nodes through the same component.
+            auto* surface = editor->findChildWithID("eqCurve");
+            if (surface == nullptr)
+                report("the EQ window has no eqCurve component to send mouse events to");
+            auto bandPoint = [&](int index) {
+                return surface->getLocalPoint(editor.get(), ed->eqHandlePoint(index));
+            };
+            auto crossoverPoint = [&](int index) {
+                return surface->getLocalPoint(editor.get(), ed->eqCrossoverPoint(index));
+            };
             {
                 GestureLog log;
 
@@ -978,164 +1035,179 @@ int main(int argc, char** argv) {
                                + " event(s) to the host, but changed nothing");
                 };
 
+                // Per parameter, the letters it reported. One begin, its changes,
+                // one end is one edit; a bare begin/end pair is a host entry for
+                // an edit that did not happen, and a change with no begin is a
+                // value that escaped its gesture.
                 auto checkGesture = [&](const std::string& what,
                                         const std::vector<std::string>& want,
                                         const std::function<void()>& act) {
                     log.events.clear();
                     act();
 
-                    std::vector<std::string> moved;
-                    for (const auto& e : log.events)
-                        if (e.kind == 'c'
-                            && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end())
-                            moved.push_back(idOf(e.index));
-
-                    int begins = 0, ends = 0, changes = 0;
+                    std::map<std::string, std::string> shapes;
+                    int begins = 0, changes = 0, ends = 0;
                     for (const auto& e : log.events) {
                         if (e.kind == 'b') ++begins;
                         else if (e.kind == 'e') ++ends;
                         else ++changes;
+                        shapes[idOf(e.index)] += e.kind;
                     }
-                    for (const auto& id : moved) {
-                        std::string shape;
-                        for (const auto& e : log.events) if (idOf(e.index) == id) shape += e.kind;
-                        const bool ordered = !shape.empty() && shape.front() == 'b' && shape.back() == 'e'
+                    for (const auto& entry : shapes) {
+                        const auto& shape = entry.second;
+                        const bool oneEdit = shape.front() == 'b' && shape.back() == 'e'
                                                  && std::count(shape.begin(), shape.end(), 'b') == 1
                                                  && std::count(shape.begin(), shape.end(), 'e') == 1
                                                  && std::count(shape.begin(), shape.end(), 'c') >= 1;
-                        if (!ordered)
-                            report(what + "'s gesture on " + id + " is \"" + shape
+                        if (!oneEdit)
+                            report(what + "'s gesture on " + entry.first + " is \"" + shape
                                    + "\", not one begin, its changes, one end");
                     }
-                    // a gesture on a parameter that never moved would be a host entry
-                    // for an edit that did not happen
-                    for (const auto& e : log.events)
-                        if (e.kind != 'c'
-                            && std::find(moved.begin(), moved.end(), idOf(e.index)) == moved.end()) {
-                            report(what + " opened and closed a gesture on " + idOf(e.index)
-                                   + ", which never moved");
-                            break;
-                        }
-
-                    bool same = moved.size() == want.size();
-                    std::string expected;
-                    for (const auto& id : want) {
-                        expected += (expected.empty() ? "" : ", ") + id;
-                        if (std::find(moved.begin(), moved.end(), id) == moved.end()) same = false;
+                    // exactly the parameters the case is about, so a drag that told
+                    // the host about a band it did not move is caught too
+                    bool same = shapes.size() == want.size();
+                    for (const auto& id : want)
+                        if (shapes.find(id) == shapes.end()) same = false;
+                    if (!same) {
+                        std::string touched, expected;
+                        for (const auto& entry : shapes)
+                            touched += (touched.empty() ? "" : ", ") + entry.first;
+                        for (const auto& id : want)
+                            expected += (expected.empty() ? "" : ", ") + id;
+                        report(what + " touched " + (touched.empty() ? "no parameter" : touched)
+                               + " instead of " + expected);
                     }
-                    if (!same)
-                        report(what + " moved " + std::to_string(moved.size())
-                               + " parameter(s) instead of " + expected);
                     std::printf("%s: %d begin, %d change(s), %d end\n",
                                 what.c_str(), begins, changes, ends);
                 };
 
-                const int band = 3;               // the drags below leave this band alone
-                const std::string freqId = "bands." + std::to_string(band) + ".freq";
-                const std::string gainId = "bands." + std::to_string(band) + ".gain";
-                const double wasFreq = raw(freqId), wasGain = raw(gainId);
-                const auto grab = ed->eqHandlePoint(band);
+                if (surface != nullptr) {
+                    const int band = 3;               // the drags below leave this band alone
+                    const std::string freqId = "bands." + std::to_string(band) + ".freq";
+                    const std::string gainId = "bands." + std::to_string(band) + ".gain";
+                    const double wasFreq = raw(freqId), wasGain = raw(gainId);
 
-                // a click that takes a node and lets go without moving it is not an
-                // edit: the gesture opens on the first step, so nothing is sent
-                checkNothing("a click on band " + std::to_string(band + 1) + " with no drag", [&] {
-                    ed->eqPressHandle(band);
-                    ed->eqEndDrag();
-                });
-                checkGesture("the band drag", {freqId, gainId}, [&] {
-                    ed->eqPressHandle(band);
-                    for (int step = 1; step <= 3; ++step)
-                        ed->eqDragHandle(band, { grab.x - 8.0f * float(step), grab.y - 12.0f * float(step) });
-                    ed->eqEndDrag();
-                });
-                put(freqId, wasFreq);
-                put(gainId, wasGain);
+                    // a click that takes a node and lets go without moving it is not an
+                    // edit: the gesture opens on the first step, so nothing is sent
+                    checkNothing("a click on band " + std::to_string(band + 1) + " with no drag", [&] {
+                        const auto at = bandPoint(band);
+                        sendMouseDown(*surface, at);
+                        sendMouseUp(*surface, at);
+                    });
+                    checkGesture("the band drag", {freqId, gainId}, [&] {
+                        const auto start = bandPoint(band);
+                        sendMouseDown(*surface, start);
+                        for (int step = 1; step <= 3; ++step)
+                            sendMouseDrag(*surface, start, start - juce::Point<float>(8.0f * float(step),
+                                                                                  12.0f * float(step)));
+                        sendMouseUp(*surface, start - juce::Point<float>(24.0f, 36.0f));
+                    });
+                    put(freqId, wasFreq);
+                    put(gainId, wasGain);
 
-                // A crossover tick is a single parameter and the same gesture shape:
-                // begin on the first drag step, its changes, end on release.
-                const double wasSplit = raw("xf.0");
-                checkGesture("the crossover tick drag", {"xf.0"}, [&] {
-                    ed->eqPressCrossover(0);
-                    const auto split = ed->eqCrossoverPoint(0);
-                    ed->eqDragCrossover(0, { split.x + 18.0f, split.y });
-                    ed->eqEndDrag();
-                });
-                put("xf.0", wasSplit);
+                    // A crossover tick is a single parameter and the same gesture shape:
+                    // begin on the first drag step, its changes, end on release.
+                    const double wasSplit = raw("xf.0");
+                    checkGesture("the crossover tick drag", {"xf.0"}, [&] {
+                        const auto start = crossoverPoint(0);
+                        sendMouseDown(*surface, start);
+                        sendMouseDrag(*surface, start, start + juce::Point<float>(18.0f, 0.0f));
+                        sendMouseUp(*surface, start + juce::Point<float>(18.0f, 0.0f));
+                    });
+                    put("xf.0", wasSplit);
 
-                // A wheel notch and a double-click have no release: each is one
-                // complete begin, change and end, and nothing when it changes nothing.
-                const std::string qId = "bands." + std::to_string(band) + ".q";
-                const double wasQ = raw(qId);
-                checkGesture("the wheel notch", {qId}, [&] { ed->eqNudgeQ(band, +1); });
-                put(qId, wasQ);
-                checkNothing("a wheel notch with no delta", [&] { ed->eqNudgeQ(band, 0); });
+                    // A wheel notch and a double-click have no release: each is one
+                    // complete begin, change and end; a notch carrying no delta is not
+                    // an edit at all and sends nothing.
+                    const std::string qId = "bands." + std::to_string(band) + ".q";
+                    const double wasQ = raw(qId);
+                    checkGesture("the wheel notch", {qId}, [&] {
+                        sendMouseWheel(*surface, bandPoint(band), 0.5f);
+                    });
+                    put(qId, wasQ);
+                    checkNothing("a wheel notch with no delta", [&] {
+                        sendMouseWheel(*surface, bandPoint(band), 0.0f);
+                    });
 
-                const double wasSolo = raw("solo");
-                checkGesture("the double-click", {"solo"}, [&] { ed->eqDoubleClickHandle(band); });
-                put("solo", wasSolo);
+                    const double wasSolo = raw("solo");
+                    checkGesture("the double-click", {"solo"}, [&] {
+                        sendMouseDoubleClick(*surface, bandPoint(band));
+                    });
+                    put("solo", wasSolo);
+                }
 
                 for (auto* p : params) p->removeListener(&log);
             }
 
-            // a drag across takes the band to the frequency under the mouse, and
-            // taking it is also what selects it for the face below
-            const float wasBand2 = float(raw("bands.1.freq"));
-            const float targetHz = float(raw("bands.2.freq"));
-            const auto from = ed->eqHandlePoint(1);
-            ed->eqDragHandle(1, { ed->eqHandlePoint(2).x, from.y });
-            ed->eqEndDrag();
-            const float nowBand2 = float(raw("bands.1.freq"));
-            const int picked = ed->eqSelection();
-            std::printf("eq: %d of %d handles drawn, band 2 dragged %.0f -> %.0f Hz (aiming at %.0f), "
-                        "selection %d\n", drawn, handles, wasBand2, nowBand2, targetHz, picked);
-            if (std::abs(nowBand2 - targetHz) > 0.02f * targetHz + 2.0f)
-                report("dragging band 2 across took it to " + std::to_string(int(nowBand2))
-                       + " Hz instead of the " + std::to_string(int(targetHz)) + " Hz under the mouse");
-            if (picked != 1)
-                report("dragging a band left the face on " + std::to_string(picked + 1)
-                       + " instead of following the hand to band 2");
+            if (surface != nullptr) {
+                // a drag across takes the band to the frequency under the mouse, and
+                // taking it is also what selects it for the face below
+                const float wasBand2 = float(raw("bands.1.freq"));
+                const float targetHz = float(raw("bands.2.freq"));
+                const auto from = bandPoint(1);
+                const auto to = bandPoint(2);
+                sendMouseDown(*surface, from);
+                sendMouseDrag(*surface, from, { to.x, from.y });
+                sendMouseUp(*surface, { to.x, from.y });
+                const float nowBand2 = float(raw("bands.1.freq"));
+                const int picked = ed->eqSelection();
+                std::printf("eq: %d of %d handles drawn, band 2 dragged %.0f -> %.0f Hz (aiming at %.0f), "
+                            "selection %d\n", drawn, handles, wasBand2, nowBand2, targetHz, picked);
+                if (std::abs(nowBand2 - targetHz) > 0.02f * targetHz + 2.0f)
+                    report("dragging band 2 across took it to " + std::to_string(int(nowBand2))
+                           + " Hz instead of the " + std::to_string(int(targetHz)) + " Hz under the mouse");
+                if (picked != 1)
+                    report("dragging a band left the face on " + std::to_string(picked + 1)
+                           + " instead of following the hand to band 2");
 
-            // up and down is gain, and the parameter's own range still holds
-            const float wasGain = float(raw("bands.0.gain"));
-            const auto band1 = ed->eqHandlePoint(0);
-            ed->eqDragHandle(0, { band1.x, band1.y - 30.0f });
-            ed->eqEndDrag();
-            const float gainUp = float(raw("bands.0.gain"));
-            if (!(gainUp > wasGain))
-                report("dragging band 1 up did not raise its gain (" + std::to_string(wasGain)
-                       + " -> " + std::to_string(gainUp) + " dB)");
-            if (gainUp < -18.0f || gainUp > 18.0f)
-                report("a dragged band gain left its range: " + std::to_string(gainUp) + " dB");
+                // up and down is gain, and the parameter's own range still holds
+                const float wasGain = float(raw("bands.0.gain"));
+                const auto band1 = bandPoint(0);
+                sendMouseDown(*surface, band1);
+                sendMouseDrag(*surface, band1, { band1.x, band1.y - 30.0f });
+                sendMouseUp(*surface, { band1.x, band1.y - 30.0f });
+                const float gainUp = float(raw("bands.0.gain"));
+                if (!(gainUp > wasGain))
+                    report("dragging band 1 up did not raise its gain (" + std::to_string(wasGain)
+                           + " -> " + std::to_string(gainUp) + " dB)");
+                if (gainUp < -18.0f || gainUp > 18.0f)
+                    report("a dragged band gain left its range: " + std::to_string(gainUp) + " dB");
 
-            // the sixth band is dragged across for its frequency too — the fifth
-            // crossover makes it a real band, not a float riding the sum
-            const float wasTop = float(raw("bands.5.freq"));
-            const auto topAt = ed->eqHandlePoint(5);
-            ed->eqDragHandle(5, { topAt.x - 40.0f, topAt.y });
-            ed->eqEndDrag();
-            const float topNow = float(raw("bands.5.freq"));
-            if (!(topNow < wasTop * 0.95f))
-                report("dragging band 6 40 px left moved it from " + std::to_string(int(wasTop))
-                       + " to " + std::to_string(int(topNow)) + " Hz");
+                // the sixth band is dragged across for its frequency too — the fifth
+                // crossover makes it a real band, not a float riding the sum
+                const float wasTop = float(raw("bands.5.freq"));
+                const auto topAt = bandPoint(5);
+                sendMouseDown(*surface, topAt);
+                sendMouseDrag(*surface, topAt, { topAt.x - 40.0f, topAt.y });
+                sendMouseUp(*surface, { topAt.x - 40.0f, topAt.y });
+                const float topNow = float(raw("bands.5.freq"));
+                if (!(topNow < wasTop * 0.95f))
+                    report("dragging band 6 40 px left moved it from " + std::to_string(int(wasTop))
+                           + " to " + std::to_string(int(topNow)) + " Hz");
 
-            // and a split cannot be dragged past the one above it
-            const float otherSplit = float(raw("xf.1"));
-            const auto split = ed->eqCrossoverPoint(0);
-            ed->eqDragCrossover(0, { 1200.0f, split.y });
-            ed->eqEndDrag();
-            const float splitNow = float(raw("xf.0"));
-            if (splitNow > otherSplit / 1.35f + 2.0f)
-                report("split 1 was dragged to " + std::to_string(int(splitNow))
-                       + " Hz, past the " + std::to_string(int(otherSplit / 1.35f))
-                       + " Hz its neighbour allows");
-            std::printf("eq: band 6 %.0f -> %.0f Hz, split 1 held at %.0f Hz (neighbour allows %.0f)\n",
-                        wasTop, topNow, splitNow, otherSplit / 1.35f);
+                // and a split cannot be dragged past the one above it
+                const float otherSplit = float(raw("xf.1"));
+                const auto split = crossoverPoint(0);
+                // far enough right that the neighbour limit is what stops it, in
+                // the coordinates the press arrived in
+                const auto far = split.withX(split.x + 2000.0f);
+                sendMouseDown(*surface, split);
+                sendMouseDrag(*surface, split, far);
+                sendMouseUp(*surface, far);
+                const float splitNow = float(raw("xf.0"));
+                if (splitNow > otherSplit / 1.35f + 2.0f)
+                    report("split 1 was dragged to " + std::to_string(int(splitNow))
+                           + " Hz, past the " + std::to_string(int(otherSplit / 1.35f))
+                           + " Hz its neighbour allows");
+                std::printf("eq: band 6 %.0f -> %.0f Hz, split 1 held at %.0f Hz (neighbour allows %.0f)\n",
+                            wasTop, topNow, splitNow, otherSplit / 1.35f);
 
-            // put the panel back: the checks after this one look at the curve
-            put("bands.1.freq", wasBand2);
-            put("bands.0.gain", wasGain);
-            put("bands.5.freq", wasTop);
-            put("xf.0", 80.0);
+                // put the panel back: the checks after this one look at the curve
+                put("bands.1.freq", wasBand2);
+                put("bands.0.gain", wasGain);
+                put("bands.5.freq", wasTop);
+                put("xf.0", 80.0);
+            }
         }
     }
 

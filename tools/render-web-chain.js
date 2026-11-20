@@ -8,17 +8,18 @@
    file, so both chains see identical samples rather than two attempts at the
    same waveform.
 
-   Usage:  see native/Tests/render_compare.sh, which sets __OUT__ and loads this
-           script from the repo root. The shell has no argv, so the output
-           directory arrives in a global rather than as an argument.
+   Usage:  see native/Tests/render_compare.sh, which loads this script from the
+           repo root. jsc's shell has no argv, so the run arrives in globals:
+           __OUT__ (required), __PROFILE__, or __PRESET__+__RATE__+__OS__ with
+           __CASES__ naming the file render_compare --write-cases wrote.
    Writes: <out-dir>/input.txt, <out-dir>/web.txt       (one "L R" pair per line)
    ========================================================================== */
 
 const OUT_DIR = typeof globalThis.__OUT__ === "string" ? globalThis.__OUT__ : "/tmp/vx-render";
-const SR = 48000;
+// the rate is part of the configuration, not of the comparison: the factory
+// program cases render the same rates as the golden audio half
+const SR = Number.isFinite(globalThis.__RATE__) ? globalThis.__RATE__ : 48000;
 const BLOCK = 128;
-const SECONDS = 2.0;
-const FRAMES = Math.round(SR * SECONDS);
 
 globalThis.sampleRate = SR;
 globalThis.currentFrame = 0;
@@ -56,28 +57,51 @@ function makeInput() {
   return [l, r];
 }
 
+/* Diagnostic profiles, so a mismatch can be traced to a stage: "bypass" is the
+   dry path alone, "nopitch" drops the shifter, "bare" leaves trims and limiter.
+   The C++ side reads the same profile name; a name neither knows fails rather
+   than comparing the panel's defaults against themselves. */
+const PROFILE = typeof globalThis.__PROFILE__ === "string" ? globalThis.__PROFILE__ : "default";
+const PROFILES = {
+  bypass: { bypass: true },
+  nopitch: { pitchOn: false },
+  noformant: { formantOn: false },
+  nostrength: { strength: 0 },
+  nobands: { pitchOn: false, bands: [{ on: false }, { on: false }, { on: false },
+    { on: false }, { on: false }, { on: false }] },
+  nomb: { pitchOn: false, mbOn: false },
+  bare: { pitchOn: false, deessOn: false, mbOn: false },
+};
+
+/* A factory program is not transcribed here: render_compare.cpp writes the
+   programs from FactoryPresets.h in this processor's parameter shape, along with
+   the render length the golden audio half uses, so the web render of "Lead
+   Vocal" is the same program over the same signal. */
+const PRESET = typeof globalThis.__PRESET__ === "string" ? globalThis.__PRESET__ : "";
+const CASES_FILE = typeof globalThis.__CASES__ === "string" ? globalThis.__CASES__ : "";
+const OS = Number.isFinite(globalThis.__OS__) ? globalThis.__OS__ : 2;
+
+let OVERRIDES = PROFILE === "default" ? {} : PROFILES[PROFILE];
+let seconds = 2.0;                     // the diagnostic profiles' length
+if (PRESET) {
+  const cases = JSON.parse(readFile(CASES_FILE));
+  const program = cases.programs[PRESET];
+  if (!program) throw new Error("no factory program named " + PRESET + " in " + CASES_FILE);
+  OVERRIDES = { ...program, oversample: OS };
+  seconds = cases.seconds;
+}
+if (!OVERRIDES) throw new Error("no diagnostic profile named " + PROFILE);
+
+const FRAMES = Math.round(SR * seconds);
 const [inL, inR] = makeInput();
 const outL = new Float32Array(FRAMES);
 const outR = new Float32Array(FRAMES);
 
-/* Diagnostic profiles, so a mismatch can be traced to a stage: "bypass" is the
-   dry path alone, "nopitch" drops the shifter, "bare" leaves trims and limiter.
-   The C++ side reads the same profile name. */
-const PROFILE = typeof globalThis.__PROFILE__ === "string" ? globalThis.__PROFILE__ : "default";
-const OVERRIDES = {
-  bypass: { bypass: true },
-  nopitch: { pitchOn: false },
-  nodeess: { pitchOn: false, deessOn: false },
-  noformant: { formantOn: false },
-  nostrength: { strength: 0 },
-  nobands: { pitchOn: false, bands: [{ on: false }, { on: false }, { on: false }, { on: false }] },
-  nomb: { pitchOn: false, mbOn: false },
-  bare: { pitchOn: false, deessOn: false, mbOn: false },
-}[PROFILE] || {};
-
 const proc = new Registered({ processorOptions: { params: OVERRIDES } });
 for (let start = 0; start < FRAMES; start += BLOCK) {
-  const n = BLOCK;
+  // a rate can leave a partial quantum at the end (44.1 kHz over 0.4 s), and a
+  // subarray past the end throws
+  const n = Math.min(BLOCK, FRAMES - start);
   const il = inL.subarray(start, start + n);
   const ir = inR.subarray(start, start + n);
   const ol = new Float32Array(n);
@@ -100,4 +124,5 @@ writeStereo("web.txt", outL, outR);
 
 let peak = 0;
 for (let n = 0; n < FRAMES; n++) peak = Math.max(peak, Math.abs(outL[n]), Math.abs(outR[n]));
-print("web chain: " + FRAMES + " frames @ " + SR + " Hz, peak " + peak.toFixed(4));
+const label = PRESET ? PRESET + " @" + SR + " Hz, " + OS + "x" : PROFILE;
+print("web chain: " + label + ", " + FRAMES + " frames @ " + SR + " Hz, peak " + peak.toFixed(4));

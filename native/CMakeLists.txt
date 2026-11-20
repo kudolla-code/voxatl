@@ -393,7 +393,12 @@ target_include_directories(editor_snapshot PRIVATE Source "${CMAKE_CURRENT_BINAR
 target_compile_definitions(editor_snapshot PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_STANDALONE_APPLICATION=1)
+    JUCE_STANDALONE_APPLICATION=1
+    # The audit drives posted control messages itself, as a window's event loop
+    # would: a ToggleButton's Return is a command, and a ComboBox's selection is
+    # an async notification. The console test has no application loop, so it runs
+    # short dispatch slices while it holds the input open.
+    JUCE_MODAL_LOOPS_PERMITTED=1)
 target_link_libraries(editor_snapshot PRIVATE
     VoxAtlFonts
     juce::juce_audio_utils
