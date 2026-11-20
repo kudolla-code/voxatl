@@ -25,7 +25,10 @@
 # An Audio Unit is reached through the Audio Component registrar, which answers
 # only inside a login session. On a Mac with nobody at the console the AU checks
 # are recorded as skipped with that reason; the VST3 loads either way, because it
-# is loaded from its own bundle.
+# is loaded from its own bundle. Those two skips are the most that machine can
+# explain, and the run fails when there are more: a skip is counted without
+# replacing the check it stands in for, so a check that stopped running would
+# leave the summary reading exactly as a clean run does.
 #
 # Needs native/build/host_test_artefacts/Release/host_test — the packaging run
 # builds it. The point is a real host loading the installed bundles, not the
@@ -98,6 +101,12 @@ case "$(stat -f '%Su' /dev/console 2>/dev/null)" in
     ""|loginwindow|root|_mbsetupuser) logged_in=0 ;;
     *) logged_in=1 ;;
 esac
+
+# The skips this machine can explain: without a login session the registrar
+# cannot see an Audio Unit, so the two auval checks — before and after removal —
+# have nothing to ask. Everything else here is checkable on any Mac.
+expected_skips=0
+[ "$logged_in" -eq 1 ] || expected_skips=2
 
 # ---- the Mac before the image ---------------------------------------------
 
@@ -304,6 +313,17 @@ if [ -d "$state/before/vst" ]; then
     fi
 else
     absent "the Mac is left with no VST3 of this name" "$vst_dest"
+fi
+
+# A skip replaces a pass without changing the count, so a check that stopped
+# running leaves the summary reading exactly as it does on a clean run: the same
+# checks, the same zero failures, the same skips — which is also what a run looks
+# like whose AU checks were never made. Held to the number above, one more skip
+# fails the run rather than hiding inside that line.
+if [ "$skips" -le "$expected_skips" ]; then
+    ok "the run skipped $skips checks, and $expected_skips is what this machine explains"
+else
+    fail "the run skipped $skips checks, more than the $expected_skips this machine explains: a check that used to run now says skipped"
 fi
 
 printf '\nclean  %d checks, %d failures' "$checks" "$failures"
