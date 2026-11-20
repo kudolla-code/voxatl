@@ -73,8 +73,11 @@ for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
     # a downloaded image carries the flag; a host refuses a flagged bundle
     xattr -dr com.apple.quarantine "$to" 2>/dev/null || true
     diff -r "$from" "$to" >/dev/null || die "the installed $name is not the one in $SOURCE"
-    codesign --verify --deep --strict "$to" 2>/dev/null \
-        || say "  warning: $name's signature does not verify (it may still load ad-hoc)"
+    # The proof the packaging run ends with fails a bundle that does not verify, so
+    # this fails it too: an ad-hoc-signed build verifies like any other, and a
+    # signature that no longer matches is not something to install quietly.
+    codesign --verify --deep --strict "$to" >/dev/null 2>&1 \
+        || die "the installed $name does not verify, so the copy in $SOURCE is damaged — get the image again"
     installed=$((installed + 1))
     say "  installed $to"
 done
