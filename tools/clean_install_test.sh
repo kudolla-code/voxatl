@@ -11,13 +11,16 @@
 # through the Audio Component registrar and loads in a host, and the VST3 loads in
 # the same host. Then it removes both and requires that the AU no longer
 # validates and the VST3 no longer loads, so "removes them again" is checked
-# rather than assumed.
+# rather than assumed. The quarantine clear is exercised the same way: the folder
+# is installed from a second time with the flag set on it, since an image built on
+# this Mac never carries one, and both bundles have to land clean.
 #
-# Anything already installed at those two paths is kept aside first and put back
-# on the way out, however this script ends — a failure, Ctrl-C, a TERM — so
-# running it on a machine that plays the plug-ins does not cost the build that
-# was there. On a Mac that has never had VoxAtl there is nothing to keep aside,
-# and the folders are left as empty as they started.
+# Anything already installed at those two paths is copied aside and compared
+# with the original before either is removed — a copy that fails stops the run
+# with nothing deleted — and put back on the way out, however this script ends —
+# a failure, Ctrl-C, a TERM — so running it on a machine that plays the plug-ins
+# does not cost the build that was there. On a Mac that has never had VoxAtl there
+# is nothing to keep aside, and the folders are left as empty as they started.
 #
 # An Audio Unit is reached through the Audio Component registrar, which answers
 # only inside a login session. On a Mac with nobody at the console the AU checks
@@ -32,6 +35,12 @@ set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 image="${1:-$root/dist/VoxAtl.dmg}"
 host_test="${HOST_TEST:-$root/native/build/host_test_artefacts/Release/host_test}"
+# host_test holds dyld's real path for the bundle it loaded against the path it was
+# given, and dyld reports the real one: a HOME spelled through a symlink (a mktemp
+# -d under /var/folders, whose real path is /private/var/folders) would make an
+# installed bundle look like another file and fail checks on a good image.
+[ -n "${HOME:-}" ] && [ -d "$HOME" ] || { printf 'no HOME to install into\n' >&2; exit 2; }
+HOME="$(cd "$HOME" && pwd -P)"
 au_dest="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
 vst_dest="$HOME/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3"
 checks=0
@@ -69,6 +78,14 @@ restore_previous() {
     [ -d "$state/before/vst" ] && ditto "$state/before/vst" "$vst_dest"
 }
 
+# ditto can stop on a full disk or a permission it does not have, and whatever it
+# wrote then is not the plug-in: diff -r is the proof that the copy is the original
+# before the rm below deletes the only one this Mac has.
+backup() { # installed bundle, where its copy goes
+    [ -e "$1" ] || return 0
+    ditto "$1" "$2" && diff -r "$1" "$2" >/dev/null
+}
+
 # ---- what this Mac can check ----------------------------------------------
 
 [ "$(uname -s)" = "Darwin" ] || { printf 'these are macOS plug-ins\n' >&2; exit 2; }
@@ -86,10 +103,13 @@ esac
 
 state="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-clean-install.XXXXXX")"
 mkdir -p "$state/before"
-[ -e "$au_dest" ] && ditto "$au_dest" "$state/before/au"
-[ -e "$vst_dest" ] && ditto "$vst_dest" "$state/before/vst"
-restore_pending=1
-rm -rf "$au_dest" "$vst_dest"
+if backup "$au_dest" "$state/before/au" && backup "$vst_dest" "$state/before/vst"; then
+    restore_pending=1
+    rm -rf "$au_dest" "$vst_dest"
+else
+    printf 'could not copy an installed plug-in to %s, so nothing was removed\n' "$state/before" >&2
+    exit 1
+fi
 absent "the Mac starts with no Audio Unit of this name installed" "$au_dest"
 absent "the Mac starts with no VST3 of this name installed" "$vst_dest"
 
@@ -196,6 +216,49 @@ if [ "$logged_in" -eq 1 ]; then
         fail "the AU the host opened is the one installed from the image"
     fi
 fi
+
+# ---- the flag a download carries, which an image built here never does -----
+# The two "is not quarantined" checks above hold whatever the installer does: an
+# image built on this Mac was never flagged, so the clear has had nothing to
+# clear. The image's folder is therefore copied out, flagged, and installed from
+# again. cp -R is the copy the installer makes, so the first check proves the flag
+# survives it: without that, a clean destination would say nothing about the
+# clearing. This comes after the loads because a bundle whose flag was not cleared
+# does not merely fail to load — a host handed one blocks until someone answers a
+# security question on a machine that has nobody to answer it.
+
+quarantined() { xattr -p com.apple.quarantine "$1" >/dev/null 2>&1; }
+flagged="$state/flagged"
+ditto "$vol/Plug-Ins" "$flagged"
+xattr -w -r com.apple.quarantine '0083;00000000;VoxAtl;' "$flagged"
+cp -R "$flagged/VoxAtl.vst3/Contents/MacOS/VoxAtl" "$state/flag-probe"
+if quarantined "$flagged/VoxAtl.vst3" && quarantined "$flagged/VoxAtl.vst3/Contents/MacOS/VoxAtl" \
+        && quarantined "$state/flag-probe"; then
+    ok "the folder the installer is given is quarantined, and a copy keeps the flag"
+else
+    fail "the folder the installer is given is quarantined, and a copy keeps the flag"
+fi
+
+if "$vol/Install Plug-Ins.command" "$flagged" </dev/null >"$state/installer-flagged.log" 2>&1; then
+    ok "the installer, given a quarantined folder, exits 0"
+else
+    fail "the installer, given a quarantined folder, exits 0"
+    tail -5 "$state/installer-flagged.log" | sed 's/^/    /'
+fi
+
+# Anywhere in the bundle, not just at its root: a download flags every file it
+# writes, and a host can be given a flagged binary inside a clean bundle.
+cleared() { # label, installed bundle
+    local label="$1" to="$2" left
+    left="$(xattr -r -l "$to" 2>/dev/null | grep -c 'com.apple.quarantine')"
+    if [ "$left" -eq 0 ]; then
+        ok "the installer cleared the quarantine flag from the $label it was given"
+    else
+        fail "the installer cleared the quarantine flag from the $label it was given ($left entries still flagged)"
+    fi
+}
+cleared "Audio Unit" "$au_dest"
+cleared "VST3" "$vst_dest"
 
 # ---- removing them again --------------------------------------------------
 
