@@ -26,6 +26,26 @@ add_compile_definitions(VOXATL_VERSION="${PROJECT_VERSION}")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Reproducible builds. Two build directories of the same sources differ only in the
+# paths clang records — in __FILE__, in debug info, and in the working directory it
+# names — so both roots are mapped to fixed names (-ffile-prefix-map is clang's
+# debug-plus-macro map). Apple's ar also stamps every archive member with the
+# current time unless ZERO_AR_DATE is set; make and ninja run that command in their
+# own environment, so the variable rides on the archive rule rather than being set
+# here.
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/voxatl"
+    "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/voxatl-build")
+# ar dates the members it writes and ranlib dates the symbol table it adds; both
+# honour ZERO_AR_DATE, so both rules carry it. The rest of each rule is CMake's own
+# default, kept so extra ar flags still reach the command.
+foreach (lang IN ITEMS C CXX)
+    set(CMAKE_${lang}_ARCHIVE_CREATE
+        "<CMAKE_COMMAND> -E env ZERO_AR_DATE=1 <CMAKE_AR> qc <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${lang}_ARCHIVE_FINISH
+        "<CMAKE_COMMAND> -E env ZERO_AR_DATE=1 <CMAKE_RANLIB> <TARGET>")
+endforeach ()
+
 # JUCE is fetched next to this file (see README: third_party/JUCE, tag 8.0.4).
 add_subdirectory(third_party/JUCE)
 
