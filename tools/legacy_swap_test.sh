@@ -60,11 +60,11 @@ contains "the packaging arms the restore this test interrupts" \
 contains "the packaging puts the shipped bundles back through it" \
          'legacy_swap_restore \' "$packaging"
 
-au_marker() { # au_marker <box> — the marker in the installed Audio Unit
-    cat "$1/home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl" 2>/dev/null
+au_marker() { # au_marker <box> — what the installed Audio Unit says it is
+    "$1/home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl" 2>/dev/null
 }
-vst_marker() { # vst_marker <box> — the marker in the installed VST3
-    cat "$1/home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl" 2>/dev/null
+vst_marker() { # vst_marker <box> — what the installed VST3 says it is
+    "$1/home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl" 2>/dev/null
 }
 
 # ---- the sandbox -----------------------------------------------------------
@@ -73,7 +73,20 @@ fixtures() { # fixtures <dir> <marker>
     local dir="$1" marker="$2" name
     for name in VoxAtl.component VoxAtl.vst3; do
         mkdir -p "$dir/$name/Contents/MacOS"
-        printf '%s\n' "$marker" > "$dir/$name/Contents/MacOS/VoxAtl"
+        # The installer copies, diffs and then verifies what it installed, so a
+        # stand-in bundle that is a text file never reaches the swap: it is
+        # refused as damaged. These are real (tiny) executables, signed the way
+        # the build signs its bundles, and the marker is what one prints.
+        printf '#include <stdio.h>\nint main(void) { puts("%s"); return 0; }\n' "$marker" \
+            > "$dir/$name/marker.c"
+        cc -o "$dir/$name/Contents/MacOS/VoxAtl" "$dir/$name/marker.c" || return 1
+        rm -f "$dir/$name/marker.c"
+        plutil -create xml1 "$dir/$name/Contents/Info.plist" || return 1
+        plutil -insert CFBundleExecutable -string VoxAtl "$dir/$name/Contents/Info.plist" || return 1
+        plutil -insert CFBundleIdentifier -string local.voxatl.swap-test \
+            "$dir/$name/Contents/Info.plist" || return 1
+        plutil -insert CFBundlePackageType -string BNDL "$dir/$name/Contents/Info.plist" || return 1
+        codesign --force --deep --sign - "$dir/$name" || return 1
     done
 }
 
