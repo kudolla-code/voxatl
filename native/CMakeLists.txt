@@ -46,7 +46,11 @@ foreach (lang IN ITEMS C CXX)
         "<CMAKE_COMMAND> -E env ZERO_AR_DATE=1 <CMAKE_RANLIB> <TARGET>")
 endforeach ()
 
-# JUCE is fetched next to this file (see README: third_party/JUCE, tag 8.0.4).
+# JUCE is fetched next to this file by bootstrap.sh (README: third_party/JUCE,
+# tag 8.0.4); say how to get it rather than leaving add_subdirectory's error.
+if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
+    message(FATAL_ERROR "JUCE 8.0.4 is missing: run `bash bootstrap.sh` from native/ first")
+endif()
 add_subdirectory(third_party/JUCE)
 
 # The editor sources' hash, compiled into every target that builds the editor.
@@ -152,7 +156,7 @@ endif()
 set(VOXATL_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../dist/icon/VoxAtl.icns")
 if (APPLE)
     if (NOT EXISTS "${VOXATL_ICON}")
-        message(FATAL_ERROR "${VOXATL_ICON} is missing: both bundles copy it (see the README)")
+        message(FATAL_ERROR "${VOXATL_ICON} is missing: run `bash bootstrap.sh` from native/ first")
     endif()
     add_custom_command(TARGET VoxAtl_All POST_BUILD
         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
