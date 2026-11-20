@@ -803,8 +803,10 @@ the tool takes the logs only:
   the packaging run, so a broken harness or a regression fails in a minute rather
   than at the end of a packaging run, and its "what the image records" step
   refuses a record that carries no verdict.
-- `build/cpu_bench`: **54 configurations, 0 failures** against
-  `Tests/cpu_baseline.txt` at a 25 % threshold. The full chain carries 15.9
+- `build/cpu_bench`: the desk run, measured against `Tests/cpu_baseline.txt`
+  at a 25 % threshold. It is not part of the packaging gate — the bench times
+  this machine, and a build running beside it moves the result — so no pass
+  count is quoted here. The full chain carries 15.9
   instances per core at 48 kHz / 2x / normal (6.3 % of one core per instance) on
   the development machine; the slowest configuration is 192 kHz / 4x at 3.2
   instances per core (31 %). 4x costs 1.5x the 2x load at the same rate and

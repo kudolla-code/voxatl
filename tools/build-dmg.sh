@@ -940,10 +940,6 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # the self-test slot is always passed, "-" when it did not run, so the
     # positions stay fixed rather than shifting when the state run is missing
     if [ -f "$selftest_log" ]; then logs="$logs $selftest_log"; else logs="$logs -"; fi
-    # cpu_bench compares this machine against a machine-specific baseline, so the
-    # packaging run does not run it (the desk run does). "-" keeps the slot and
-    # makes the record say the figure was not run instead of leaving it unheld.
-    logs="$logs -"
     missing=""
     for log in $logs; do
         case "$log" in -) continue ;; esac

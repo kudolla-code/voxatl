@@ -41,9 +41,9 @@ import pathlib
 import re
 import sys
 
-# Each entry: which README states it, the wording, and where the truth comes
-# from — a test's log, or a count of matches in a source file for a number no log
-# prints (the panel's self-test reports its checks in the browser, not to a file).
+# Each entry: which README states it, the wording, and the test log the truth
+# comes from (the panel's self-test reports its checks in the browser, and
+# tools/selftest_check.py writes that line to a log).
 # `unit` is what a single-number sentence is counting: `preset_test` prints
 # failures only, so its sentence carries one number and means failures.
 SUITES = (
@@ -139,7 +139,10 @@ def read_tail(path, pattern):
     `host_test` prints one summary per bundle plus a combined one, so the line
     that counts is the last one it wrote.
     """
-    text = pathlib.Path(path).read_text(errors="replace")
+    try:
+        text = pathlib.Path(path).read_text(errors="replace")
+    except OSError:
+        return None
     found = list(pattern.finditer(text))
     if not found:
         return None
@@ -180,7 +183,7 @@ def main(argv):
     # the repository root rather than guessed from the log paths
     root = pathlib.Path(__file__).resolve().parents[2]
     usage = ("usage: readme_counts.py [--root DIR] chain.log preset.log host.log "
-             "[state.log selftest.log]\n")
+             "state.log selftest.log\n")
     if "--root" in rest:
         at = rest.index("--root")
         if at + 1 >= len(rest):
@@ -188,14 +191,10 @@ def main(argv):
             return 2
         root = pathlib.Path(rest[at + 1])
         del rest[at:at + 2]
-    # Five logs name state before self-test. The state and self-test slots are
-    # passed together, with `-` for one that did not run; a fourth log is never
-    # guessed at.
-    if len(rest) == 5:
-        names = ("chain", "preset", "host", "state", "selftest")
-    elif len(rest) == 3:
-        names = ("chain", "preset", "host")
-    else:
+    # Five logs, in this order: the state and self-test slots are passed together,
+    # with `-` for one that did not run; a log is never guessed at from position.
+    names = ("chain", "preset", "host", "state", "selftest")
+    if len(rest) != len(names):
         sys.stderr.write(usage)
         return 2
     logs = dict(zip(names, rest))
@@ -228,8 +227,10 @@ def main(argv):
         if log_path is None or log_path == "-":
             # not run this time (no browser to run it in, or the host test was handed
             # the VST3 alone): the packaging run says so in its own record, and said
-            # so before reaching this tool
-            skipped.append(suite["name"])
+            # so before reaching this tool. One name can anchor more than one
+            # sentence, so report it once.
+            if suite["name"] not in skipped:
+                skipped.append(suite["name"])
             continue
         actual = read_tail(log_path, suite["counts"])
         if actual is None:
