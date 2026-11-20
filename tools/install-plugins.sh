@@ -84,11 +84,24 @@ done
 
 [ "$installed" -gt 0 ] || die "$SOURCE holds neither $AU_NAME nor $VST_NAME"
 
+# The Audio Unit list and auval below are about this Mac, not about the folder the
+# bundles went into. tools/build-dmg.sh installs into a throwaway HOME to prove
+# this script without replacing the plug-ins of the machine that built the image,
+# and asks for neither: refreshing a list this copy is not in, or validating
+# whatever the machine had before, would say nothing about this copy.
+sandbox="${VOXATL_INSTALL_SANDBOX:-0}"
+if [ "$sandbox" = "1" ]; then
+    say ""
+    say "  installing into a throwaway HOME: this Mac's Audio Unit list and auval are left alone"
+fi
+
 # The AU list is a cache: a host that was open before the copy keeps the old one
 # until this restarts. Failure here is normal on a machine with no host running.
-killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+if [ "$sandbox" != "1" ]; then
+    killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+fi
 
-if [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
+if [ "$sandbox" != "1" ] && [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
     say ""
     say "  checking that macOS can load the Audio Unit (auval)…"
     auval_log="$(mktemp -t voxatl-auval)"

@@ -24,19 +24,24 @@ and the same 80 parameters as the panel, so a preset crosses between them. The
 image's `Install Plug-Ins.command` (double-clicked from the volume) copies them
 into `~/Library/Audio/Plug-Ins/Components` and `…/VST3`, compares each copy with
 the image, clears the download flag, refreshes the AudioUnit list and runs
-`auval` — the same script `tools/build-dmg.sh` runs for this Mac, so the route a
-user takes is exercised on every build. `READ ME FIRST.txt` keeps the two manual
-copies as the alternative, plus the Gatekeeper steps and
-the `auval -v aufx Vx01 VxAt` check. The plug-ins are never installed by the app
-itself — that stays a plain launcher, and the copy is the user's.
+`auval` — the same script `tools/build-dmg.sh` runs on every build, so the route a
+user takes is exercised there too, into a throwaway HOME unless `--install-here`
+is passed. `READ ME FIRST.txt` keeps the two manual copies as the alternative,
+plus the Gatekeeper steps and the `auval -v aufx Vx01 VxAt` check. The plug-ins
+are never installed by the app itself — that stays a plain launcher, and the copy
+is the user's.
 
-`tools/build-dmg.sh` ends by doing the same two things for this Mac, through that
-same script: both bundles into `~/Library/Audio/Plug-Ins`, and `VoxAtl.app` into
-`/Applications`. Replacing the app matters as much as the plug-ins — an older
-panel beside newer plug-ins makes its own notice ("these plug-ins are not the
-ones this build was made with") fire against the app, and new panel work would
-never reach the copy being launched. `--no-install` leaves both alone. A running
-app is not stopped; quit and reopen it to pick up the build.
+`tools/build-dmg.sh` ends by running that same script, but into a scratch `HOME`
+inside its own work directory: both bundles into `…/Library/Audio/Plug-Ins`, and
+`VoxAtl.app` into `…/Applications`, compared and verified the way the real install
+does. A release build is run on somebody's Mac, and the plug-ins and app already
+installed there are not its to replace. `--install-here` asks for the real folders
+— `~/Library/Audio/Plug-Ins` and `/Applications` — on a machine that plays through
+what it builds. Replacing the app matters as much as the plug-ins: an older panel
+beside newer plug-ins makes its own notice ("these plug-ins are not the ones this
+build was made with") fire against the app, and new panel work would never reach
+the copy being launched. `--no-install` installs nothing anywhere. A running app
+is not stopped; quit and reopen it to pick up the build.
 
 The app's server pushes that status instead of the panel asking for it. It watches
 the two bundles and the record (`stat` every 0.4 s, which is all it takes to notice
@@ -64,7 +69,12 @@ writes `dist/VoxAtl.dmg`. It then verifies every signature, runs
 `auval -v aufx Vx01 VxAt`, the host test, the editor's offscreen audit
 (`editor_snapshot`: layout, zoom, the size log and its clipboard report, and the
 spectrum's simplification) and the panel's layout check, and prints
-the image's SHA-256.
+the image's SHA-256. `auval` and the AU half of the host test need an Audio Unit
+installed for this Mac, so a run that does not pass `--install-here` records them
+as skipped; the image says so in its first line rather than counting them as met.
+The Intel 10.11 payload is left out of such an image for the same reason: it is
+staged only after that same check loaded it, so a release image that has to carry
+`Plug-Ins-10.11` is built with `--install-here`.
 
 `VOXATL_HEADLESS=1` runs the checks the way a build machine does: the editor
 audit, the host test and the typed-text test start without JUCE's GUI layer

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Build the whole VoxAtl distribution in one command:
 #
-#   tools/build-dmg.sh                 # ad-hoc signed image, runs on this Mac
+#   tools/build-dmg.sh                 # ad-hoc signed image; installs into a scratch HOME
+#   tools/build-dmg.sh --install-here  # …and put the plug-ins and app on this Mac
 #   tools/build-dmg.sh --notarise …    # Developer ID signature + Apple notarisation
-#   tools/build-dmg.sh --no-install    # package, but leave this Mac's plug-ins alone
+#   tools/build-dmg.sh --no-install    # package, and install nothing anywhere
 #   tools/build-dmg.sh --no-checks --allow-unchecked
 #                                      # skip the checks as well; both flags are needed
 #
@@ -14,11 +15,12 @@
 # native-versus-browser comparison, the host test, the editor's offscreen audit, the
 # README's test counts against the logs those runs wrote, the literal decoder against the old listing reader —
 # that last one only when the tool has changed since a run that passed — and the
-# panel's layout at each width it is built for),
-# installs the plug-ins into this user's
-# ~/Library/Audio/Plug-Ins so a host picks them up without a manual copy, and
-# prints the image's hash. --no-install stops short of that last step, for a
-# machine that builds the image for other people rather than playing through it.
+# panel's layout at each width it is built for), installs the plug-ins with the
+# image's own installer, and prints the image's hash. That install goes into a
+# scratch HOME inside this run's work directory, not into this Mac's ~/Library and
+# /Applications: a release build must not replace what is installed on the machine
+# it was built on. --install-here asks for the real folders, for a machine that
+# plays through the plug-ins it builds; --no-install installs nothing at all.
 #
 # The finished image is then opened by tools/verify-image.sh and checked against
 # the record it carries; a run whose image does not match fails before any
@@ -45,7 +47,8 @@ run_arguments="${*:-none}"
 # registrar, which loads the installed copy and not a path a caller names, so this
 # is the path every AU check has to be given: host_test compares the image it
 # opened against the bundle it was handed and fails when they are not the same
-# file. build-dmg.sh installs dist/plugins here before it runs those checks.
+# file. With --install-here, build-dmg.sh installs dist/plugins here before it runs
+# those checks.
 au_installed="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
 
 step() {
@@ -63,7 +66,8 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 notarise=0
 checks=1
-install=1
+# sandbox | here | none — see "where the install goes" below
+install="sandbox"
 # --no-checks on its own is refused: writing an image that never met the literal
 # guards, the parameter ranges or auval is a deliberate act, not a typo
 unchecked_ok=0
@@ -77,7 +81,12 @@ while [ $# -gt 0 ]; do
         --notarise)   notarise=1; shift ;;
         --no-checks)  checks=0; shift ;;
         --allow-unchecked) unchecked_ok=1; shift ;;
-        --no-install) install=0; shift ;;
+        --install-here)
+            [ "$install" != "none" ] || die "--install-here and --no-install contradict each other"
+            install="here"; shift ;;
+        --no-install)
+            [ "$install" != "here" ] || die "--no-install and --install-here contradict each other"
+            install="none"; shift ;;
         --identity)   [ $# -ge 2 ] || die "--identity needs a value"; identity="$2"; shift 2 ;;
         -h|--help)    awk 'NR > 1 { if (/^#/) print; else exit }' "$0"; exit 0 ;;
         *)            die "unknown argument: $1" ;;
@@ -146,6 +155,23 @@ record=""
 # last one, so it has to survive until the exit trap runs rather than be removed
 # by hand at each end.
 workdir="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-build.XXXXXX")"
+
+# Where the install goes. A release build runs on somebody's Mac, and the two
+# places this used to write — this user's plug-in folders and the app in
+# /Applications — are not a build's to replace. So unless --install-here asks for
+# them, the installer and the app copy are pointed at a HOME inside this run's work
+# directory, which the exit trap removes with everything else: the same installer,
+# the same copies compared and verified, nothing outside touched.
+sandbox_install=0
+sandbox_home=""
+if [ "$install" = "sandbox" ]; then
+    sandbox_install=1
+    mkdir -p "$workdir/home"
+    # the physical path: mktemp's /var/folders is a link, and dyld reports the real
+    # one when a bundle it loaded is compared with the path a caller named
+    sandbox_home="$(cd "$workdir/home" && pwd -P)"
+fi
+
 tools_ran="$workdir/tools-ran"
 record_file="$workdir/record"
 : > "$tools_ran"
@@ -513,17 +539,27 @@ step "checking the plug-ins were built from the editor sources in this tree"
 
     # auval, the AU's parameter ranges and the AU half of the host test cannot see
     # a bundle in dist/: an Audio Unit is reached through the system's registrar,
-    # which only knows this user's plug-in folders. Without this step those checks
-    # validated whatever was installed last — a pass that could not fail on the
-    # bundle in front of it. The installer is idempotent and runs again at the end
-    # of the build.
-    step "registering the built AU and VST3 so auval and the host test can see them"
-    if [ "$install" -eq 1 ]; then
+    # which only knows this user's plug-in folders. Without --install-here those
+    # checks read whatever was installed last — a pass that could not fail on the
+    # bundle in front of it — so they report skipped instead.
+    # The installer runs either way, so the route a user takes is the one that runs
+    # on every build — but only --install-here puts the bundles where this Mac's
+    # Audio Unit registrar looks. A sandbox install proves the copies, the
+    # quarantine clear and the signature; the registrar still knows the real folder.
+    step "installing the built bundles with the image's installer"
+    if [ "$install" != "none" ]; then
         register_now="dist/stage/Install Plug-Ins.command"
         [ -x "$register_now" ] || die "the image carries no Install Plug-Ins.command"
-        "$register_now" dist/plugins </dev/null \
-            || die "the installer could not install the bundles in dist/plugins"
-        say "the built AU and VST3 are installed for this user"
+        if [ "$install" = "here" ]; then
+            "$register_now" dist/plugins </dev/null \
+                || die "the installer could not install the bundles in dist/plugins"
+            say "the built AU and VST3 are installed for this user"
+        else
+            HOME="$sandbox_home" VOXATL_INSTALL_SANDBOX=1 \
+                "$register_now" dist/plugins </dev/null \
+                || die "the installer could not install the bundles in dist/plugins"
+            say "the built AU and VST3 are installed into a throwaway HOME: $sandbox_home"
+        fi
     else
         say "--no-install: auval, the AU's ranges and the AU half of the host test cannot see a bundle that is not installed"
     fi
@@ -547,9 +583,9 @@ step "checking the plug-ins were built from the editor sources in this tree"
     note "legacy restore  $(printf '%s\n' "$swap_out" | tail -1 | sed 's/^swap  //')"
 
     step "running auval"
-    if [ "$install" -eq 0 ]; then
-        say "auval skipped: it validates the installed Audio Unit, and --no-install leaves the old one there"
-        skip_note "auval" "--no-install leaves the previous Audio Unit installed"
+    if [ "$install" != "here" ]; then
+        say "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
+        skip_note "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
     elif command -v auval >/dev/null; then
         auval_output="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
         case "$auval_output" in
@@ -601,12 +637,14 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # copied dist/plugins there and diffed the two, so that copy is this tree's
     # build. The VST3 is loaded straight from the build's own bundle.
     host_bundles=("$au_installed" dist/plugins/VoxAtl.vst3)
-    if [ "$install" -eq 0 ] || [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
+    if [ "$install" != "here" ] || [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
         host_bundles=(dist/plugins/VoxAtl.vst3)
     fi
     au_not_opened() {
         if [ "${VOXATL_HEADLESS:-0}" = "1" ]; then
             printf '%s' "no login session, so the registrar cannot answer"
+        elif [ "$install" = "sandbox" ]; then
+            printf '%s' "the bundles went into a throwaway HOME, so the registrar still knows the installed copy (--install-here installs for this Mac)"
         else
             printf '%s' "--no-install leaves the AU unregistered"
         fi
@@ -998,7 +1036,7 @@ host_test="${host_test:-native/build/host_test_artefacts/Release/host_test}"
 if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
     # `arch -x86_64` is this native arch on an Intel Mac and Rosetta on Apple
     # Silicon, so one form runs the Intel build wherever it can run at all.
-    if [ "$checks" -eq 0 ] || [ "$install" -eq 0 ] || [ ! -x "$host_test" ] \
+    if [ "$checks" -eq 0 ] || [ "$install" != "here" ] || [ ! -x "$host_test" ] \
         || ! command -v auval >/dev/null; then
         rm -rf dist/stage/Plug-Ins-10.11
         say "this run cannot load an installed Audio Unit, so Plug-Ins-10.11 is not staged"
@@ -1069,8 +1107,9 @@ fi
 # beside this run's.
 if [ "$checks" -eq 1 ]; then
     stamp_name=CHECKS.txt
-    # The first line has to say what this image actually met. A run with
-    # --no-install skips auval, the AU's ranges and the AU half of the host test;
+    # The first line has to say what this image actually met. A run that installs
+    # nothing for this Mac — --no-install, or the sandbox HOME this defaults to —
+    # skips auval, the AU's ranges and the AU half of the host test;
     # the record said "skipped" for each of them, but the line a person reads
     # first said "ran", which is the image over-claiming in the one place it is
     # quoted from. Count the notes, and name the ones that say they were skipped —
@@ -1287,46 +1326,65 @@ fi
 # Last, so only a package that passed every check reaches a host. The old bundle
 # is removed rather than copied over: a DAW caches the bundle it validated, and
 # files left behind by a previous build can keep it loading a mixture of the two.
-if [ "$install" -eq 0 ]; then
+if [ "$install" = "none" ]; then
     step "leaving this Mac's plug-ins alone"
-    say "--no-install: the bundles in dist/ are ready; nothing was copied to"
-    say "~/Library/Audio/Plug-Ins."
+    say "--no-install: the bundles in dist/ are ready; nothing was copied anywhere."
     step "done"
     say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
     say "  $stamp_note"
     exit 0
 fi
-step "installing the plug-ins for this Mac"
-[ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
+if [ "$install" = "here" ]; then
+    install_home="${HOME:-}"
+    step "installing the plug-ins for this Mac"
+else
+    install_home="$sandbox_home"
+    step "installing the plug-ins into a throwaway HOME"
+fi
+[ -n "$install_home" ] || die "there is no HOME to install into"
 installer="dist/stage/Install Plug-Ins.command"
 [ -x "$installer" ] || die "the image carries no Install Plug-Ins.command"
 # The image's own installer, with the bundles that just passed every check: one
-# implementation, so what this Mac gets is what a user dragging the app across
-# folders gets, including the quarantine clear and the registrar refresh.
-"$installer" dist/plugins </dev/null \
+# implementation, so what this run gets is what a user dragging the app across
+# folders gets, including the quarantine clear. Only --install-here refreshes this
+# Mac's Audio Unit list and validates it, because only then is that list about the
+# bundles just installed.
+HOME="$install_home" VOXATL_INSTALL_SANDBOX="$sandbox_install" \
+    "$installer" dist/plugins </dev/null \
     || die "the installer could not install the bundles in dist/plugins"
-authority="$(codesign -dv "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" 2>&1 \
+authority="$(codesign -dv "$install_home/Library/Audio/Plug-Ins/Components/VoxAtl.component" 2>&1 \
     | sed -n 's/^Authority=//p' | head -1)"
 say "authority: ${authority:-(ad-hoc signature)}"
 
-# The app in Applications is replaced by the one in this image too. Left alone it
-# keeps serving the panel it was built with, next to plug-ins from a later build:
-# the panel's own notice ("these plug-ins are not the ones this build was made
-# with") then fires against the app rather than against the plug-ins, which is
-# the one way that notice misleads. A running copy is not stopped — it keeps its
-# old files until it is quit and opened again.
-target="/Applications/VoxAtl.app"
-if [ -w /Applications ] && { [ ! -e "$target" ] || [ -w "$target" ]; }; then
+# The app is replaced by the one in this image too, in Applications for
+# --install-here and in the throwaway HOME otherwise. Left alone it keeps serving
+# the panel it was built with, next to plug-ins from a later build: the panel's own
+# notice ("these plug-ins are not the ones this build was made with") then fires
+# against the app rather than against the plug-ins, which is the one way that
+# notice misleads. A running copy is not stopped — it keeps its old files until it
+# is quit and opened again.
+if [ "$install" = "here" ]; then
+    target="/Applications/VoxAtl.app"
+else
+    # the same copy, the same comparison, into the throwaway HOME
+    target="$install_home/Applications/VoxAtl.app"
+fi
+if mkdir -p "$(dirname "$target")" 2>/dev/null && [ -w "$(dirname "$target")" ] \
+    && { [ ! -e "$target" ] || [ -w "$target" ]; }; then
     step "replacing $target with this image's app"
     rm -rf "$target" || die "could not remove the old $target"
     ditto dist/stage/VoxAtl.app "$target" || die "could not copy the app to $target"
     diff -r dist/stage/VoxAtl.app "$target" >/dev/null \
-        || die "the app installed in /Applications is not the one in this image"
+        || die "the app installed at $target is not the one in this image"
     codesign --verify --deep --strict "$target" \
-        || die "the app in /Applications does not verify after installation"
-    say "installed $target (quit and reopen it to pick up this build)"
+        || die "the app at $target does not verify after installation"
+    if [ "$install" = "here" ]; then
+        say "installed $target (quit and reopen it to pick up this build)"
+    else
+        say "installed $target"
+    fi
 else
-    step "/Applications is not writable for this user"
+    step "$(dirname "$target") is not writable for this user"
     say "the app was not copied; drag dist/stage/VoxAtl.app there yourself"
 fi
 
