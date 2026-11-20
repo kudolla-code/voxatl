@@ -138,7 +138,7 @@ snapshot_ssh() {
 # hash of the files that view is stored in. Both, because a host can print one
 # and write the other, and a change in either is a change to this machine.
 snapshot_launchd() {
-    local dir="$1" domain name state p
+    local dir="$1" domain p
     : > "$dir/launchd.txt"
     # BSD sed has no \| alternation, so the state is matched as a word rather
     # than as disabled-or-enabled: a pattern that only works under GNU sed would
@@ -157,7 +157,6 @@ snapshot_launchd() {
         [ -e "$p" ] || continue
         if [ -r "$p" ]; then
             printf 'plist %s %s\n' "$(shasum -a 256 "$p" | cut -d' ' -f1)" "$p" >> "$dir/launchd.txt"
-            cp -p "$p" "$dir/files/$(printf '%s' "$p" | tr '/' '_')" 2>/dev/null
         else
             printf 'plist unreadable %s\n' "$p" >> "$dir/launchd.txt"
         fi

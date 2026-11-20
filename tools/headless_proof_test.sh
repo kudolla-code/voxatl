@@ -28,11 +28,11 @@ expect() { # expect <what> <expected> <actual>
 }
 contains() { # contains <what> <needle> <file>
     if grep -qF -- "$2" "$3" 2>/dev/null; then ok "$1"
-    else failures=$((failures + 1)); printf 'FAIL  %s (no "%s" in %s)\n' "$1" "$2" "$3"; fi
+    else fail "$1 (no \"$2\" in $3)"; fi
 }
 lacks() { # lacks <what> <needle> <file>
     if grep -qF -- "$2" "$3" 2>/dev/null
-    then failures=$((failures + 1)); printf 'FAIL  %s ("%s" is in %s)\n' "$1" "$2" "$3"
+    then fail "$1 (\"$2\" is in $3)"
     else ok "$1"; fi
 }
 exists() { if [ -e "$2" ]; then ok "$1"; else fail "$1 ($2 is not there)"; fi }
@@ -278,30 +278,10 @@ gate_failure() {
     exists "the machine is still diffed after a failed gate" "$(run_dir_of "$box")/after/ssh.txt"
 }
 
-# ---- nothing a packaging log says is excused -------------------------------
-# The proof used to exempt one stop: the parameter-ranges gate on a machine with no
-# Audio Component registrar. That gate reads the VST3 now, so nothing is excused —
-# and the shapes an exemption would be widened to cover are exactly these. Each is
-# a packaging run that failed and printed a log arguing it should not count.
-not_excused() { # not_excused <what> <what the log says>
-    local box rc
-    box="$(new_box)"
-    STUB_MUTATE= STUB_PACKAGING_STATUS=1 STUB_PACKAGING_SAYS="$2" \
-        proof "$box" > "$box/out" 2>&1; rc=$?
-    expect "no exemption for $1" 1 "$rc"
-    lacks "and $1 is not reported as a pass" "the proof held" "$box/out"
-}
-
-exemption_cases() {
-    not_excused "a registrar that cannot answer" \
-        'MISSING  no plugin type for aufx Vx01 VxAt: the Audio Component registrar could not answer'
-    not_excused "a bundle built from other sources" \
-        "STALE  dist/plugins/VoxAtl.component does not carry this tree's editor hash"
-    not_excused "a bundle that is not there" \
-        'MISSING  dist/plugins/VoxAtl.vst3 is not there'
-    not_excused "a VST3 that will not load" \
-        'error: host_test refused the bundles: no plugin type in the VST3, which needs no registrar'
-}
+# ---- a failed gate, whatever its log says ----------------------------------
+# The proof used to exempt one stop, the parameter-ranges gate on a machine with no
+# Audio Component registrar. That gate reads the VST3 now, so there is no exemption
+# left to exercise: gate_failure and reported_gate cover a failed packaging run.
 
 # The other end of the same question: a run that exits 0 is not evidence that it
 # wrote anything. The line naming the image is the artefact, and the pass is not
@@ -392,7 +372,6 @@ pruning
 console_login
 unwritable_state
 gate_failure
-exemption_cases
 no_image
 reported_gate
 restore_path

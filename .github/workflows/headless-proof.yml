@@ -257,6 +257,11 @@ jobs:
           # loaded the plug-in, which is what --no-install used to do to these gates.
           grep -qE '^  host test +[0-9]+ checks, 0 failures' dist/stage/CHECKS.txt \
             || { echo "::error::the image's record carries no host test line with 0 failures, so this run's green does not include a host loading the plug-in"; exit 1; }
+          # The factory programs' sound. This half never skips, so a green run
+          # carries the line: without it the sound regression could fall out of
+          # build-dmg and this job would still report a release that passed it.
+          grep -qE '^  golden audio +[0-9]+ golden case\(s\), 0 failure\(s\)' dist/stage/CHECKS.txt \
+            || { echo "::error::the image's record carries no golden audio line with 0 failures, so this run's green does not include the factory programs' sound"; exit 1; }
           grep -qE '^  state round trip +[0-9]+ checks, 0 failures' dist/stage/CHECKS.txt \
             || { echo "::error::the image's record carries no state round trip line with 0 failures, so this run's green does not include a session saving and reloading"; exit 1; }
 
