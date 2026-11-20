@@ -975,9 +975,11 @@ The headless proof, and why this Mac cannot show it:
   over the VST3 — and the Audio Unit was never opened. `CHECKS.txt` says both, the
   AU skips counted in its first line, and the workflow's "what the image records"
   step fails a run whose record does not name the VST3 ranges, a clean host test,
-  a clean state round trip, or the real-time safety verdict with its block count,
-  so a green job cannot mean the contract went unread, the plug-in went unloaded
-  or the callback went unchecked.
+  a clean state round trip, the real-time safety verdict with its block count, or
+  the commit this job checked out — `CHECKS.txt` writes `with changes since that
+  commit` when the tree was dirty, and a tag must ship the commit it names — so a
+  green job cannot mean the contract went unread, the plug-in went unloaded, the
+  callback went unchecked or the image was built from an edited tree.
 
   A bundle `host_test` calls `STALE` or `MISSING`, or a VST3 it cannot read, is a
   gate failure — exit 1 — and `build-dmg.sh`'s message says which of those it was.

@@ -17,8 +17,10 @@ name: headless packaging proof
 # trip the same bundle alone: a gate that ran over one format is worth more than a
 # gate skipped for the other, and the record names the AU's ranges and the AU half
 # of the host test as skipped. Step "what the image records" holds this run to
-# both: the VST3 ranges, and a host test that loaded the plug-in and passed. Exit
-# codes are in tools/headless_proof.sh and native/README.md.
+# both: the VST3 ranges, and a host test that loaded the plug-in and passed. It
+# also holds the image to the commit this job checked out, so a tag cannot ship a
+# checkout with edits on top of it. Exit codes are in tools/headless_proof.sh and
+# native/README.md.
 #
 # A run that does finish is not taken at its word: the image is read back by
 # tools/verify-image.sh, the same verifier the packaging run ends with, and held
@@ -210,9 +212,18 @@ jobs:
       # this job is in a position to insist on. The AU cannot be opened here, so the
       # ranges come from the VST3; a record with no VST3 range line would let the job
       # go green without the shipped parameter contract having been read at all.
+      #
+      # It is also where the image has to be this commit. The record names the
+      # commit it was built from and says so when the tree had changes on top, so
+      # either a different hash or that suffix means the gates passed on code the
+      # tag does not contain — a release assembled from an edited checkout.
       - name: what the image records
         run: |
           cat dist/stage/CHECKS.txt
+          # The record abbreviates the commit the way git rev-parse --short=12 does.
+          record_commit="$(sed -nE 's/^commit +(.*)$/\1/p' dist/stage/CHECKS.txt)"
+          [ "$record_commit" = "${GITHUB_SHA:0:12}" ] \
+            || { echo "::error::the image's record names '${record_commit}' as the commit it was built from and this job checked out ${GITHUB_SHA}: an image from another commit, or from this one with changes on top of it, is not what the tag ships"; exit 1; }
           grep -q 'parameter ranges VST3:' dist/stage/CHECKS.txt \
             || { echo "::error::the shipped parameter ranges were not read from the VST3, so this run's green does not include the parameter contract"; exit 1; }
           # The callback's guarantee, from the record of the run that made this
