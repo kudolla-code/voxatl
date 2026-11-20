@@ -128,20 +128,23 @@ of key dashes sits at the foot. Regenerate it at each size the icon is asked for
 rather than resampling one bitmap, then wrap the iconset:
 
 ```sh
-python3 tools/icon.py dist/icon/VoxAtl-1024.png 1024
+mkdir -p /tmp/VoxAtl.iconset
+python3 tools/icon.py /tmp/VoxAtl-1024.png 1024
 for spec in 16:icon_16x16 32:icon_16x16@2x 32:icon_32x32 64:icon_32x32@2x \
             128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 \
             512:icon_256x256@2x 512:icon_512x512 1024:icon_512x512@2x; do
-    python3 tools/icon.py "dist/icon/VoxAtl.iconset/${spec#*:}.png" "${spec%%:*}"
+    python3 tools/icon.py "/tmp/VoxAtl.iconset/${spec#*:}.png" "${spec%%:*}"
 done
-iconutil -c icns dist/icon/VoxAtl.iconset \
-    -o dist/stage/VoxAtl.app/Contents/Resources/VoxAtl.icns
+iconutil -c icns /tmp/VoxAtl.iconset -o /tmp/VoxAtl.icns
 ```
 
-(`icon_16x16` … `icon_512x512@2x`, the ten sizes `iconutil` expects.) The panel's
-own copies come from the same drawing: `python3 tools/icon.py icon-192.png 192`
-for the tab icon, and `python3 tools/icon.py /tmp/i.png 32 --ico favicon.ico` for
-the `.ico`.
+(`icon_16x16` … `icon_512x512@2x`, the ten sizes `iconutil` expects.) The icon is
+not tracked: `bash native/bootstrap.sh` draws it into `dist/icon` on every
+checkout with `tools/icon.py`, and the drawing is deterministic, so the commands
+above are for changing the drawing rather than for preparing a build. The panel's
+own copies come
+from the same drawing: `python3 tools/icon.py icon-192.png 192` for the tab icon,
+and `python3 tools/icon.py /tmp/i.png 32 --ico favicon.ico` for the `.ico`.
 
 The AU and the VST3 carry it too. juceaide writes `CFBundleIconFile` empty and
 copies no `.icns`, so both bundles opened in Finder as a blank page; the build now

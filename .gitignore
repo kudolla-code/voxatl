@@ -2,6 +2,11 @@
 # rebuilds them, and the CI job's clean build starts by removing them — so they
 # are never part of the tree a commit describes. native/build* covers the
 # alternate trees too: build-nolto and build-legacy are output of the same kind.
+# The tracked inputs live under packaging/ (the app skeleton and READ ME);
+# native/bootstrap.sh materialises dist/ from them, draws the icon with
+# tools/icon.py, and build-dmg.sh runs it. An old packaging/icon copy must not
+# come back: it would be a second source for bytes the drawing already fixes.
+packaging/icon/
 native/build*/
 dist/
 

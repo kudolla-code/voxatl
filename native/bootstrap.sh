@@ -61,38 +61,31 @@ mkdir -p "$root/dist"
 
 swap_in() { rm -rf "$2"; mv "$1" "$2"; }
 
-# The app skeleton and the icon are tracked under packaging/ and copied whole
-# into dist/, which is disposable. build-dmg.sh runs this script, so an edit to
-# packaging/stage reaches the image instead of being copied over by hand.
-put() { # put <src-dir> <dest-dir> <what>
-    [ -d "$1" ] || die "expected $1 — run this from the repository"
-    printf 'copying the %s from %s\n' "$3" "$1"
-    tmp="$(mktemp -d "$(dirname "$2")/.$(basename "$2").XXXXXX")"
-    cp -R "$1/." "$tmp/"
-    swap_in "$tmp" "$2"
-    tmp=""
-}
+# The app skeleton is tracked under packaging/ and copied whole into dist/, which
+# is disposable. build-dmg.sh runs this script, so an edit to packaging/stage
+# reaches the image instead of being copied over by hand.
+printf 'copying the app skeleton from %s\n' "$root/packaging/stage"
+tmp="$(mktemp -d "$root/dist/.stage.XXXXXX")"
+cp -R "$root/packaging/stage/." "$tmp/"
+swap_in "$tmp" "$root/dist/stage"
+tmp=""
 
-icon="$root/packaging/icon"
-if [ -f "$icon/VoxAtl.icns" ] && [ -d "$icon/VoxAtl.iconset" ]; then
-    put "$icon" "$root/dist/icon" "app icon"
-else
-    printf 'drawing the app icon with %s\n' "$root/tools/icon.py"
-    need python3
-    need iconutil
-    tmp="$(mktemp -d "$root/dist/.icon.XXXXXX")"
-    iconset="$tmp/VoxAtl.iconset"
-    mkdir -p "$iconset"
-    for spec in 16:icon_16x16 32:icon_16x16@2x 32:icon_32x32 64:icon_32x32@2x \
-                128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 \
-                512:icon_256x256@2x 512:icon_512x512 1024:icon_512x512@2x; do
-        python3 "$root/tools/icon.py" "$iconset/${spec#*:}.png" "${spec%%:*}"
-    done
-    iconutil -c icns "$iconset" -o "$tmp/VoxAtl.icns"
-    swap_in "$tmp" "$root/dist/icon"
-    tmp=""
-fi
-
-put "$root/packaging/stage" "$root/dist/stage" "app skeleton"
+# The icon is drawn, not tracked: tools/icon.py is deterministic, so every
+# checkout builds the same bytes and there is one source for them rather than a
+# copy that could drift from the drawing.
+printf 'drawing the app icon with %s\n' "$root/tools/icon.py"
+need python3
+need iconutil
+tmp="$(mktemp -d "$root/dist/.icon.XXXXXX")"
+iconset="$tmp/VoxAtl.iconset"
+mkdir -p "$iconset"
+for spec in 16:icon_16x16 32:icon_16x16@2x 32:icon_32x32 64:icon_32x32@2x \
+            128:icon_128x128 256:icon_128x128@2x 256:icon_256x256 \
+            512:icon_256x256@2x 512:icon_512x512 1024:icon_512x512@2x; do
+    python3 "$root/tools/icon.py" "$iconset/${spec#*:}.png" "${spec%%:*}"
+done
+iconutil -c icns "$iconset" -o "$tmp/VoxAtl.icns"
+swap_in "$tmp" "$root/dist/icon"
+tmp=""
 printf 'bootstrap: JUCE %s, the app skeleton and %s are ready\n' \
     "$juce_tag" "$root/dist/icon/VoxAtl.icns"

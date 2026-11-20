@@ -261,10 +261,9 @@ note "plug-ins macOS $minos+, $archs, both bundles"
 # ---- app ------------------------------------------------------------------
 step "refreshing the panel inside the app bundle"
 [ -d "$app" ] || die "$app is missing: native/bootstrap.sh did not materialise dist/stage"
-# The .icns is tracked once under packaging/icon and materialised into
-# dist/icon; the app's copy is written here so it cannot drift from the one both
-# plug-ins and icon_check compare against. This happens before the app is signed
-# below.
+# The .icns is drawn into dist/icon by native/bootstrap.sh; the app's copy is
+# written here so it cannot drift from the one both plug-ins and icon_check
+# compare against. This happens before the app is signed below.
 mkdir -p "$app/Contents/Resources"
 cp dist/icon/VoxAtl.icns "$app/Contents/Resources/VoxAtl.icns"
 panel="$app/Contents/Resources/app"

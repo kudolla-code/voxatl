@@ -21,11 +21,11 @@ bash bootstrap.sh
 ```
 
 That puts JUCE 8.0.4 at the pinned commit
-`51d11a2be6d5c97ccf12b4e5e827006e19f0555a` in `third_party/JUCE`, and copies the
-app skeleton and icon from the tracked `packaging/` into `dist/stage/` and
-`dist/icon/`. The icon is drawn by `tools/icon.py` when `packaging/icon/` is
-absent. `tools/build-dmg.sh` runs this script itself; the rest of `dist/` is
-build output.
+`51d11a2be6d5c97ccf12b4e5e827006e19f0555a` in `third_party/JUCE`, copies the app
+skeleton from the tracked `packaging/` into `dist/stage/`, and draws the icon into
+`dist/icon/` with `tools/icon.py`. The drawing is deterministic, so every checkout
+builds the same icon. `tools/build-dmg.sh` runs this script itself; the rest of
+`dist/` is build output.
 
 Then, still in `native/`:
 
