@@ -222,6 +222,50 @@ if (APPLE)
         DEPENDS ${VOXATL_BUNDLE_TARGETS}
         COMMENT "Re-dressing the bundles after a configure that leaves CFBundleIconFile empty"
         VERBATIM)
+    # Neither of those covers the case that stopped a packaging run: the configure
+    # rewrites every bundle's Info.plist through juceaide, with an empty
+    # CFBundleIconFile, and a bundle whose link is still up to date never enters
+    # either step — so a build of one format, or a reconfigure followed by a build
+    # that finds nothing to do, leaves a bundle the icon gate rejects. The rewrite
+    # happens after this file has run, so it cannot be undone here; what can be
+    # done is a step that runs before every build of a format and re-dresses the
+    # bundle that is already on disk. Naming the format target as a dependency of
+    # the icon target would be a cycle (that target already depends on the
+    # formats), and naming the plist as a link dependency would relink on every
+    # build, because the dressing writes the plist again. So the check is before
+    # the build instead of after it. The directory test is for a tree where the
+    # format has no bundle at all (a configure without that format, a build tree
+    # that was cleared): there is nothing to dress and nothing to report, and the
+    # POST_BUILD step above takes the work when the bundle is actually made.
+    foreach (format IN LISTS VOXATL_FORMATS)
+        add_custom_target(VoxAtl_dress_${format}
+            COMMAND /bin/sh -c
+                "if [ -d \"$1\" ]; then python3 \"$2\" --icns \"$3\" \"$1\" && codesign --force --deep --sign - \"$1\"; fi"
+                _ "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py" "${VOXATL_ICON}"
+            COMMENT "Dressing the ${format} bundle if a configure has left it stale"
+            VERBATIM)
+        add_dependencies(VoxAtl_${format} VoxAtl_dress_${format})
+    endforeach()
+    # The AAX bundle is the one format nothing else can open: Pro Tools loads no
+    # copy without PACE's signature, so no run here can try it. tools/
+    # aax_validate.py reads what Pro Tools reads instead — the .aaxplugin name, both
+    # slices, the icon, the identifier in the binary, the category in the defines,
+    # the ACF exports and the signature — and it hangs off the build rather than a
+    # paragraph someone has to remember. It runs after the dressing above, because a
+    # plist a configure has just rewritten has no CFBundleIconFile and the icon
+    # check would fail on a bundle that is otherwise fine. --allow-adhoc is passed
+    # because the signature a build leaves is the ad-hoc one: PACE wrapping is
+    # tools/sign-aax.sh's step, and a bundle meant for Pro Tools is checked without
+    # the flag, where the ad-hoc signature fails it.
+    if (VOXATL_BUILD_AAX)
+        add_custom_target(VoxAtl_validate_aax ALL
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
+                    --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
+            DEPENDS VoxAtl_AAX VoxAtl_bundle_icons
+            COMMENT "Checking the AAX bundle's identifier, category, icon and signature"
+            VERBATIM)
+    endif()
 endif()
 
 # The DSP core has no JUCE dependency, so it can be built and exercised on its
@@ -497,5 +541,9 @@ if (TARGET VoxAtl_All)
     if (APPLE)
         # a build of the aggregate has to end with the bundles dressed as well
         add_dependencies(VoxAtl_All VoxAtl_bundle_icons)
+        if (VOXATL_BUILD_AAX)
+            # and with the one format nothing can open checked
+            add_dependencies(VoxAtl_All VoxAtl_validate_aax)
+        endif()
     endif()
 endif()
