@@ -11,6 +11,7 @@ find out, so it is examined instead:
 
     python3 tools/aax_validate.py native/build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
     python3 tools/aax_validate.py dist/plugins/VoxAtl.aaxplugin --defs ~/defs/Defs.txt
+    python3 tools/aax_validate.py build/.../VoxAtl.aaxplugin --allow-adhoc
 
 The identifier and the category are the two values Pro Tools keys saved state and
 menu placement to, and this project ships one of each: IDENTIFIER and CATEGORY
@@ -22,9 +23,16 @@ read from `JuceLibraryCode/*/Defs.txt` in the build tree above the bundle, or fr
 `--defs`. A copy of the bundle away from its build tree has no defines to read: the
 run says so and exits 2, a skip rather than a pass.
 
+The signature is the last thing Pro Tools reads, and the build leaves the bundle
+ad-hoc signed — the signature macOS accepts for a bundle built here and Pro Tools
+never loads. So an ad-hoc bundle is a failure unless `--allow-adhoc` says this run
+is checking a build rather than a bundle for Pro Tools (the AAX build passes that
+flag for exactly that reason). A bundle with no signature at all fails either way,
+and a PACE-wrapped one passes only when codesign names the authority it carries.
+
 Exit 0 when every check passed, 1 when one failed, 2 when there is nothing to check
-or a value could not be asked — the same shape as `vst3_validate.py`, so a
-packaging run can record a skip instead of a pass.
+or a value could not be asked (no defines, no codesign) — the same shape as
+`vst3_validate.py`, so a packaging run can record a skip instead of a pass.
 """
 import argparse
 import pathlib
@@ -124,6 +132,24 @@ def exports_of(binary):
     return names
 
 
+def signature_of(bundle):
+    """What codesign says about the bundle's signature, or None when it cannot be asked.
+
+    `codesign -dv` writes its description to stderr, and an unsigned bundle is one
+    of the answers it gives (`code object is not signed at all`) rather than a
+    failure this function should hide, so the text is returned whole.
+    """
+    tool = shutil.which("codesign")
+    if tool is None:
+        return None
+    try:
+        finished = subprocess.run([tool, "-dv", str(bundle)], capture_output=True,
+                                  text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (finished.stdout or "") + (finished.stderr or "")
+
+
 def defines_beside(bundle):
     """The JuceLibraryCode/Defs.txt the bundle was built with, if it is still there."""
     for parent in list(bundle.parents)[:6]:
@@ -152,6 +178,9 @@ def main(argv):
     parser.add_argument("--defs", default=None,
                         help="the Defs.txt the bundle was compiled with "
                              "(default: JuceLibraryCode/*/Defs.txt above the bundle)")
+    parser.add_argument("--allow-adhoc", action="store_true",
+                        help="accept the ad-hoc signature the build makes: a check of "
+                             "a build, not of a bundle Pro Tools would load")
     args = parser.parse_args(argv[1:])
     if not args.bundle:
         parser.error("give the .aaxplugin bundle to check")
@@ -244,6 +273,29 @@ def main(argv):
         else:
             check(True, "exports the ACF entry points Pro Tools resolves (%s)"
                   % ", ".join(REQUIRED_ENTRIES))
+
+    details = signature_of(bundle)
+    if details is None:
+        unasked = True
+        say("codesign is not on PATH, so the signature Pro Tools reads could not be "
+            "asked about: this run does not count as a pass")
+    else:
+        authority = next((line.split("=", 1)[1].strip() for line in details.splitlines()
+                          if line.startswith("Authority=")), "")
+        if "Signature=adhoc" in details:
+            if args.allow_adhoc:
+                check(True, "carries the ad-hoc signature this build makes (--allow-adhoc): "
+                            "not a bundle Pro Tools would load")
+            else:
+                check(False, "carries only the ad-hoc signature this build makes, which Pro "
+                             "Tools will not load: sign it with tools/sign-aax.sh, or pass "
+                             "--allow-adhoc to check a build")
+        elif "not signed at all" in details:
+            check(False, "carries no code signature at all")
+        elif authority:
+            check(True, "is signed by %s" % authority)
+        else:
+            check(False, "codesign names no signing authority for it")
 
     print("\naax   %d checks, %d failure%s" % (checks, failures, "" if failures == 1 else "s"))
     if failures:

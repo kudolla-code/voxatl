@@ -32,8 +32,16 @@
 #           (source=Unnotarized Developer ID origin=Developer ID Application: …)
 #
 # An image that has been notarised but not stapled can pass while Gatekeeper can
-# reach Apple's service and fails when it cannot; stapling the ticket is what
-# makes the verdict hold. `xcrun stapler validate` says whether a ticket is there.
+# reach Apple's service and fails when it cannot, so the ticket is asked about
+# directly: `xcrun stapler validate` runs on the image file, and a Developer ID
+# image that carries none fails here rather than on a downloader's offline Mac —
+#
+#     FAIL  the image carries no notarisation ticket
+#           (VoxAtl.dmg does not have a ticket stapled to it)
+#
+# That question does not depend on this Mac's Gatekeeper switch, because the
+# ticket is a property of the file and not of the machine reading it. A Mac with
+# no developer tools cannot be asked, and says so as a skip instead of answering.
 # Every expectation is read from the record — nothing here names an architecture
 # or a macOS version — and the record's own hashes are among them: the installer
 # the image carries is held to the fingerprint the record gives tools/
@@ -69,7 +77,10 @@ done
 # The checkout this script came from, for the parts of the record that name it:
 # the stage the image was built from, and the tools that made it. Running from
 # somewhere else is allowed — a downloaded image can be checked on a Mac with no
-# checkout at all — and then those fields are reported as skipped.
+# checkout at all — and then those two fields are the skips the run may explain.
+# It explains no others: a run from the checkout may skip nothing, and any skip
+# past the budget fails the run, so a gate that stopped being asked cannot read as
+# one that passed.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 have_tree_hash=0
 if [ -f "$root/tools/tree_hash.sh" ]; then
@@ -90,9 +101,23 @@ esac
 checks=0
 failures=0
 skipped=0
+skip_names=""
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
-skip() { skipped=$((skipped + 1)); printf 'skip  %s (%s)\n' "$1" "$2"; }
+skip() {
+    skipped=$((skipped + 1))
+    skip_names="${skip_names}${skip_names:+, }$1"
+    printf 'skip  %s (%s)\n' "$1" "$2"
+}
+
+# The skips this run can explain. Two gates have to read the tree the image was
+# built from — the stage hash and the tool fingerprints — so a copy with no
+# checkout beside it may skip those and nothing else. A run from the checkout
+# itself can read both, and everything else it needs is on any Mac checking an
+# image, so it may skip nothing: a check that quietly turned into a skip is a
+# failure here rather than a pass, which is what the budget at the end counts.
+skip_budget=2
+[ "$have_tree_hash" -eq 0 ] || skip_budget=0
 
 # The mount is disposable, so the trap detaches whatever happened — including a
 # refused attach — rather than tracking whether it succeeded. A signal does not
@@ -137,6 +162,32 @@ gate() {
     else
         detail="$(printf '%s\n' "$verdict" | grep -E '^(source|origin)=' | paste -sd' ' - || true)"
         fail "Gatekeeper rejects $what${detail:+ ($detail)}"
+    fi
+}
+
+# ticket <image>: whether Apple's notarisation ticket is stapled to the file.
+# The ticket is what a Mac with no network falls back on, so an image that was
+# notarised but never stapled can pass every seal and Gatekeeper check made by a
+# machine that can reach Apple and still refuse to open on a downloader's Mac.
+# stapler ships with the developer tools, which a machine checking a download need
+# not have: then the question was not asked, and that is what is reported.
+ticket() {
+    local out status=0 reason
+    if ! command -v xcrun >/dev/null 2>&1; then
+        skip "the image's notarisation ticket" "this Mac has no xcrun to ask stapler with"
+        return 0
+    fi
+    out="$(xcrun stapler validate "$1" 2>&1)" || status=$?
+    # the answer is the last line that is not stapler's "Processing:" banner, with
+    # its full stop removed so the reported line does not end in ".)"
+    reason="$(printf '%s\n' "$out" | sed '/^Processing:/d; /^$/d' | tail -1 | sed 's/\.$//' || true)"
+    if [ "$status" -eq 0 ]; then
+        ok "the image carries its notarisation ticket"
+    elif printf '%s' "$out" | grep -q 'unable to find utility'; then
+        skip "the image's notarisation ticket" \
+            "stapler is not installed here: ${reason:-xcrun stapler failed}"
+    else
+        fail "the image carries no notarisation ticket (${reason:-xcrun stapler validate failed})"
     fi
 }
 
@@ -450,6 +501,10 @@ case "$record_sig" in
         else
             fail "the image is signed by '${signer:-nothing}', the record names $record_sig"
         fi
+        # The ticket first: it is a property of the file, so it is asked about
+        # whatever this Mac's Gatekeeper switch says, and it is what the verdicts
+        # below rest on where Apple cannot be reached.
+        ticket "$image"
         # A Developer ID is a claim about Gatekeeper, and the seal checks above do
         # not ask it: a certificate that has been revoked, or a bundle this Mac
         # would refuse to open, still verifies. So the claim is put to Gatekeeper
@@ -474,6 +529,20 @@ case "$record_sig" in
     *)
         fail "the record's signature line is not one this script knows: $record_sig" ;;
 esac
+
+# ---- the skip budget ------------------------------------------------------
+# Last, because every skip is counted by the time this runs. The summary could
+# read "checks, 0 failures" with a gate that never ran behind it, which is the
+# shape clean_install_test.sh holds its AU skips to as well. The budget is the
+# one set at the top: none from the checkout, and the two tree-reading gates in a
+# copy with no checkout. A skip beyond it is a failure here, and the line names
+# the skips that went past it.
+if [ "$skipped" -gt "$skip_budget" ]; then
+    fail "the run skipped $skipped check$([ "$skipped" -eq 1 ] || printf 's'), more than the $skip_budget this machine explains (skipped: $skip_names): a check that used to run now says skipped"
+fi
+budget_where="this checkout"
+[ "$skip_budget" -eq 0 ] || budget_where="a run with no checkout beside it"
+printf 'budget  %d skipped, %d explained by %s\n' "$skipped" "$skip_budget" "$budget_where"
 
 printf '\nverify  %d checks, %d failures' "$checks" "$failures"
 [ "$skipped" -eq 0 ] || printf ', %d skipped' "$skipped"

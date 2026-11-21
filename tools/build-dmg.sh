@@ -6,7 +6,8 @@
 #   tools/build-dmg.sh --notarise …    # Developer ID signature + Apple notarisation
 #   tools/build-dmg.sh --no-install    # package, and install nothing anywhere
 #   tools/build-dmg.sh --no-checks --allow-unchecked
-#                                      # skip the checks as well; both flags are needed
+#                                      # skip the checks as well; both flags are needed,
+#                                      # and neither is accepted with --identity
 #
 # It builds the AU and VST3, copies them into dist/plugins, refreshes the panel
 # copy inside the app bundle, signs the app, stages everything and writes
@@ -80,7 +81,8 @@ checks=1
 # sandbox | here | none — see "where the install goes" below
 install="sandbox"
 # --no-checks on its own is refused: writing an image that never met the literal
-# guards, the parameter ranges or auval is a deliberate act, not a typo
+# guards, the parameter ranges or auval is a deliberate act, not a typo — and not
+# a thing a signed image may do at all, where the checks are what it is releasing
 unchecked_ok=0
 identity="${SIGN_IDENTITY:--}"
 jobs="${JOBS:-4}"
@@ -130,6 +132,15 @@ if [ "$notarise" -eq 1 ]; then
         die "--notarise needs credentials: NOTARY_PROFILE, or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD"
     fi
     command -v xcrun >/dev/null || die "xcrun is needed for notarytool"
+fi
+
+# A signed image is a release, and the checks are the only thing that made it one:
+# a Developer ID says the image is fit to reach other Macs, so the two requests
+# contradict each other and the run refuses rather than produce an image that is
+# signed for distribution and vouched for by nothing. The identity can arrive
+# either way, --identity or SIGN_IDENTITY, so both are named.
+if [ "$checks" -eq 0 ] && [ "$identity" != "-" ]; then
+    die "--no-checks collided with --identity \"$identity\" (or SIGN_IDENTITY): a signed image that met no gates would be a release nothing checked, so --allow-unchecked cannot talk this run round. Skip the checks on an ad-hoc build, or drop --no-checks to sign one that ran them."
 fi
 
 if [ "$checks" -eq 0 ] && [ "$unchecked_ok" -eq 0 ]; then
@@ -243,13 +254,30 @@ skip_note() { # skip_note <name> <why>
 # The Audio Unit checks are the skips this run can explain, and only without
 # --install-here: the registrar answers with this Mac's installed copy, not a
 # bundle in dist/, so auval, the AU's ranges and the AU half of the host test are
-# skipped deliberately. With --install-here that number is none — an AU check
-# that started saying "skipped" must fail the run rather than be counted on the
-# image's first line as though it had run.
-au_skip_budget=0
-[ "$install" = "here" ] || au_skip_budget=3
+# skipped deliberately. With --install-here there are none — an AU check that
+# started saying "skipped" must fail the run rather than be counted on the image's
+# first line as though it had run.
+#
+# They are named, not counted. Three skips where there were three before can be a
+# different three: a run that stopped opening the AU while some other check began
+# skipping would keep the total and leave every line reading exactly as it always
+# did. So each skip says its name, and the budget is the list of names this
+# invocation explains — compared at the end, so a substitution fails the run.
+au_explained="|auval|AU ranges|AU host test|"
+au_explained_text="auval, the AU's ranges and the AU half of the host test"
+au_skip_budget=3
+if [ "$install" = "here" ]; then
+    au_explained=""
+    au_explained_text="none"
+    au_skip_budget=0
+fi
 au_skipped=0
-au_skip() { au_skipped=$((au_skipped + 1)); skip_note "$@"; }
+au_skip_names=""
+au_skip() {
+    au_skipped=$((au_skipped + 1))
+    au_skip_names="${au_skip_names}$1"$'\n'
+    skip_note "$@"
+}
 
 sign() {  # sign <bundle-or-image>
     if [ "$identity" = "-" ]; then
@@ -1173,14 +1201,27 @@ fi
 # ---- the skip budget ------------------------------------------------------
 # The image's first line counts the skips, so a check that stopped running leaves
 # that line reading exactly as it always did. tools/clean_install_test.sh holds
-# its AU skips to the number the machine explains; this is the same accounting
-# for the run that writes the record. Only the Audio Unit checks are excusable,
-# and only when this run installed nothing for this Mac.
+# its AU skips to the number the machine explains; this is the same accounting for
+# the run that writes the record, with the names compared against the list set
+# above: a skip this invocation does not explain is a failure even when the count
+# is under the budget, because one check going quiet and another starting is
+# exactly what the count cannot see.
+au_unexplained=""
+while IFS= read -r au_name; do
+    [ -n "$au_name" ] || continue
+    case "$au_explained" in
+        *"|$au_name|"*) ;;
+        *) au_unexplained="${au_unexplained}${au_unexplained:+, }$au_name" ;;
+    esac
+done <<< "$au_skip_names"
+if [ -n "$au_unexplained" ]; then
+    die "the run skipped $au_unexplained, which this invocation does not explain (it explains $au_explained_text; skipped: $skip_names): a check that used to run now says skipped"
+fi
 if [ "$au_skipped" -gt "$au_skip_budget" ]; then
     die "the run skipped $au_skipped Audio Unit checks, more than the $au_skip_budget this invocation explains (skipped: $skip_names): a check that used to run now says skipped"
 fi
 if [ "$checks" -eq 1 ]; then
-    note "skip budget     $au_skipped Audio Unit checks skipped, $au_skip_budget explained by this invocation"
+    note "skip budget     $au_skipped Audio Unit checks skipped, each one this invocation explains ($au_explained_text)"
 fi
 
 # ---- disk image -----------------------------------------------------------
