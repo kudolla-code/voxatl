@@ -23,7 +23,8 @@ bash bootstrap.sh
 That puts JUCE 8.0.4 at the pinned commit
 `51d11a2be6d5c97ccf12b4e5e827006e19f0555a` in `third_party/JUCE`, copies the app
 skeleton from the tracked `packaging/` into `dist/stage/` — writing the parameter
-count from `Tests/param_ids.txt` into the `READ ME FIRST.txt` it stages, so the
+count from `Tests/param_ids.txt` into the `READ ME FIRST.txt` it stages, counted
+with `Tools/param_manifest.py`, the row rule the README gates use too, so the
 figure inside the image is the contract's — and draws the icon into `dist/icon/`
 with `tools/icon.py`. The drawing is deterministic, so every checkout
 builds the same icon. `tools/build-dmg.sh` runs this script itself; the rest of

@@ -37,6 +37,7 @@ One convention is handled rather than reported: a percent parameter stores 0..1
 (the panel's unit) while the host prints 0..100 %, so an endpoint matches at
 either scale.
 """
+import param_manifest
 import pathlib
 import re
 import sys
@@ -51,19 +52,12 @@ NUMBER = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*(.*)$")
 
 
 def read_manifest(path):
-    rows = []
-    for line in pathlib.Path(path).read_text().splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        fields = line.split("\t")
-        if len(fields) < 5:
-            continue
-        rows.append({
-            "id": fields[0], "name": fields[1], "min": fields[2], "max": fields[3],
-            "unit": fields[4],
-            "choices": fields[5].split("|") if len(fields) > 5 and fields[5] else [],
-        })
-    return rows
+    # the rows are param_manifest's, the ones the staged count and the README
+    # figures are counted from, rather than a second reading of the file
+    return [{"id": cells[0], "name": cells[1], "min": cells[2], "max": cells[3],
+             "unit": cells[4],
+             "choices": cells[5].split("|") if cells[5] else []}
+            for cells in param_manifest.rows(path)]
 
 
 def read_dump(path):

@@ -36,6 +36,7 @@ become 50, and nothing noticed. Every figure the contract can answer is held
 here: each sentence is a rule, and a rule whose sentence has disappeared is a
 failure too, because nothing would be holding the number any more.
 """
+import param_manifest
 import pathlib
 import re
 import sys
@@ -53,16 +54,14 @@ SWITCH_WORDS = {"on", "off", "yes", "no", "true", "false", "1", "0"}
 NOT_A_NUMBER = {"twelve"}
 
 
+# Both readers take their rows from param_manifest, the rule bootstrap.sh stages
+# the image's READ ME with: the prose figures and the staged count cannot come
+# from two readings of the file.
 def read_contract(path):
     """(id -> [option, ...] for rows that name options, {unit, ...})."""
     options, units = {}, set()
-    for line in path.read_text().splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cells = line.split("\t")
-        if len(cells) < 6:
-            continue
-        ident, unit, words = cells[0].strip(), cells[4].strip(), cells[5].strip()
+    for cells in param_manifest.rows(path):
+        ident, unit, words = cells[0], cells[4], cells[5]
         if unit:
             units.add(unit)
         if words:
@@ -72,17 +71,9 @@ def read_contract(path):
 
 def read_counts(path):
     """(rows, continuous, options) as the contract spells them out."""
-    rows = options = 0
-    for line in path.read_text().splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        cells = line.split("\t")
-        if len(cells) < 6:
-            continue
-        rows += 1
-        if cells[5].strip():
-            options += 1
-    return rows, rows - options, options
+    contract = param_manifest.rows(path)
+    options = sum(1 for cells in contract if cells[5])
+    return len(contract), len(contract) - options, options
 
 
 def check_figures(text, rows, continuous, options):

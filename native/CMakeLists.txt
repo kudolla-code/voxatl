@@ -275,6 +275,7 @@ add_custom_target(readme_counts_guard ALL
     DEPENDS
         Tools/readme_counts.py
         Tools/test_readme_counts.py
+        Tools/param_manifest.py
     COMMENT "Checking the README count gate rejects a figure no suite anchors"
     VERBATIM)
 

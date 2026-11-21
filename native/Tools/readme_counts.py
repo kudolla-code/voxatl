@@ -41,7 +41,9 @@ as the panel" while the plug-in shipped 80. It is held to `Tests/param_ids.txt`
 like `cpu_bench` is held to its baseline — and `native/bootstrap.sh` writes the
 contract's count into the text it stages, so the copy inside the image cannot be
 the stale one even on a run whose checks were skipped. This is what fails when
-the tracked text is the stale copy.
+the tracked text is the stale copy. Both sides count with `param_manifest.py`'s
+rule, so the staged figure and the one checked here cannot come from two
+readings of the file.
 
 The suites are a list of what is watched, and a list can be out of date. So every
 text a suite quotes from is swept afterwards for any other count of checks,
@@ -53,13 +55,22 @@ runs `runDSPChecks` in headless Chrome and writes the `N checks, M failures` lin
 this tool reads, so the figure in the README is one that a run produced.
 
 """
+import param_manifest
 import pathlib
 import re
 import sys
 
+
+def count_baseline(path):
+    """How many configurations the bench's checked-in baseline lists."""
+    return len(re.findall(r"^\d+\t\d+\t\d+\t[\d.]+$",
+                          pathlib.Path(path).read_text(), re.MULTILINE))
+
+
 # Each entry: which README states it, the wording, and the test log the truth
 # comes from (the panel's self-test reports its checks in the browser, and
-# tools/selftest_check.py writes that line to a log).
+# tools/selftest_check.py writes that line to a log). A suite with a `source`
+# reads no log: its `counts` is a function that counts that file's rows.
 # `unit` is what a single-number sentence is counting: `preset_test` prints
 # failures only, so its sentence carries one number and means failures.
 SUITES = (
@@ -142,7 +153,7 @@ SUITES = (
         "readme": "native/README.md",
         "sentence": re.compile(r"`build/cpu_bench`: \*\*(\d+) configurations\*\*"),
         "source": "native/Tests/cpu_baseline.txt",
-        "counts": re.compile(r"^\d+\t\d+\t\d+\t[\d.]+$", re.MULTILINE),
+        "counts": count_baseline,
         "unit": "configurations",
     },
     {
@@ -154,9 +165,9 @@ SUITES = (
         "readme": "packaging/stage/READ ME FIRST.txt",
         "sentence": re.compile(r"the same (\d+) parameters as the panel"),
         "source": "native/Tests/param_ids.txt",
-        # a row of the contract is six tab-separated cells; comments are not rows
-        "counts": re.compile(r"^[^#\n][^\n]*\t[^\n]*\t[^\n]*\t[^\n]*\t[^\n]*\t[^\n]*$",
-                             re.MULTILINE),
+        # the row rule, and so the number, is param_manifest's — the same one
+        # bootstrap.sh stages the READ ME with, rather than a second reading here
+        "counts": param_manifest.count,
         "unit": "parameters",
     },
 )
@@ -266,12 +277,12 @@ def main(argv):
                             "number" % where)
             continue
         if "source" in suite:
+            # a source suite counts the file itself; a log suite matches its tail
             try:
-                rows = suite["counts"].findall((root / suite["source"]).read_text())
+                actual = (suite["counts"](root / suite["source"]),)
             except OSError:
                 problems.append("%s: %s cannot be read" % (where, suite["source"]))
                 continue
-            actual = (len(rows),)
         else:
             log_path = logs.get(suite["log"])
             if log_path is None or log_path == "-":
