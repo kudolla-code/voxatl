@@ -279,6 +279,19 @@ au_skip() {
     skip_note "$@"
 }
 
+# The image's bytes, written beside it in the form shasum reads back, and named
+# in the disk image's own READ ME FIRST: a hash printed only in this terminal is
+# gone by the time the file reaches whoever downloads it, and the question they
+# have — is this the image that was packaged? — is answered by the two files
+# sitting together in one folder.
+publish_hash() {
+    ( cd "$(dirname "$dmg")" && shasum -a 256 "$(basename "$dmg")" ) > "$dmg.sha256" \
+        || die "$dmg.sha256 could not be written beside the image"
+    say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(cut -d' ' -f1 "$dmg.sha256")"
+    say "  $(basename "$dmg").sha256 checks it with: shasum -a 256 -c $(basename "$dmg").sha256"
+    say "  $stamp_note"
+}
+
 sign() {  # sign <bundle-or-image>
     if [ "$identity" = "-" ]; then
         codesign --force --sign - "$1"
@@ -1497,8 +1510,7 @@ if [ "$install" = "none" ]; then
     step "leaving this Mac's plug-ins alone"
     say "--no-install: the bundles in dist/ are ready; nothing was copied anywhere."
     step "done"
-    say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
-    say "  $stamp_note"
+    publish_hash
     exit 0
 fi
 if [ "$install" = "here" ]; then
@@ -1556,5 +1568,4 @@ else
 fi
 
 step "done"
-say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
-say "  $stamp_note"
+publish_hash

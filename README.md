@@ -68,8 +68,10 @@ the copy does not match them), stages `dist/stage/Plug-Ins`, signs the app, and
 writes `dist/VoxAtl.dmg`. It then verifies every signature, runs
 `auval -v aufx Vx01 VxAt`, the host test, the editor's offscreen audit
 (`editor_snapshot`: layout, zoom, the size log and its clipboard report, and the
-spectrum's simplification) and the panel's layout check, and prints
-the image's SHA-256. `auval` and the AU half of the host test need an Audio Unit
+spectrum's simplification) and the panel's layout check, writes the image's
+SHA-256 to `dist/VoxAtl.dmg.sha256` beside it — in the form `shasum -a 256 -c`
+reads back, which is the line the image's own READ ME FIRST tells a downloader to
+run — and prints it. `auval` and the AU half of the host test need an Audio Unit
 installed for this Mac, so a run that does not pass `--install-here` records them
 as skipped; the image says so in its first line rather than counting them as met.
 Those three are named — `auval`, `AU ranges` and `AU host test` — and the run

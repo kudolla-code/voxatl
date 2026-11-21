@@ -1,6 +1,18 @@
 VoxAtl — first run
 ==================
 
+Checking the download
+---------------------
+
+This image comes with a file called VoxAtl.dmg.sha256 beside it. Put both in
+one folder and run:
+
+    shasum -a 256 -c VoxAtl.dmg.sha256
+
+It prints "VoxAtl.dmg: OK" when the bytes are the ones that were packaged. If it
+prints FAILED, the file was changed or did not finish downloading: get it again
+rather than opening it.
+
 The panel (VoxAtl.app)
 ----------------------
 
