@@ -151,27 +151,27 @@ export class EQDisplay {
 
     // grid ---------------------------------------------------------------
     ctx.lineWidth = 1;
-    ctx.font = "8px ui-monospace, Menlo, monospace";
+    ctx.font = "9px ui-monospace, Menlo, monospace";
     const rows = [18, 12, 6, 0, -6, -12, -18, -24, -30];
     for (const db of rows) {
       const y = this._fy(db);
       const zero = db === 0;
-      ctx.strokeStyle = zero ? "rgba(120, 190, 225, 0.32)" : "rgba(40, 100, 135, 0.18)";
+      ctx.strokeStyle = zero ? "rgba(150, 212, 240, 0.55)" : "rgba(64, 132, 172, 0.30)";
       ctx.beginPath();
       ctx.moveTo(0, y + 0.5);
       ctx.lineTo(w, y + 0.5);
       ctx.stroke();
-      ctx.fillStyle = zero ? "#6f9ab4" : "#3f6a83";
+      ctx.fillStyle = zero ? "#a9cfe3" : "#6b93ab";
       ctx.fillText(zero ? "0 dB" : `${db > 0 ? "+" : ""}${db}`, 3, y - 2);
     }
     for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
       const x = this._fx(f);
-      ctx.strokeStyle = "rgba(40, 100, 135, 0.18)";
+      ctx.strokeStyle = "rgba(64, 132, 172, 0.30)";
       ctx.beginPath();
       ctx.moveTo(x + 0.5, 0);
       ctx.lineTo(x + 0.5, h);
       ctx.stroke();
-      ctx.fillStyle = "#3f6a83";
+      ctx.fillStyle = "#6b93ab";
       ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, x + 2, h - 3);
     }
 
@@ -199,10 +199,11 @@ export class EQDisplay {
         fill.lineTo(w, h);
         fill.lineTo(0, h);
         fill.closePath();
-        ctx.globalAlpha = 0.14;
+        ctx.globalAlpha = 0.2;
         ctx.fillStyle = grad;
         ctx.fill(fill);
-        ctx.globalAlpha = 0.5;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 1.2;
         ctx.strokeStyle = grad;
         ctx.stroke(path);
         ctx.globalAlpha = 1;
@@ -245,29 +246,35 @@ export class EQDisplay {
     ctx.lineTo(pts[pts.length - 1].x, zeroY);
     ctx.closePath();
     const fillGrad = ctx.createLinearGradient(0, 0, 0, h);
-    fillGrad.addColorStop(0, "rgba(255, 210, 61, 0.20)");
-    fillGrad.addColorStop(0.5, "rgba(37, 207, 196, 0.10)");
-    fillGrad.addColorStop(1, "rgba(58, 123, 245, 0.16)");
+    fillGrad.addColorStop(0, "rgba(255, 210, 61, 0.26)");
+    fillGrad.addColorStop(0.5, "rgba(37, 207, 196, 0.16)");
+    fillGrad.addColorStop(1, "rgba(58, 123, 245, 0.22)");
     ctx.fillStyle = fillGrad;
     ctx.fill();
 
-    ctx.beginPath();
+    const curve = new Path2D();
     for (let i = 0; i < pts.length; i++) {
       const y = this._fy(pts[i].db);
-      if (i === 0) ctx.moveTo(pts[i].x, y); else ctx.lineTo(pts[i].x, y);
+      if (i === 0) curve.moveTo(pts[i].x, y); else curve.lineTo(pts[i].x, y);
     }
-    ctx.strokeStyle = "#ffe98a";
-    ctx.lineWidth = 1.8;
-    ctx.shadowColor = "rgba(255, 210, 61, 0.55)";
-    ctx.shadowBlur = 6;
-    ctx.stroke();
+    // a dark casing under the bright line, so the curve keeps its edge where it
+    // crosses the spectrum instead of disappearing into it
+    ctx.strokeStyle = "rgba(3, 14, 22, 0.85)";
+    ctx.lineWidth = 5;
+    ctx.lineJoin = "round";
+    ctx.stroke(curve);
+    ctx.strokeStyle = "#fff2b0";
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = "rgba(255, 210, 61, 0.6)";
+    ctx.shadowBlur = 8;
+    ctx.stroke(curve);
     ctx.shadowBlur = 0;
 
     // crossover ticks along the bottom (they set the compressor splits) ---
     this.handles = [];
     for (let i = 0; i < 5; i++) {
       const x = this._fx(edges[i + 1]);
-      ctx.strokeStyle = "rgba(90, 150, 185, 0.45)";
+      ctx.strokeStyle = "rgba(150, 200, 226, 0.7)";
       ctx.setLineDash([2, 4]);
       ctx.beginPath();
       ctx.moveTo(x + 0.5, 0);
@@ -279,7 +286,7 @@ export class EQDisplay {
       ctx.lineTo(x + 4, h - 12);
       ctx.lineTo(x, h - 5);
       ctx.closePath();
-      ctx.fillStyle = "rgba(120, 180, 210, 0.65)";
+      ctx.fillStyle = "rgba(170, 216, 240, 0.95)";
       ctx.fill();
       this.handles.push({ kind: "xf", index: i, x, y: h - 9, r: 9 });
     }
@@ -291,8 +298,8 @@ export class EQDisplay {
       const picked = this.sel.kind === "band" && this.sel.index === i;
       const x = this._fx(b.freq);
       const y = this._fy(this.responseAt(b.freq));
-      ctx.globalAlpha = b.on === false ? 0.4 : 1;
-      this._node(x, y, colour, picked, 8);
+      ctx.globalAlpha = b.on === false ? 0.55 : 1;
+      this._node(x, y, colour, picked, 9);
       this.handles.push({ kind: "band", index: i, x, y, r: 11 });
       ctx.globalAlpha = 1;
     }
@@ -350,9 +357,13 @@ export class EQDisplay {
     const ctx = this.ctx;
     ctx.beginPath();
     ctx.arc(x, y, picked ? r + 2 : r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(3, 14, 22, 0.88)";
+    ctx.fillStyle = "rgba(3, 14, 22, 0.94)";
     ctx.fill();
-    ctx.lineWidth = picked ? 2.2 : 1.6;
+    // dark casing outside the ring: a node sits on the spectrum as often as not
+    ctx.lineWidth = picked ? 4.6 : 4;
+    ctx.strokeStyle = "rgba(3, 14, 22, 0.9)";
+    ctx.stroke();
+    ctx.lineWidth = picked ? 2.4 : 2;
     ctx.strokeStyle = colour;
     ctx.shadowColor = colour;
     ctx.shadowBlur = picked ? 10 : 4;
