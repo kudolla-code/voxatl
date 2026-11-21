@@ -68,7 +68,10 @@ cmake --build build --target VoxAtl_All -j 8
 `VoxAtl.aaxplugin` lands in `build/VoxAtl_artefacts/Release/AAX/`, with the same
 icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` builds
 against another copy of the SDK instead, and juceaide stops with that path in
-its message when the folder is not one.
+its message when the folder is not one. It means nothing on its own: passed
+without `-DVOXATL_BUILD_AAX=ON` it is ignored, and the configure step says so in
+a warning rather than leave a run that built no AAX bundle looking like one that
+did.
 
 Two fields are set for Pro Tools rather than left to JUCE, which would use the
 bundle id for the first and no category for the second: the AAX identifier,
@@ -991,6 +994,19 @@ the tool takes the logs only:
   `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
   — so a reader could have typed the rounded `-24 dB` back into a knob holding
   `-23.9`. Both builders and the band-face builder now pass `true`.
+- `tools/sign_aax_test.sh`: `tools/sign-aax.sh`'s refusals, with a stub wraptool
+  where PACE's would be. It builds throwaway AAX bundles — one unsigned, one
+  ad-hoc signed the way the build signs — and requires the script to exit 2 and
+  name the missing piece when there is no bundle, no executable inside it, no
+  wraptool or no variable; to exit 1 and say which step refused when the stub
+  will not sign or will not verify; and to refuse to call a bundle signed when
+  codesign still reports the ad-hoc signature or none at all. The one case that
+  must say `signed` stubs codesign's answer, because no certificate exists on a
+  build machine, and that case is also where the account, GUID, identity and in
+  and out paths the stub was called with are checked. What it cannot show is
+  PACE's wraptool making a real signature: that still needs the iLok account the
+  script documents. It runs in CI beside the proof's own test, which needs no
+  more than this one does.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against

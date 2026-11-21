@@ -67,6 +67,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: the proof's recording, restore and refusals
         run: bash tools/headless_proof_test.sh
+      # Needs no wraptool, no iLok account and no certificate: the signing
+      # script is driven through every refusal with a stub, and the one case
+      # where it may say "signed" stubs what codesign would answer.
+      - name: the AAX signing script's refusals
+        run: bash tools/sign_aax_test.sh
 
   proof:
     runs-on: [self-hosted, macOS, headless]

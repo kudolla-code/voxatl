@@ -100,6 +100,14 @@ if (VOXATL_BUILD_AAX)
         juce_set_aax_sdk_path("${AAX_SDK_PATH}")
     endif()
     list(APPEND VOXATL_FORMATS AAX)
+elseif (AAX_SDK_PATH)
+    # Silently ignored without the option, which reads as "the AAX bundle was
+    # built against this SDK" to whoever passed it. Said at configure time, where
+    # the flags that caused it are still in front of them.
+    message(WARNING
+        "AAX_SDK_PATH is set (\"${AAX_SDK_PATH}\") but VOXATL_BUILD_AAX is OFF, so "
+        "no AAX bundle is built and this path is never read: add "
+        "-DVOXATL_BUILD_AAX=ON to build one.")
 endif()
 
 # The two AAX fields are written out rather than left to JUCE, which would use
