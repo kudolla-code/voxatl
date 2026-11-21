@@ -311,8 +311,17 @@ strays_in() {
 
 # bundles_only <root> <what it is> <allowed bundle path, relative to root>...
 bundles_only() {
-    local root="$1" what="$2" strays
+    local root="$1" what="$2" strays missing="" allowed
     shift 2
+    # The rule finds bundles that should not be there; it cannot speak for one
+    # that should be and is not. Called with the payload's own list, a tree that
+    # is empty or half-staged would otherwise pass as a tree that carries nothing
+    # else, which is the one shape of tree this gate must not call a pass.
+    for allowed in "$@"; do
+        [ -e "$root/$allowed" ] || missing="${missing}${missing:+, }$allowed"
+    done
+    [ -z "$missing" ] \
+        || die "$what is missing $missing: nothing was there to check, so nothing was checked"
     strays="$(strays_in "$root" "$@")"
     [ -z "$strays" ] \
         || die "$what carries a bundle that is not the AU or the VST3: $(printf '%s' "$strays" | tr '\n' ' ' | sed 's/ $//')"
@@ -556,10 +565,15 @@ rule_out="$(bash tools/bundle_rule_test.sh 2>&1)" || {
 printf '%s\n' tools/bundle_rule_test.sh >> "$tools_ran"
 note "bundle rule     one rule in two copies, and both give the same answer"
 
+# The 10.11 pair is only named when that folder was staged: with --no-install it
+# is left out on purpose, and naming a bundle a run deliberately did not stage
+# would make the presence check below fail the ordinary run.
+payload_allowed=("Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3")
+if [ -d dist/stage/Plug-Ins-10.11 ]; then
+    payload_allowed+=("Plug-Ins-10.11/VoxAtl.component" "Plug-Ins-10.11/VoxAtl.vst3")
+fi
 step "checking the image payload carries nothing but the AU and VST3"
-bundles_only dist/stage "the image payload" \
-    "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" \
-    "Plug-Ins-10.11/VoxAtl.component" "Plug-Ins-10.11/VoxAtl.vst3"
+bundles_only dist/stage "the image payload" "${payload_allowed[@]}"
 note "payload         the image carries the AU and the VST3 and no other bundle"
 sign "$app"
 

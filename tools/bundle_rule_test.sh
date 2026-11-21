@@ -125,5 +125,72 @@ d="$(tree same-name-bundle)"
 mkdir -p "$d/Plug-Ins/VoxAtl.component.copy/Contents"
 rule "a folder whose name begins with an allowed bundle's" "$d" ""
 
+# ---- the gate the rule sits inside ------------------------------------------
+# strays_in says what is there that should not be. bundles_only is what the
+# packaging run calls, and a tree that is empty or half-staged has no strays to
+# find: without a presence check it would pass as a payload that carries nothing
+# else. The function and die are taken from the script itself, so this is the
+# gate's own wording that is required.
+# By braces, not by the first line that is a closing brace: die is written on one
+# line, and a rule that waited for a line holding only "}" would swallow the
+# script's argument parsing and run it here.
+extract_fn() { # extract_fn <file> <name>
+    python3 - "$1" "$2" <<'PY'
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+want = sys.argv[2] + "()"
+for start, line in enumerate(lines):
+    if line.startswith(want):
+        out, depth = [line], line.count("{") - line.count("}")
+        if not ("{" in line and depth == 0):
+            for nxt in lines[start + 1:]:
+                out.append(nxt)
+                depth += nxt.count("{") - nxt.count("}")
+                if depth <= 0:
+                    break
+        print("\n".join(out))
+        sys.exit(0)
+PY
+}
+{
+    extract_fn "$root/tools/build-dmg.sh" die
+    extract_fn "$root/tools/build-dmg.sh" bundles_only
+} > "$work/gate.fn"
+for fn in die bundles_only; do
+    if grep -q "^$fn()" "$work/gate.fn"; then ok "the gate's $fn was found"
+    else fail "the gate's $fn was found"; fi
+done
+
+gate() { # gate <name> <expected exit> <expected text> <tree> [allowed…]
+    local name="$1" want_rc="$2" want_text="$3" dir="$4"
+    shift 4
+    out="$( (. "$work/gate.fn"; bundles_only "$dir" "the image payload" "$@") 2>&1 )"
+    local rc=$?
+    expect "$name exits $want_rc" "$want_rc" "$rc"
+    expect "$name says why" "$want_text" "$out"
+}
+
+d="$(tree gate-whole)"
+gate "a payload holding both bundles" 0 "" "$d" \
+    "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"
+
+d="$(tree gate-half)"
+rm -rf "$d/Plug-Ins/VoxAtl.vst3"
+gate "a half-staged payload" 1 \
+    "error: the image payload is missing Plug-Ins/VoxAtl.vst3: nothing was there to check, so nothing was checked" \
+    "$d" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"
+
+d="$(tree gate-empty)"
+rm -rf "$d/Plug-Ins/VoxAtl.component" "$d/Plug-Ins/VoxAtl.vst3"
+gate "an empty payload" 1 \
+    "error: the image payload is missing Plug-Ins/VoxAtl.component, Plug-Ins/VoxAtl.vst3: nothing was there to check, so nothing was checked" \
+    "$d" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"
+
+d="$(tree gate-stray)"
+mkdir -p "$d/Plug-Ins/VoxAtl.aaxplugin/Contents"
+gate "a payload that also carries a stray" 1 \
+    "error: the image payload carries a bundle that is not the AU or the VST3: Plug-Ins/VoxAtl.aaxplugin" \
+    "$d" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"
+
 printf '\nbundle rule  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

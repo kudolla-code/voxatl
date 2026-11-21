@@ -117,7 +117,10 @@ packaging run says so twice rather than trusting the copies it makes: it refuses
 any bundle left in `dist/plugins` before signing, and any bundle in the staged
 payload before the image is written, so an unwrapped `.aaxplugin` cannot ride
 along in a disk image — and `tools/verify-image.sh` reads the mounted volume back
-for the same thing, which is the copy that reached a user's disk.
+for the same thing, which is the copy that reached a user's disk. Both of those
+checks also require the bundles they name to be there, because a rule that only
+looks for strays would pass an empty or half-staged tree as one that carries
+nothing else.
 
 `tools/sign-aax.sh` is the signing step rather than a paragraph to assemble
 commands from. It signs the built bundle in place against the wrap configuration
