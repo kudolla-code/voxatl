@@ -10,14 +10,14 @@
 # the record match the Mach-O headers, for both universal bundles and for the
 # Intel 10.11 payload when the image carries it; Editor-SHA.txt is the hash the
 # record names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
-# and the image's signature matches the record's signature line. The app and every
-# bundle must carry the team that line names, or none when it says ad-hoc: a bundle
-# signed by a different Developer ID still verifies on its own, and a signed disk
-# image does not always report a TeamIdentifier of its own to compare against. When
-# the record claims a Developer ID, Gatekeeper is asked about the image and each
-# bundle as well, since an intact seal is not the same as a file this Mac would
-# open — and the verdict is only counted when assessments are enabled, because a
-# Mac with Gatekeeper off accepts what it never judged.
+# and the image is signed by the identity the record's signature line names. The
+# app and every bundle must carry the team that line names, or none when it says
+# ad-hoc: a bundle signed by a different Developer ID still verifies on its own, so
+# the team is what holds them together as one product. When the record claims a
+# Developer ID, Gatekeeper is asked about the image and each bundle as well, since
+# an intact seal is not the same as a file this Mac would open — and the verdict is
+# only counted when assessments are enabled, because a Mac with Gatekeeper off
+# accepts what it never judged.
 #
 # Those verdicts are why a Developer ID image has to be notarised and the ticket
 # stapled to it before it verifies here: an intact seal by itself is refused, and
@@ -218,16 +218,10 @@ fi
 # empty answer failed a correct image. The image's team is compared when it is
 # reported, and the image itself is held to the record in the last section.
 record_sig="$(sed -n 's/^signature  *//p' "$record" 2>/dev/null | head -1 || true)"
+# The team the bundles have to carry, read off the end of that same line. The image
+# is not asked for a TeamIdentifier: the line names the identity, and the identity
+# is what the image is compared with below.
 record_team="$(printf '%s' "$record_sig" | sed -n 's/.*(\([A-Z0-9]\{10\}\)) *$/\1/p')"
-image_team="$(team "$image")"
-if [ -z "$image_team" ]; then
-    [ -z "$record_team" ] \
-        || ok "codesign reports no TeamIdentifier for the image; the bundles are held to the record's $record_team instead"
-elif [ -z "$record_team" ] || [ "$image_team" = "$record_team" ]; then
-    ok "the image is signed by team $image_team"
-else
-    fail "the image is signed by team $image_team, the record names $record_team"
-fi
 # What the record asks of a bundle, in the words its `ok` line uses: a team when
 # the signature line names one, and no team when it is ad-hoc. The test itself is
 # one string comparison - empty equals empty is the ad-hoc case.
@@ -430,22 +424,25 @@ fi
 # ---- the image's signature is the one the record names ---------------------
 
 # record_sig was read with the identity check above: the same line names both the
-# team every bundle has to carry and the signature this image has to match.
+# team every bundle has to carry and the identity this image has to be signed by.
 image_sig="$(codesign -dv "$image" 2>&1 || true)"
+# The certificate the image names, which is the leaf Authority codesign prints: an
+# ad-hoc image prints none, and a Developer ID one prints the string the record
+# holds whole — so the claim is one comparison, not a search of the output.
+signer="$(printf '%s\n' "$image_sig" | sed -n 's/^Authority=//p' | head -1)"
 case "$record_sig" in
     ad-hoc*)
-        case "$image_sig" in
-            *"not signed at all"*|*"Signature=adhoc"*)
-                ok "the record says ad-hoc and the image is not Developer ID signed" ;;
-            *)
-                fail "the record says ad-hoc but the image is signed" ;;
-        esac ;;
-    Developer\ ID\ *)
-        want="${record_sig#Developer ID }"
-        case "$image_sig" in
-            *"$want"*) ok "the image is signed by $want" ;;
-            *) fail "the image is not signed by $want" ;;
-        esac
+        if [ -z "$signer" ]; then
+            ok "the record says ad-hoc and the image names no signer"
+        else
+            fail "the record says ad-hoc but the image is signed by $signer"
+        fi ;;
+    "Developer ID Application: "*)
+        if [ "$signer" = "$record_sig" ]; then
+            ok "the image is signed by $signer"
+        else
+            fail "the image is signed by '${signer:-nothing}', the record names $record_sig"
+        fi
         # A Developer ID is a claim about Gatekeeper, and the seal checks above do
         # not ask it: a certificate that has been revoked, or a bundle this Mac
         # would refuse to open, still verifies. So the claim is put to Gatekeeper
