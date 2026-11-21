@@ -62,13 +62,13 @@ jobs:
           python3 -m cmake -S native -B native/build-aax \
             -DCMAKE_BUILD_TYPE=Release -DVOXATL_BUILD_AAX=ON
 
-      # The guard is the build: this target depends on the bundle and on the
-      # dressing, and fails the build with the validator's failure lines, so a
-      # bundle Pro Tools could not load cannot be produced quietly.
+      # The guard rides the link, so this is the command that means "build the
+      # AAX plug-in" and nothing else — the one a person types — and it is the
+      # one whose failure the check has to cause, not only the aggregate target.
       - name: build the AAX bundle, which checks it
         run: |
           set -euo pipefail
-          python3 -m cmake --build native/build-aax --target VoxAtl_validate_aax \
+          python3 -m cmake --build native/build-aax --target VoxAtl_AAX \
             -j "$(sysctl -n hw.ncpu)"
 
       # The build's own output names the verdict; this asks again in the log, on

@@ -259,6 +259,18 @@ if (APPLE)
     # tools/sign-aax.sh's step, and a bundle meant for Pro Tools is checked without
     # the flag, where the ad-hoc signature fails it.
     if (VOXATL_BUILD_AAX)
+        # A target that depends on the bundle is not the bundle's build: `--target
+        # VoxAtl_AAX` never enters the ALL target below, so a bundle could be made
+        # by the one command that means "build the AAX plug-in" and never be read.
+        # This rides the link instead, so the build that writes the bundle is the
+        # build that judges it, and a wrong identifier, a wrong category or a
+        # missing ACF export fails that build rather than waiting for the ALL
+        # target or for someone to type the validator's name.
+        add_custom_command(TARGET VoxAtl_AAX POST_BUILD
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
+                    --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
+            COMMENT "Checking the AAX bundle this build just wrote"
+            VERBATIM)
         add_custom_target(VoxAtl_validate_aax ALL
             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
                     --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
