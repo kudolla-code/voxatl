@@ -388,6 +388,21 @@ add_custom_target(readme_counts_guard ALL
     COMMENT "Checking the README count gate rejects a figure no suite anchors"
     VERBATIM)
 
+# tools/aax_validate.py keeps its own copies of the identifier, the category and
+# the slices, because a copy of that script can check a bundle on a Mac with no
+# source tree. A copy that stops matching this file is invisible: the validator
+# and the build agree with each other while both disagree with what Pro Tools
+# reads, and a bundle passes a check that describes a plug-in this tree no longer
+# makes. The validator asks the question itself, so the guard and the fixture test
+# are the same code, and either side changing fails the build that follows.
+add_custom_target(aax_constants_guard ALL
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py" --check-constants
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
+        CMakeLists.txt
+    COMMENT "Checking the AAX validator's constants against the values this file builds with"
+    VERBATIM)
+
 # The literal manifest must describe the editor that exists. `literals` checks the
 # lines it is given, so without this a string added to the editor would go
 # unguarded, and a line whose string was deleted would pass for ever.
@@ -549,7 +564,7 @@ if (TARGET VoxAtl_All)
     # `cmake --build build --target VoxAtl_All` builds the plug-ins; the guard has
     # to run with them, not only on a bare `cmake --build build`
     add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
-        readme_options_guard readme_counts_guard)
+        readme_options_guard readme_counts_guard aax_constants_guard)
     if (APPLE)
         # a build of the aggregate has to end with the bundles dressed as well
         add_dependencies(VoxAtl_All VoxAtl_bundle_icons)

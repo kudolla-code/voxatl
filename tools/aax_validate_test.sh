@@ -258,45 +258,32 @@ contains "the usage asks for the bundle" "give the .aaxplugin bundle to check"
 
 # ---- the constants against the build they describe --------------------------
 # IDENTIFIER, CATEGORY and ARCHS are hand-copies of what native/CMakeLists.txt
-# hands the wrapper. A validator checking the wrong identifier would pass a
-# bundle Pro Tools refuses to load, and a stale one is exactly what nobody
-# notices: the build and the check would agree with themselves. So the three are
-# read from the two files and required to be the same values, not merely
-# plausible ones.
-drift="$(python3 - "$root" 2>&1 <<'PY'
-import importlib.util
-import pathlib
-import re
-import sys
+# hands the wrapper. The validator has one way to ask about that (--check-constants),
+# native/CMakeLists.txt turns the answer into a build guard, and this asks it twice:
+# once against the real file, and once against a copy edited to disagree, so the
+# mechanism is proven to fail rather than only to pass.
+"$subject" --check-constants > "$work/out" 2>&1; rc=$?
+expect_rc "the constants against native/CMakeLists.txt" 0 "$rc"
+contains "the identifier is the one value" \
+    "aax   the identifier CMakeLists.txt gives the wrapper is the one this file checks"
+contains "the category is the one value" \
+    "aax   the category CMakeLists.txt gives the wrapper is the one this file checks"
+contains "the architectures are the one value" \
+    "aax   the architectures CMakeLists.txt gives the wrapper is the one this file checks"
 
-root = pathlib.Path(sys.argv[1])
-cmake = (root / "native" / "CMakeLists.txt").read_text()
-spec = importlib.util.spec_from_file_location("aax_validate", root / "tools" / "aax_validate.py")
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-
-def find(pattern, what):
-    found = re.search(pattern, cmake, re.M)
-    if not found:
-        sys.exit("native/CMakeLists.txt names no %s" % what)
-    return found.group(1).strip()
-
-identifier = find(r"^\s*AAX_IDENTIFIER\s+(\S+)", "AAX_IDENTIFIER")
-category = find(r"^\s*AAX_CATEGORY\s+(\S+)", "AAX_CATEGORY")
-archs = find(r'set\(CMAKE_OSX_ARCHITECTURES\s+"([^"]+)"', "CMAKE_OSX_ARCHITECTURES")
-archs = " ".join(sorted(archs.split(";")))
-print("identifier\t%s\t%s" % (identifier, module.IDENTIFIER))
-print("category\t%s\t%s" % (category, module.CATEGORY))
-print("architectures\t%s\t%s" % (archs, " ".join(sorted(module.ARCHS))))
-PY
-)" || { fail "the three values could be read from native/CMakeLists.txt and tools/aax_validate.py ($(printf '%s' "$drift" | tail -1))"; drift=""; }
-if [ -n "$drift" ]; then
-    ok "the values could be read from native/CMakeLists.txt and tools/aax_validate.py"
-    while IFS="$(printf '\t')" read -r what built checked; do
-        [ -n "$what" ] || continue
-        expect "the $what CMakeLists.txt gives the wrapper is the one the validator checks" "$built" "$checked"
-    done <<< "$drift"
+sed 's/^    AAX_CATEGORY Effect$/    AAX_CATEGORY EQ/' \
+    "$root/native/CMakeLists.txt" > "$work/CMakeLists.txt"
+if grep -qx '    AAX_CATEGORY EQ' "$work/CMakeLists.txt"; then
+    ok "the edited copy changed the category"
+else
+    fail "the edited copy changed the category (no AAX_CATEGORY line to change)"
 fi
+"$subject" --check-constants --cmake "$work/CMakeLists.txt" > "$work/out" 2>&1; rc=$?
+expect_rc "a CMakeLists.txt that files the plug-in elsewhere" 1 "$rc"
+contains "the changed category is named" \
+    "FAIL  the category CMakeLists.txt gives the wrapper is EQ, and this file checks Effect"
+contains "the values that did not change are still reported" \
+    "aax   the identifier CMakeLists.txt gives the wrapper is the one this file checks"
 
 printf '\naax_validate  %d checks, %d failures' "$checks" "$failures"
 [ "$skips" -eq 0 ] || printf ', %d skipped' "$skips"

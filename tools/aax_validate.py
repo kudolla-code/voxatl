@@ -172,9 +172,65 @@ def define(defines, name):
     return matched.group(1).strip() if matched else None
 
 
+# The file the three constants above are copies of, unless --cmake says otherwise.
+CMAKE = pathlib.Path(__file__).resolve().parent.parent / "native" / "CMakeLists.txt"
+
+
+def cmake_constants(path):
+    """What native/CMakeLists.txt hands the wrapper: identifier, category, slices."""
+    try:
+        text = path.read_text()
+    except OSError as problem:
+        raise ValueError("could not read %s: %s" % (path, problem.strerror))
+
+    def find(pattern, what):
+        matched = re.search(pattern, text, re.M)
+        if matched is None:
+            raise ValueError("%s names no %s" % (path, what))
+        return matched.group(1).strip()
+
+    identifier = find(r"^\s*AAX_IDENTIFIER\s+(\S+)", "AAX_IDENTIFIER")
+    category = find(r"^\s*AAX_CATEGORY\s+(\S+)", "AAX_CATEGORY")
+    slices = find(r'set\(CMAKE_OSX_ARCHITECTURES\s+"([^"]+)"', "CMAKE_OSX_ARCHITECTURES")
+    return identifier, category, " ".join(sorted(slices.split(";")))
+
+
+def check_constants(path):
+    """Fail when the copies above no longer say what the build says.
+
+    A stale copy is the quiet failure: the validator and the build agree with each
+    other while both disagree with what Pro Tools reads, so a bundle passes a check
+    that describes a plug-in this tree no longer makes. The build runs this as a
+    guard, and the fixture test runs it against a CMakeLists it has edited.
+    """
+    try:
+        identifier, category, slices = cmake_constants(path)
+    except ValueError as problem:
+        failed(str(problem))
+        return 1
+    wanted = (("the identifier", identifier, IDENTIFIER),
+              ("the category", category, CATEGORY),
+              ("the architectures", slices, " ".join(sorted(ARCHS))))
+    failures = 0
+    for what, built, checked in wanted:
+        if built == checked:
+            say("%s %s gives the wrapper is the one this file checks" % (what, path.name))
+        else:
+            failures += 1
+            failed("%s %s gives the wrapper is %s, and this file checks %s"
+                   % (what, path.name, built, checked))
+    return 1 if failures else 0
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Check the structure of an AAX bundle.")
     parser.add_argument("bundle", nargs="?", help="the .aaxplugin bundle to check")
+    parser.add_argument("--check-constants", action="store_true",
+                        help="check IDENTIFIER, CATEGORY and ARCHS against the "
+                             "values native/CMakeLists.txt builds with")
+    parser.add_argument("--cmake", default=None,
+                        help="the CMakeLists.txt to read for --check-constants "
+                             "(default: native/CMakeLists.txt beside this file)")
     parser.add_argument("--defs", default=None,
                         help="the Defs.txt the bundle was compiled with "
                              "(default: JuceLibraryCode/*/Defs.txt above the bundle)")
@@ -182,6 +238,8 @@ def main(argv):
                         help="accept the ad-hoc signature the build makes: a check of "
                              "a build, not of a bundle Pro Tools would load")
     args = parser.parse_args(argv[1:])
+    if args.check_constants:
+        return check_constants(pathlib.Path(args.cmake).expanduser() if args.cmake else CMAKE)
     if not args.bundle:
         parser.error("give the .aaxplugin bundle to check")
     bundle = pathlib.Path(args.bundle).expanduser()
