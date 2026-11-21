@@ -1131,7 +1131,10 @@ The headless proof, and why this Mac cannot show it:
     image does not always report a team of its own to compare against; the
     architectures and minimum macOS in their Mach-O headers the ones the record
     claims; `Editor-SHA.txt` the hash it names; `CHECKS.txt` byte-identical to the
-    record sealed inside the app; and the image's signature the one it describes —
+    record sealed inside the app; the hashes the record states for its stage and
+    its tools — the installer held to `tools/install-plugins.sh`'s line out of the
+    image, the stage and the other tools held to the checkout when it is there —
+    and the image's signature the one it describes —
     put to Gatekeeper as well, for the image and each bundle, when that line
     claims a Developer ID, since a seal stays intact when the certificate behind
     it is revoked. That last part means a Developer ID image has to be notarised

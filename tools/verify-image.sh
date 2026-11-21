@@ -35,7 +35,10 @@
 # reach Apple's service and fails when it cannot; stapling the ticket is what
 # makes the verdict hold. `xcrun stapler validate` says whether a ticket is there.
 # Every expectation is read from the record — nothing here names an architecture
-# or a macOS version.
+# or a macOS version — and the record's own hashes are among them: the installer
+# the image carries is held to the fingerprint the record gives tools/
+# install-plugins.sh, and the stage and the other tools are held to this checkout
+# when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
@@ -51,10 +54,21 @@ if [ ! -f "$image" ]; then
     exit 1
 fi
 
-for tool in hdiutil codesign lipo vtool cmp spctl; do
+for tool in hdiutil codesign lipo vtool cmp spctl shasum; do
     command -v "$tool" >/dev/null 2>&1 \
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
+
+# The checkout this script came from, for the parts of the record that name it:
+# the stage the image was built from, and the tools that made it. Running from
+# somewhere else is allowed — a downloaded image can be checked on a Mac with no
+# checkout at all — and then those fields are reported as skipped.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+have_tree_hash=0
+if [ -f "$root/tools/tree_hash.sh" ]; then
+    . "$root/tools/tree_hash.sh"
+    have_tree_hash=1
+fi
 
 # Gatekeeper's own switch, asked once. A Mac with assessments off still answers
 # spctl --assess — usually with "accepted" — so a verdict by itself says nothing
@@ -106,11 +120,13 @@ verifies() { # verifies <bundle> <what>
 # one this Mac would refuse to open. Only the record's Developer ID claim can
 # justify asking, so this is called from there and nowhere else.
 gate() {
-    local path="$1" what="$2" verdict detail source
+    local path="$1" what="$2" verdict detail
     shift 2
+    # source= and origin= are the whole diagnosis, and are printed either way:
+    # "Unnotarized Developer ID" on the rejection is what names the cause.
     if verdict="$(spctl --assess --verbose "$@" "$path" 2>&1)"; then
-        source="$(printf '%s\n' "$verdict" | sed -n 's/^source=//p' | paste -sd' ' - || true)"
-        ok "Gatekeeper accepts $what${source:+ ($source)}"
+        detail="$(printf '%s\n' "$verdict" | grep -E '^(source|origin)=' | paste -sd' ' - || true)"
+        ok "Gatekeeper accepts $what${detail:+ ($detail)}"
     else
         detail="$(printf '%s\n' "$verdict" | grep -E '^(source|origin)=' | paste -sd' ' - || true)"
         fail "Gatekeeper rejects $what${detail:+ ($detail)}"
@@ -215,15 +231,21 @@ elif [ -z "$record_team" ] || [ "$image_team" = "$record_team" ]; then
 else
     fail "the image is signed by team $image_team, the record names $record_team"
 fi
+# What the record asks of a bundle, in the words its `ok` line uses: a team when
+# the signature line names one, and no team when it is ad-hoc. The test itself is
+# one string comparison - empty equals empty is the ad-hoc case.
+if [ -n "$record_team" ]; then
+    wanted_team="the team the record names ($record_team)"
+else
+    wanted_team="no team, as the record's ad-hoc signature has none"
+fi
 for path in "${signed_paths[@]}"; do
     what="${path#"$vol"/}"
     path_team="$(team "$path")"
-    if [ -n "$record_team" ] && [ "$path_team" = "$record_team" ]; then
-        ok "$what carries the team the record names ($record_team)"
-    elif [ -n "$record_team" ] || [ -n "$path_team" ]; then
-        fail "$what is signed by team '${path_team:-none}', the record names ${record_team:-none}"
+    if [ "$path_team" = "$record_team" ]; then
+        ok "$what carries $wanted_team"
     else
-        ok "$what carries no team, as the record's ad-hoc signature has none"
+        fail "$what is signed by team '${path_team:-none}', the record names ${record_team:-none}"
     fi
 done
 
@@ -322,6 +344,90 @@ if [ -f "$app_record" ]; then
     fi
 else
     fail "the app carries no BUILD-RECORD.txt to compare with"
+fi
+
+# ---- the hashes of what made the image -------------------------------------
+# The record names the stage it was built from and every tool it ran, by content
+# hash. A hash nobody reads back is decoration, so two of those are read here:
+# the installer the image carries is one of the named tools — the packaging run
+# copies tools/install-plugins.sh into the volume — and is held to its fingerprint
+# from the image alone; the stage and the rest of the tools are held to this
+# checkout, when the checkout is here.
+
+tools_seen=0
+tree_ok=0
+tree_missing=0
+installer_checked=0
+
+stage_line="$(sed -n 's/^stage  *//p' "$record" 2>/dev/null | head -1 || true)"
+stage_want=""
+case "$stage_line" in
+    packaging/stage\ sha256\ *\(*entries\))
+        stage_want="${stage_line#packaging/stage sha256 }"
+        stage_entries="${stage_want##*\(}"; stage_entries="${stage_entries%% *}"
+        stage_want="${stage_want%% *}" ;;
+esac
+if [ -z "$stage_want" ]; then
+    fail "the record states no stage hash this script can read: '${stage_line:-nothing}'"
+elif [ "$have_tree_hash" -eq 0 ]; then
+    skip "the record's stage hash" \
+        "this copy of the script has no tools/tree_hash.sh to recompute it with"
+elif [ ! -d "$root/packaging/stage" ]; then
+    skip "the record's stage hash" \
+        "there is no packaging/stage beside this checkout to recompute it from"
+else
+    stage_got="$(tree_hash "$root/packaging/stage")"
+    stage_got_entries="$(find "$root/packaging/stage" \( -type f -o -type l \) | wc -l | tr -d ' ')"
+    if [ "$stage_got" = "$stage_want" ] && [ "$stage_got_entries" = "$stage_entries" ]; then
+        ok "the record's stage hash is this checkout's packaging/stage ($stage_entries entries)"
+    else
+        fail "the record's stage hash is $stage_want ($stage_entries entries); this checkout's packaging/stage hashes to $stage_got ($stage_got_entries entries)"
+    fi
+fi
+
+# Each tool line is "  <path>  <12-hex>", the shape the record writes. A suite's
+# note or a range line carries no trailing hash and is not a tool.
+while IFS=' ' read -r tool want; do
+    [ -n "$tool" ] || continue
+    tools_seen=$((tools_seen + 1))
+    case "$tool" in
+        tools/install-plugins.sh)
+            if [ -f "$vol/Install Plug-Ins.command" ]; then
+                got="$(shasum -a 256 "$vol/Install Plug-Ins.command" | cut -c1-12)"
+                installer_checked=1
+                if [ "$got" = "$want" ]; then
+                    ok "the image's installer is $tool@$want, the one the record names"
+                else
+                    fail "the image's installer hashes to $got; the record names $tool@$want"
+                fi
+            fi ;;
+        *)
+            if [ -f "$root/$tool" ]; then
+                got="$(shasum -a 256 "$root/$tool" | cut -c1-12)"
+                if [ "$got" = "$want" ]; then
+                    tree_ok=$((tree_ok + 1))
+                else
+                    fail "the record's fingerprint for $tool is $want; this checkout's copy hashes to $got"
+                fi
+            else
+                tree_missing=$((tree_missing + 1))
+            fi ;;
+    esac
+done <<< "$(sed -n 's/^  \([^ ]*\) \{1,\}\([0-9a-f]\{12\}\)$/\1 \2/p' "$record" 2>/dev/null || true)"
+
+if [ "$tools_seen" -eq 0 ]; then
+    fail "the record lists no tool fingerprints"
+else
+    if [ "$installer_checked" -eq 0 ]; then
+        fail "the record names no fingerprint for tools/install-plugins.sh, so the image's installer is unchecked"
+    fi
+    if [ "$tree_ok" -gt 0 ]; then
+        ok "the record's fingerprints are this checkout's for $tree_ok tools"
+    fi
+    if [ "$tree_missing" -gt 0 ]; then
+        skip "the record's fingerprints for $tree_missing tools" \
+            "this checkout has no copy of them"
+    fi
 fi
 
 # ---- the image's signature is the one the record names ---------------------

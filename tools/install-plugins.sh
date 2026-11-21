@@ -88,31 +88,29 @@ done
 # bundles went into. tools/build-dmg.sh installs into a throwaway HOME to prove
 # this script without replacing the plug-ins of the machine that built the image,
 # and asks for neither: refreshing a list this copy is not in, or validating
-# whatever the machine had before, would say nothing about this copy.
-sandbox="${VOXATL_INSTALL_SANDBOX:-0}"
-if [ "$sandbox" = "1" ]; then
+# whatever the machine had before, would say nothing about this copy. So the two
+# are one branch of the sandbox test rather than a test each.
+if [ "${VOXATL_INSTALL_SANDBOX:-0}" = "1" ]; then
     say ""
     say "  installing into a throwaway HOME: this Mac's Audio Unit list and auval are left alone"
-fi
-
-# The AU list is a cache: a host that was open before the copy keeps the old one
-# until this restarts. Failure here is normal on a machine with no host running.
-if [ "$sandbox" != "1" ]; then
+else
+    # The AU list is a cache: a host that was open before the copy keeps the old
+    # one until this restarts. Failure here is normal with no host running.
     killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
-fi
 
-if [ "$sandbox" != "1" ] && [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
-    say ""
-    say "  checking that macOS can load the Audio Unit (auval)…"
-    auval_log="$(mktemp -t voxatl-auval)"
-    if auval -v aufx Vx01 VxAt >"$auval_log" 2>&1 \
-        && grep -q "AU VALIDATION SUCCEEDED" "$auval_log"; then
-        say "  auval: AU VALIDATION SUCCEEDED"
-        rm -f "$auval_log"
-    else
-        # the whole report is ~1200 lines; what matters is why it stopped
-        say "  auval: failed — last lines, whole report in $auval_log:"
-        tail -15 "$auval_log" | sed 's/^/    /'
+    if [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
+        say ""
+        say "  checking that macOS can load the Audio Unit (auval)…"
+        auval_log="$(mktemp -t voxatl-auval)"
+        if auval -v aufx Vx01 VxAt >"$auval_log" 2>&1 \
+            && grep -q "AU VALIDATION SUCCEEDED" "$auval_log"; then
+            say "  auval: AU VALIDATION SUCCEEDED"
+            rm -f "$auval_log"
+        else
+            # the whole report is ~1200 lines; what matters is why it stopped
+            say "  auval: failed — last lines, whole report in $auval_log:"
+            tail -15 "$auval_log" | sed 's/^/    /'
+        fi
     fi
 fi
 

@@ -109,7 +109,8 @@ done
 # dist/ is disposable output: the app skeleton and the icon are materialised
 # into it by native/bootstrap.sh from the tracked packaging/, so what this build
 # reads directly is the sources below, not a tree someone prepared by hand.
-for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage tools/verify-image.sh; do
+for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage \
+            tools/tree_hash.sh tools/verify-image.sh; do
     [ -e "$path" ] || die "expected $path — run this from the repository"
 done
 
@@ -190,6 +191,10 @@ record_file="$workdir/record"
 # tools/legacy-swap.sh so tools/legacy_swap_test.sh can drive this code with
 # both signals rather than a copy of it.
 . "$root/tools/legacy-swap.sh"
+. "$root/tools/tree_hash.sh"
+# the hashing rule is part of what produced the record, so it is named like any
+# other script this run used and can be checked back by tools/verify-image.sh
+printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
 legacy_swap_traps 'rm -rf "$workdir"'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
@@ -228,6 +233,17 @@ skip_note() { # skip_note <name> <why>
     skip_count=$((skip_count + 1))
     skip_names="${skip_names}${skip_names:+, }$1"
 }
+
+# The Audio Unit checks are the skips this run can explain, and only without
+# --install-here: the registrar answers with this Mac's installed copy, not a
+# bundle in dist/, so auval, the AU's ranges and the AU half of the host test are
+# skipped deliberately. With --install-here that number is none — an AU check
+# that started saying "skipped" must fail the run rather than be counted on the
+# image's first line as though it had run.
+au_skip_budget=0
+[ "$install" = "here" ] || au_skip_budget=3
+au_skipped=0
+au_skip() { au_skipped=$((au_skipped + 1)); skip_note "$@"; }
 
 sign() {  # sign <bundle-or-image>
     if [ "$identity" = "-" ]; then
@@ -637,7 +653,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
     step "running auval"
     if [ "$install" != "here" ]; then
         say "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
-        skip_note "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
+        au_skip "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
     elif command -v auval >/dev/null; then
         auval_output="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
         case "$auval_output" in
@@ -647,7 +663,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         esac
     else
         say "auval is not installed; skipped"
-        skip_note "auval" "auval is not installed"
+        au_skip "auval" "auval is not installed"
     fi
 
     # The AU has auval; the VST3 has nothing on macOS that checks it unless
@@ -720,7 +736,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
     note "parameter ranges $(printf '%s' "$ranges_out" | sed 's/^ranges //' | paste -sd'; ' -)"
     if [ ${#host_bundles[@]} -eq 1 ]; then
         say "  the AU's ranges were not read: $(au_not_opened)"
-        skip_note "AU ranges" "$(au_not_opened)"
+        au_skip "AU ranges" "$(au_not_opened)"
     fi
 
     # The DSP core has no JUCE dependency, so it is a plain console app: the
@@ -944,7 +960,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         note "host test       $(tail -1 /tmp/voxatl-host_test.log)"
         if [ ${#host_bundles[@]} -eq 1 ]; then
             say "  the AU was not opened: $(au_not_opened)"
-            skip_note "AU host test" "$(au_not_opened)"
+            au_skip "AU host test" "$(au_not_opened)"
         fi
     else
         say "host_test is not built; skipped"
@@ -1146,6 +1162,19 @@ else
     skip_note "10.11 build" "$legacy_why, so the image carries no Plug-Ins-10.11"
 fi
 
+# ---- the skip budget ------------------------------------------------------
+# The image's first line counts the skips, so a check that stopped running leaves
+# that line reading exactly as it always did. tools/clean_install_test.sh holds
+# its AU skips to the number the machine explains; this is the same accounting
+# for the run that writes the record. Only the Audio Unit checks are excusable,
+# and only when this run installed nothing for this Mac.
+if [ "$au_skipped" -gt "$au_skip_budget" ]; then
+    die "the run skipped $au_skipped Audio Unit checks, more than the $au_skip_budget this invocation explains (skipped: $skip_names): a check that used to run now says skipped"
+fi
+if [ "$checks" -eq 1 ]; then
+    note "skip budget     $au_skipped Audio Unit checks skipped, $au_skip_budget explained by this invocation"
+fi
+
 # ---- disk image -----------------------------------------------------------
 step "building the disk image"
 # a stale mount makes hdiutil fail with a permission error rather than say why
@@ -1209,22 +1238,11 @@ fi
 # that generated the build, the slices' architecture and deployment target, and
 # the options this run passed all move the bytes, and the header only says which
 # commit and which files they came from.
-# A directory and a dirty tree are described the same way: one "<hash or link
-# target>  <path>" line per entry, sorted, then hashed. A symlink's target is its
-# entry — hashing what it points at would call two different links the same.
-hash_entries() {
-    while IFS= read -r path; do
-        if [ -L "$path" ]; then
-            printf 'link  %s  %s\n' "$(readlink "$path")" "$path"
-        else
-            printf '%s  %s\n' "$(shasum -a 256 "$path" | cut -d' ' -f1)" "$path"
-        fi
-    done | shasum -a 256 | cut -d' ' -f1
-}
-
-tree_hash() { # tree_hash <dir>
-    ( cd "$1" && find . \( -type f -o -type l \) | LC_ALL=C sort | hash_entries )
-}
+# A directory and a dirty tree are described the same way, and tools/tree_hash.sh
+# holds that rule: one "<hash or link target>  <path>" line per entry, sorted, then
+# hashed. It is a file rather than two functions here because
+# tools/verify-image.sh reads these hashes back and has to recompute them the same
+# way.
 
 changes_hash() { # changes_hash: this repository's diff against HEAD and its untracked files
     ( cd "$root" || exit 1

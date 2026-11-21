@@ -105,8 +105,11 @@ esac
 # The skips this machine can explain: without a login session the registrar
 # cannot see an Audio Unit, so the two auval checks — before and after removal —
 # have nothing to ask. Everything else here is checkable on any Mac.
-expected_skips=0
-[ "$logged_in" -eq 1 ] || expected_skips=2
+if [ "$logged_in" -eq 1 ]; then
+    expected_skips=0
+else
+    expected_skips=2
+fi
 
 # ---- the Mac before the image ---------------------------------------------
 
