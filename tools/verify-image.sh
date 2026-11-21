@@ -154,10 +154,9 @@ team() {
 record="$vol/CHECKS.txt"
 signed_paths=("$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3")
 if [ -d "$vol/Plug-Ins-10.11" ]; then
-    for bundle in "$vol/Plug-Ins-10.11"/*; do
-        [ -d "$bundle" ] || continue
-        signed_paths+=("$bundle")
-    done
+    # the pair by name rather than whatever the folder holds, so an empty folder is
+    # a missing path below rather than a silently shorter list
+    signed_paths+=("$vol/Plug-Ins-10.11/VoxAtl.component" "$vol/Plug-Ins-10.11/VoxAtl.vst3")
 fi
 
 present "$record" "CHECKS.txt"
@@ -175,31 +174,29 @@ done
 # ---- nothing in the image but the AU and the VST3 ---------------------------
 
 # Every folder in the image is something a person can double-click, and the
-# installer there would copy whatever bundle it found into ~/Library. The two
-# folders below may hold only the AU and the VST3, and the volume is scanned for
-# any bundle at all, because a folder check cannot see one dropped at the root.
-# The names are this script's, not the record's: the record describes the build
-# that made the image, and this is the contract an image has to meet whoever made
-# it — an AAX here is a bundle nothing signed for Pro Tools.
-for folder in Plug-Ins Plug-Ins-10.11; do
-    [ -d "$vol/$folder" ] || continue
-    listed="$(cd "$vol/$folder" && ls -A | grep -vxF .DS_Store \
-        | LC_ALL=C sort | paste -sd' ' - || true)"
-    if [ "$listed" = "VoxAtl.component VoxAtl.vst3" ]; then
-        ok "$folder holds only the AU and the VST3"
-    else
-        fail "$folder holds '${listed:-nothing}', not just the AU and the VST3"
-    fi
-done
-# Only those two folders may hold a bundle, and their contents are the check above.
-# Everywhere else is scanned, pruned at those two paths and no others, so a bundle
-# a person could double-click — at the volume's root, nested in the app, or in a
-# folder that merely shares the name — is refused.
-strays="$(find "$vol" \
-    \( -path "$vol/Plug-Ins" -o -path "$vol/Plug-Ins-10.11" \) -prune -o \
-    \( -name '*.aaxplugin' -o -name '*.aax' -o -name '*.vst3' -o -name '*.component' \
-       -o -name '*.vst' -o -name '*.clap' -o -name '*.dpm' \) -print 2>/dev/null \
-    | sed "s|^$vol/||" | LC_ALL=C sort || true)"
+# installer there would copy whatever bundle it found into ~/Library. So the volume
+# may hold no bundle but the ones just verified, under the same names: one list, so
+# a bundle those checks never saw cannot ride along. The names are this script's,
+# not the record's — the record describes the build that made the image, and this
+# is the contract an image has to meet whoever made it: an AAX here is a bundle
+# nothing signed for Pro Tools.
+# The same rule as tools/build-dmg.sh, kept here rather than shared, because an
+# image can be checked on a Mac with no checkout at all.
+strays_in() {
+    local root="$1" args allowed
+    shift
+    args=()
+    for allowed in "$@"; do args+=(-e "$allowed"); done
+    [ -d "$root" ] || return 0
+    ( cd "$root" && find . \
+        \( -name '*.component' -o -name '*.vst3' -o -name '*.vst' \
+           -o -name '*.aaxplugin' -o -name '*.clap' \) -print 2>/dev/null \
+        | sed 's|^\./||' | grep -vxF "${args[@]}" | LC_ALL=C sort || true )
+}
+
+allowed=()
+for path in "${signed_paths[@]}"; do allowed+=("${path#"$vol"/}"); done
+strays="$(strays_in "$vol" "${allowed[@]}")"
 if [ -z "$strays" ]; then
     ok "the image carries no bundle but the AU and the VST3"
 else

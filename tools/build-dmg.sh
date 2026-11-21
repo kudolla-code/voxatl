@@ -253,27 +253,35 @@ sign() {  # sign <bundle-or-image>
     fi
 }
 
-# bundles_only <folder> <what the folder is called in the message>
-# The image carries the AU and the VST3 and nothing else: a bundle of another
-# kind is one this build never made, signed or checked, and inside a disk image it
-# is a file a user double-clicks. An AAX is the one that tempts, since this tree
-# can build one Pro Tools would refuse to load unsigned. Refused by name, and the
-# payload is scanned too, because a name check cannot see a bundle at the volume's
-# root. Dotfiles are Finder's and are never copied anywhere by name.
+# strays_in <root> <allowed bundle path, relative to root>...
+# The image carries the AU and the VST3 and nothing else: a bundle of another kind
+# is one this build never made, signed or checked, and inside a disk image it is a
+# file a user double-clicks. An AAX is the one that tempts, since this tree can
+# build one Pro Tools would refuse to load unsigned. Every bundle under <root> that
+# is not one of the allowed paths is printed, so a bundle at the volume's root,
+# nested inside the app, or in a folder that merely shares a name is caught by the
+# same rule as one beside the AU. The formats are the ones a Mac host loads: `.dpm`
+# (TDM, PowerPC-era) and `.aax` (not a bundle) are not among them, because no Mac
+# that runs this build can load either.
+strays_in() {
+    local root="$1" args allowed
+    shift
+    args=()
+    for allowed in "$@"; do args+=(-e "$allowed"); done
+    [ -d "$root" ] || return 0
+    ( cd "$root" && find . \
+        \( -name '*.component' -o -name '*.vst3' -o -name '*.vst' \
+           -o -name '*.aaxplugin' -o -name '*.clap' \) -print 2>/dev/null \
+        | sed 's|^\./||' | grep -vxF "${args[@]}" | LC_ALL=C sort || true )
+}
+
+# bundles_only <root> <what it is> <allowed bundle path, relative to root>...
 bundles_only() {
-    local folder="$1" what="$2" entry name stray=""
-    [ -d "$folder" ] || return 0
-    for entry in "$folder"/* "$folder"/.*; do
-        [ -e "$entry" ] || continue
-        name="$(basename "$entry")"
-        case "$name" in
-            .|..|.DS_Store) continue ;;
-            VoxAtl.component|VoxAtl.vst3) continue ;;
-        esac
-        stray="$stray $name"
-    done
-    [ -z "$stray" ] \
-        || die "$what holds$stray, and the image carries only VoxAtl.component and VoxAtl.vst3 — move it out"
+    local root="$1" what="$2" strays
+    shift 2
+    strays="$(strays_in "$root" "$@")"
+    [ -z "$strays" ] \
+        || die "$what carries a bundle that is not the AU or the VST3: $(printf '%s' "$strays" | tr '\n' ' ' | sed 's/ $//')"
 }
 
 # ---- prepared inputs -------------------------------------------------------
@@ -314,7 +322,7 @@ cp -R "$au" "$vst" dist/plugins/
 # them, staged beside them and land in the image, so it is refused before any of
 # that rather than after: what is signed is what the image carries.
 step "checking dist/plugins holds nothing but the AU and VST3"
-bundles_only dist/plugins dist/plugins
+bundles_only dist/plugins dist/plugins "VoxAtl.component" "VoxAtl.vst3"
 note "dist/plugins    nothing but the AU and the VST3"
 for bundle in dist/plugins/*.component dist/plugins/*.vst3; do
     sign "$bundle"
@@ -493,19 +501,12 @@ diff tools/install-plugins.sh "dist/stage/Install Plug-Ins.command" >/dev/null \
 # dist/stage is the volume as it stands: every folder in it is in the disk image
 # and every folder is something a person can double-click, whether or not the
 # installer knows its name. So the payload is checked rather than the tree it was
-# copied from — the two folders by name, and the rest of the volume for any bundle
-# at all, pruned at those two paths and no others, because a name check cannot see
-# one dropped at the root, nested inside the app, or in a folder sharing the name.
+# copied from: the two bundles in the folders the installer reads, and no other
+# bundle anywhere in it.
 step "checking the image payload carries nothing but the AU and VST3"
-bundles_only dist/stage/Plug-Ins "the image's Plug-Ins"
-bundles_only dist/stage/Plug-Ins-10.11 "the image's Plug-Ins-10.11"
-strays="$(find dist/stage \
-    \( -path dist/stage/Plug-Ins -o -path dist/stage/Plug-Ins-10.11 \) -prune -o \
-    \( -name '*.aaxplugin' -o -name '*.aax' -o -name '*.vst3' -o -name '*.component' \
-       -o -name '*.vst' -o -name '*.clap' -o -name '*.dpm' \) -print 2>/dev/null \
-    | LC_ALL=C sort)"
-[ -z "$strays" ] \
-    || die "the image would carry a bundle that is not the AU or the VST3: $(printf '%s' "$strays" | tr '\n' ' ' | sed 's/ $//')"
+bundles_only dist/stage "the image payload" \
+    "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" \
+    "Plug-Ins-10.11/VoxAtl.component" "Plug-Ins-10.11/VoxAtl.vst3"
 note "payload         the image carries the AU and the VST3 and no other bundle"
 sign "$app"
 
