@@ -56,7 +56,7 @@ def read_manifest(path):
     # figures are counted from, rather than a second reading of the file
     return [{"id": cells[0], "name": cells[1], "min": cells[2], "max": cells[3],
              "unit": cells[4],
-             "choices": cells[5].split("|") if cells[5] else []}
+             "choices": param_manifest.option_words(cells)}
             for cells in param_manifest.rows(path)]
 
 
@@ -143,7 +143,7 @@ def main():
                 continue
 
             compared += 1
-            want = (float(row["min"]), float(row["max"]), row["unit"].strip())
+            want = (float(row["min"]), float(row["max"]), row["unit"])
             got = (low[0], high[0])
 
             def same_scale(host_value, stored):

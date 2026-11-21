@@ -163,7 +163,9 @@ SUITES = (
         # already guards is what counts, here and in native/bootstrap.sh.
         "name": "parameters",
         "readme": "packaging/stage/READ ME FIRST.txt",
-        "sentence": re.compile(r"the same (\d+) parameters as the panel"),
+        # the sentence itself is param_manifest's, so the words bootstrap.sh
+        # writes the count into and the words held here are one pattern
+        "sentence": param_manifest.PARAMETER_SENTENCE,
         "source": "native/Tests/param_ids.txt",
         # the row rule, and so the number, is param_manifest's — the same one
         # bootstrap.sh stages the READ ME with, rather than a second reading here

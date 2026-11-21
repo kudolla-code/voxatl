@@ -58,22 +58,21 @@ NOT_A_NUMBER = {"twelve"}
 # the image's READ ME with: the prose figures and the staged count cannot come
 # from two readings of the file.
 def read_contract(path):
-    """(id -> [option, ...] for rows that name options, {unit, ...})."""
+    """(id -> [option, ...], {unit, ...}, (rows, continuous, options)).
+
+    One pass, because the figures the README quotes are counted from the same
+    rows the tables are held to — a second reading could only disagree.
+    """
     options, units = {}, set()
+    total = 0
     for cells in param_manifest.rows(path):
-        ident, unit, words = cells[0], cells[4], cells[5]
-        if unit:
-            units.add(unit)
+        total += 1
+        if cells[4]:
+            units.add(cells[4])
+        words = param_manifest.option_words(cells)
         if words:
-            options[ident] = words.split("|")
-    return options, units
-
-
-def read_counts(path):
-    """(rows, continuous, options) as the contract spells them out."""
-    contract = param_manifest.rows(path)
-    options = sum(1 for cells in contract if cells[5])
-    return len(contract), len(contract) - options, options
+            options[cells[0]] = words
+    return options, units, (total, total - len(options), len(options))
 
 
 def check_figures(text, rows, continuous, options):
@@ -268,7 +267,7 @@ def main(argv):
         sys.stderr.write("usage: readme_options.py <README.md> <param_ids.txt>\n")
         return 2
     readme = pathlib.Path(argv[1])
-    contract, units = read_contract(pathlib.Path(argv[2]))
+    contract, units, counts = read_contract(pathlib.Path(argv[2]))
     rows = read_table(readme)
 
     problems = []
@@ -306,7 +305,6 @@ def main(argv):
     typed_problems, examples = check_typed_table(read_typed_table(readme), contract, units)
     problems += typed_problems
 
-    counts = read_counts(pathlib.Path(argv[2]))
     figure_problems, figures = check_figures(readme.read_text(), *counts)
     problems += figure_problems
 

@@ -1,21 +1,40 @@
 #!/usr/bin/env python3
-"""The parameter contract's rows, and the count the image's READ ME quotes.
+"""The parameter contract's rows, what its cells mean, and the count the image's
+READ ME quotes.
 
 `Tests/param_ids.txt` is the manifest `param_id_guard` holds the built bundles
 against: one row per parameter, six tab-separated cells — id, name, minimum,
 maximum, unit, options. A blank line is not a row, a line whose first non-blank
-character is `#` is not one, and neither is a line that stops short of six cells.
+character is `#` is not one, and a line that does not split into six cells is not
+one either.
+
+The sixth cell has a meaning as well: a non-empty list of `|`-joined words is what
+makes a parameter one the host chooses from rather than one it dials. That cell was
+being split in three places — the option parameter count, the option table's words,
+and a built bundle's labels compared by `param_ranges.py` — so `option_words` reads
+it once.
 
 `bootstrap.sh` writes the count into the READ ME the image carries, and
 `readme_counts.py`, `readme_options.py` and `param_ranges.py` read the same rows.
 The rule used to be written out in each of them, and they could disagree — an
 indented `#` comment counted for one and not for another. It is written here, once.
 
+`Tests/param_ids.cpp` reads the same file with a parser of its own, and should:
+it is the compiled guard the build runs with no Python in reach, and it is a
+validator rather than a counter, so it also looks at rows this fold cannot use and
+can report an id the table does not have. That difference is its job. What none of
+the readers may do is decide for itself which lines are rows.
+
     python3 Tools/param_manifest.py Tests/param_ids.txt "READ ME FIRST.txt"
 """
 import pathlib
 import re
 import sys
+
+# The one sentence the staged READ ME states its parameter count in. It is here so
+# that writing the count (`main`) and holding it (`readme_counts.py`) match the
+# same words; a reworded sentence is a failure in both rather than in one.
+PARAMETER_SENTENCE = re.compile(r"the same (\d+) parameters as the panel")
 
 
 def rows(path):
@@ -25,9 +44,15 @@ def rows(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         cells = [cell.strip() for cell in line.split("\t")]
-        if len(cells) >= 6:
+        if len(cells) == 6:
             found.append(cells)
     return found
+
+
+def option_words(cells):
+    """The sixth cell of a row, split into the words a host shows (empty for a
+    parameter the host dials)."""
+    return cells[5].split("|") if cells[5] else []
 
 
 def count(path):
@@ -45,9 +70,9 @@ def main(argv):
     total = count(manifest)
     # the count has one sentence: a reworded one stops the staging rather than
     # ship a number nothing derives
-    text, found = re.subn(r"the same \d+ parameters as the panel",
-                          "the same %d parameters as the panel" % total,
-                          readme.read_text())
+    text, found = PARAMETER_SENTENCE.subn(
+        lambda match: match.group(0).replace(match.group(1), str(total)),
+        readme.read_text())
     if found != 1:
         sys.stderr.write("error: %s no longer states its parameter count the way "
                          "this stages it\n" % readme)
