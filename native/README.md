@@ -88,17 +88,27 @@ why both are written in `CMakeLists.txt` instead of being derived.
 Before signing, `tools/aax_validate.py` examines what Pro Tools reads rather than
 loads: the `.aaxplugin` name, both slices in the executable, the
 `CFBundleIconFile` key and the `.icns` it resolves to, the identifier written into
-the binary, the category held against the defines it was compiled with, and the
-ACF entry points the host resolves at the top of it.
+the binary, the category held against the defines it was compiled with, the ACF
+entry points the host resolves at the top of it, and the signature codesign
+reports. A bundle still carrying the ad-hoc signature a build makes is a failure
+here unless `--allow-adhoc` says a build is what is being checked, which is what
+stops a rebuilt-but-unwrapped `.aaxplugin` from passing every gate as though
+something had signed it.
 
 ```sh
 python3 tools/aax_validate.py build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
 ```
 
+It runs with the build, too: `VoxAtl_validate_aax` depends on the bundle being
+dressed and is part of `VoxAtl_All`, so a build checks the format it just made
+without anyone remembering to, passing `--allow-adhoc` for the signature a build
+leaves. A bundle meant for Pro Tools is checked without that flag.
+
 It exits 2 rather than 0 when the bundle has been copied away from its build
 tree, because the category is a number the wrapper makes at run time and no
 bundle records it: with no `JuceLibraryCode/Defs.txt` to read it from, that check
-is a skip rather than a pass, and `--defs` names one when it is elsewhere.
+is a skip rather than a pass, and `--defs` names one when it is elsewhere. A
+machine without codesign is the same kind of skip, named in the run.
 
 The format is off by default, and the disk image and the 10.11 payload stay AU
 and VST3: Pro Tools loads only a PACE-signed AAX, so the bundle this build makes
@@ -132,8 +142,26 @@ needs `iloktool cloud --open` around the run; a plugged-in one does not. Pro
 Tools reads the bundle from `/Library/Application Support/Avid/Audio/Plug-Ins`,
 and the next `VoxAtl_AAX` build replaces the signature with the ad-hoc one.
 
+Because that replacement is silent, a signed bundle leaves its own record beside
+it, in `VoxAtl.aaxplugin.signed.txt`: the bundle's hash as it stood when the
+signature arrived, the identity wraptool was given, the wrap configuration's
+GUID, the time in UTC, and the script that wrote it. The record sits outside the
+bundle so it cannot change what was signed, and the hash is what a release points
+at — a bundle rebuilt since hashes to something else, so a record beside it either
+names the signature it carries or does not match it.
+
 This is the native AAX target over the same DSP code as the other two formats;
 AAX DSP is not built.
+
+It is off unless asked for — `-DVOXATL_BUILD_AAX=ON` at configure, which appends
+AAX to the formats the rest of the build already handles — and turning it on also
+attaches the check: `VoxAtl_validate_aax` runs `tools/aax_validate.py --allow-adhoc`
+against the bundle the build just made, is an ALL target, and is a dependency of
+`VoxAtl_All`, so a build of the AAX format cannot end with a bundle that names the
+wrong identifier or category, lacks a slice, has no icon, or carries no signature
+at all. `.github/workflows/aax.yml` is what configures with the option in CI,
+because a guard nothing enables is a paragraph again — it builds the bundle from a
+clean checkout and asks the validator about it in the log.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
@@ -1007,12 +1035,25 @@ the tool takes the logs only:
   `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
   — so a reader could have typed the rounded `-24 dB` back into a knob holding
   `-23.9`. Both builders and the band-face builder now pass `true`.
+- `tools/aax_validate_test.sh`: `tools/aax_validate.py`'s refusals, one property per
+  case, on fixture AAX bundles it compiles (a universal binary exporting the four
+  ACF entry points and carrying the identifier) and ad-hoc signs: a bundle not
+  named `.aaxplugin`, one slice, no icon key, an icon key pointing at nothing, no
+  identifier in the executable, an export missing, the wrong category in the
+  defines, no defines at all (exit 2, unasked), no signature, an ad-hoc one
+  without `--allow-adhoc`, a wrapped one, one codesign will not name, no
+  Info.plist, no executable, and a path that is not a bundle — each required to
+  print its exact line and exit 1 or 2. It does not prove Pro Tools would load
+  one: nothing here is PACE-wrapped.
 - `tools/sign_aax_test.sh`: `tools/sign-aax.sh`'s refusals, with a stub wraptool
   where PACE's would be. It builds throwaway AAX bundles — one unsigned, one
   ad-hoc signed the way the build signs — and requires the script to exit 2 and
   name the missing piece when there is no bundle, no executable inside it, no
   wraptool or no variable; to exit 1 and say which step refused when the stub
-  will not sign or will not verify; and to refuse to call a bundle signed when
+  will not sign or will not verify; to leave no record when it refused, and the
+  record it leaves when it did sign — the bundle's hash, the identity, the wrap
+  GUID and a UTC time, with a rebuilt bundle no longer matching that hash; and to
+  refuse to call a bundle signed when
   codesign still reports the ad-hoc signature or none at all. The one case that
   must say `signed` stubs codesign's answer, because no certificate exists on a
   build machine, and that case is also where the account, GUID, identity and in
@@ -1157,11 +1198,37 @@ The headless proof, and why this Mac cannot show it:
         FAIL  Gatekeeper rejects the image as a downloaded disk image
               (source=Unnotarized Developer ID origin=Developer ID Application: …)
 
-    — with `xcrun stapler validate dist/VoxAtl.dmg` the direct check that a
-    ticket is there, and the packaging run's `--notarise` the step that signs,
-    notarises and staples in one go. Nothing in the workflow names an
-    architecture or a macOS version: the record is what the image is held to, so
-    a constant that drifts from the build fails here instead of passing;
+    — while the ticket itself is asked about with `xcrun stapler validate` on the
+    image file, so an image Apple notarised but never stapled fails here instead
+    of only on a downloader's offline Mac:
+
+        FAIL  the image carries no notarisation ticket
+              (VoxAtl.dmg does not have a ticket stapled to it)
+
+    The ticket is a property of the file, so that check is made whatever the
+    verifier's Mac has Gatekeeper set to; a Mac without the developer tools says
+    it could not ask rather than answering. The packaging run's `--notarise` is
+    the step that signs, notarises and staples in one go. Nothing in the
+    workflow names an architecture or a macOS version: the record is what the
+    image is held to, so a constant that drifts from the build fails here
+    instead of passing;
+  - checks the gates themselves: `tools/packaging_gates_test.sh` builds a small
+    image from the real bundles and puts stubbed `codesign`, `spctl` and `xcrun`
+    first on PATH, reaching each branch deliberately — a wrong team, an image that
+    reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray bundle and
+    a stray bundle-named file, the optional 10.11 payload with and without its
+    record line, an AAX planted in the image, an installer whose bytes are not the
+    ones the record fingerprints, a `packaging/stage` that moved since the record
+    was written, and a machine with no checkout, where the stage hash and the tool
+    fingerprints are skips. Its last case leaves an AAX bundle and a CLAP bundle in
+    `dist/plugins` and takes `build-dmg.sh`'s own refusal, which has to name both. That proves the refusals, not Apple's tools: no
+    certificate is used and no image is notarised, so a pass here says the
+    reasoning holds, and the packaging run's own verify step is still what puts
+    Apple's tools to a real image. The verifier budgets its own skips the way the
+    packaging run does: no skip is explained when it runs from the checkout, and a
+    copy with no checkout may explain the stage hash and the tool fingerprints —
+    the two gates that read the tree — and nothing else, so a check that quietly
+    stopped being asked fails the run instead of rounding up to a pass;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles

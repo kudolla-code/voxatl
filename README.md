@@ -72,6 +72,10 @@ spectrum's simplification) and the panel's layout check, and prints
 the image's SHA-256. `auval` and the AU half of the host test need an Audio Unit
 installed for this Mac, so a run that does not pass `--install-here` records them
 as skipped; the image says so in its first line rather than counting them as met.
+Those three are named — `auval`, `AU ranges` and `AU host test` — and the run
+fails if the Audio Unit checks it skipped are not exactly the ones its invocation
+explains, so a check that goes quiet while another starts skipping cannot hide
+behind an unchanged total.
 The Intel 10.11 payload is left out of such an image for the same reason: it is
 staged only after that same check loaded it, so a release image that has to carry
 `Plug-Ins-10.11` is built with `--install-here`.
@@ -86,8 +90,9 @@ to start` — or the run fails, so a green headless build cannot be one that qui
 used this Mac's screen.
 
 `--no-checks` refuses to run on its own; with `--allow-unchecked` as well it skips
-the verification. `--identity "Developer ID Application: …"` (or `SIGN_IDENTITY`)
-signs with a real certificate instead of ad-hoc.
+the verification, and only on an ad-hoc image: with `--identity` (or
+`SIGN_IDENTITY`) naming a real certificate that pairing is refused outright, so a
+release-signed image that met no gates cannot be produced.
 
 Whatever it ran is written into the image beside the app, so a build can be judged
 after the fact: `CHECKS.txt` lists each check and what it found, and an image built
