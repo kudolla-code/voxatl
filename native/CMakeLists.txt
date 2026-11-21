@@ -194,16 +194,34 @@ if (APPLE)
     if (NOT EXISTS "${VOXATL_ICON}")
         message(FATAL_ERROR "${VOXATL_ICON} is missing: run `bash bootstrap.sh` from native/ first")
     endif()
+    # The same two commands are attached twice, on purpose. POST_BUILD covers the
+    # ordinary build; the target below covers the configure, which rewrites
+    # Info.plist from CMake's own values — empty CFBundleIconFile — while nothing
+    # relinks, so the POST_BUILD step does not run and the bundle keeps a plist with
+    # no icon until something does. That stopped a packaging run at its icon gate
+    # twice. The target runs on every build of the plug-ins and asks the script for
+    # the state the bundle should be in, so a build after any configure leaves a
+    # bundle the gate accepts.
+    set(VOXATL_DRESS "")
+    set(VOXATL_BUNDLE_TARGETS "")
     foreach (format IN LISTS VOXATL_FORMATS)
         # JUCE knows where it put the bundle — every format here is a CFBundle —
         # so asking the target beats spelling the path and extension out again.
-        add_custom_command(TARGET VoxAtl_${format} POST_BUILD
+        set(dress
             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
                     --icns "${VOXATL_ICON}" "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
-            COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+            COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>")
+        add_custom_command(TARGET VoxAtl_${format} POST_BUILD ${dress}
             COMMENT "Giving the ${format} bundle its icon and an ad-hoc signature"
             VERBATIM)
+        list(APPEND VOXATL_DRESS ${dress})
+        list(APPEND VOXATL_BUNDLE_TARGETS VoxAtl_${format})
     endforeach()
+    add_custom_target(VoxAtl_bundle_icons ALL
+        ${VOXATL_DRESS}
+        DEPENDS ${VOXATL_BUNDLE_TARGETS}
+        COMMENT "Re-dressing the bundles after a configure that leaves CFBundleIconFile empty"
+        VERBATIM)
 endif()
 
 # The DSP core has no JUCE dependency, so it can be built and exercised on its
@@ -476,4 +494,8 @@ if (TARGET VoxAtl_All)
     # to run with them, not only on a bare `cmake --build build`
     add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
         readme_options_guard readme_counts_guard)
+    if (APPLE)
+        # a build of the aggregate has to end with the bundles dressed as well
+        add_dependencies(VoxAtl_All VoxAtl_bundle_icons)
+    endif()
 endif()
