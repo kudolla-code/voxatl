@@ -32,6 +32,10 @@ trap cleanup EXIT
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 skip() { skips=$((skips + 1)); printf 'skip  %s (%s)\n' "$1" "$2"; }
+expect() { # expect <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then ok "$1"
+    else fail "$1 (expected '$2', got '$3')"; fi
+}
 expect_rc() { # expect_rc <label> <expected> <actual>
     if [ "$2" = "$3" ]; then ok "$1 exits $2"; else fail "$1 exits $2 (got $3)"; fi
 }
@@ -251,6 +255,48 @@ contains "the path is named as not a directory" "is not a directory"
 "$subject" --allow-adhoc > "$work/out" 2>&1; rc=$?
 expect_rc "no bundle at all" 2 "$rc"
 contains "the usage asks for the bundle" "give the .aaxplugin bundle to check"
+
+# ---- the constants against the build they describe --------------------------
+# IDENTIFIER, CATEGORY and ARCHS are hand-copies of what native/CMakeLists.txt
+# hands the wrapper. A validator checking the wrong identifier would pass a
+# bundle Pro Tools refuses to load, and a stale one is exactly what nobody
+# notices: the build and the check would agree with themselves. So the three are
+# read from the two files and required to be the same values, not merely
+# plausible ones.
+drift="$(python3 - "$root" 2>&1 <<'PY'
+import importlib.util
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+cmake = (root / "native" / "CMakeLists.txt").read_text()
+spec = importlib.util.spec_from_file_location("aax_validate", root / "tools" / "aax_validate.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+def find(pattern, what):
+    found = re.search(pattern, cmake, re.M)
+    if not found:
+        sys.exit("native/CMakeLists.txt names no %s" % what)
+    return found.group(1).strip()
+
+identifier = find(r"^\s*AAX_IDENTIFIER\s+(\S+)", "AAX_IDENTIFIER")
+category = find(r"^\s*AAX_CATEGORY\s+(\S+)", "AAX_CATEGORY")
+archs = find(r'set\(CMAKE_OSX_ARCHITECTURES\s+"([^"]+)"', "CMAKE_OSX_ARCHITECTURES")
+archs = " ".join(sorted(archs.split(";")))
+print("identifier\t%s\t%s" % (identifier, module.IDENTIFIER))
+print("category\t%s\t%s" % (category, module.CATEGORY))
+print("architectures\t%s\t%s" % (archs, " ".join(sorted(module.ARCHS))))
+PY
+)" || { fail "the three values could be read from native/CMakeLists.txt and tools/aax_validate.py ($(printf '%s' "$drift" | tail -1))"; drift=""; }
+if [ -n "$drift" ]; then
+    ok "the values could be read from native/CMakeLists.txt and tools/aax_validate.py"
+    while IFS="$(printf '\t')" read -r what built checked; do
+        [ -n "$what" ] || continue
+        expect "the $what CMakeLists.txt gives the wrapper is the one the validator checks" "$built" "$checked"
+    done <<< "$drift"
+fi
 
 printf '\naax_validate  %d checks, %d failures' "$checks" "$failures"
 [ "$skips" -eq 0 ] || printf ', %d skipped' "$skips"

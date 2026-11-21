@@ -1047,8 +1047,12 @@ the tool takes the logs only:
   defines, no defines at all (exit 2, unasked), no signature, an ad-hoc one
   without `--allow-adhoc`, a wrapped one, one codesign will not name, no
   Info.plist, no executable, and a path that is not a bundle — each required to
-  print its exact line and exit 1 or 2. It does not prove Pro Tools would load
-  one: nothing here is PACE-wrapped.
+  print its exact line and exit 1 or 2. It also reads `AAX_IDENTIFIER`,
+  `AAX_CATEGORY` and `CMAKE_OSX_ARCHITECTURES` back out of `native/CMakeLists.txt`
+  and fails when the validator's own copies of them have drifted, because a
+  validator that agrees with a stale copy of the build would pass a bundle the
+  build cannot make. It does not prove Pro Tools would load one: nothing here is
+  PACE-wrapped. `.github/workflows/aax.yml` runs it before it configures.
 - `tools/sign_aax_test.sh`: `tools/sign-aax.sh`'s refusals, with a stub wraptool
   where PACE's would be. It builds throwaway AAX bundles — one unsigned, one
   ad-hoc signed the way the build signs — and requires the script to exit 2 and

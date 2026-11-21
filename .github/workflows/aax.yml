@@ -50,6 +50,12 @@ jobs:
           "$RUNNER_TEMP/aax/bin/python3" -m cmake --version
           xcode-select -p
 
+      # Before anything is built: the validator's own refusals and the three
+      # constants it holds against native/CMakeLists.txt. A validator that agrees
+      # with a stale copy of the build would pass a bundle the build cannot make.
+      - name: the validator's refusals and its constants
+        run: bash tools/aax_validate_test.sh
+
       # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
       # icon and the app skeleton; without the icon the configure stops with its
       # own message.
