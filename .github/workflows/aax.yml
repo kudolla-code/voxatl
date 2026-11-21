@@ -1,0 +1,83 @@
+name: AAX build
+
+# tools/aax_validate.py is the only thing that reads an AAX bundle: Pro Tools
+# loads no copy that PACE has not signed, so no run here can open one. The check
+# is attached to the build itself — VoxAtl_validate_aax, an ALL target, and a
+# dependency of VoxAtl_All when VOXATL_BUILD_AAX is ON — but a guard behind an
+# option that nothing turns on is dormant code. This job is what turns it on: it
+# configures a fresh tree with the option, builds from a checkout, and then asks
+# the validator about the bundle the job made, so the identifier, the category,
+# both slices, the icon, the ACF exports and the signature are checked on every
+# change rather than only in whoever remembered to configure with AAX.
+#
+# The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
+# that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
+# signature a build leaves is the ad-hoc one — so --allow-adhoc is what both the
+# build guard and the last step pass, and the bundle this job checks is exactly
+# the one a release would hand to tools/sign-aax.sh.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/aax.yml"
+      - "native/**"
+      - "tools/aax_validate.py"
+      - "tools/sign-aax.sh"
+  workflow_dispatch:
+
+concurrency:
+  group: aax-build
+  cancel-in-progress: true
+
+jobs:
+  aax:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same venv the packaging job uses: the scripts run CMake as
+      # `python3 -m cmake`, so the module has to be in the interpreter they call.
+      - name: the tools the build needs
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/aax"
+          "$RUNNER_TEMP/aax/bin/python3" -m pip install --quiet --upgrade pip cmake
+          echo "$RUNNER_TEMP/aax/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/aax/bin/python3" -m cmake --version
+          xcode-select -p
+
+      # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
+      # icon and the app skeleton; without the icon the configure stops with its
+      # own message.
+      - name: the inputs a clean checkout does not carry
+        run: bash native/bootstrap.sh
+
+      - name: configure with the AAX format on
+        run: |
+          set -euo pipefail
+          python3 -m cmake -S native -B native/build-aax \
+            -DCMAKE_BUILD_TYPE=Release -DVOXATL_BUILD_AAX=ON
+
+      # The guard is the build: this target depends on the bundle and on the
+      # dressing, and fails the build with the validator's failure lines, so a
+      # bundle Pro Tools could not load cannot be produced quietly.
+      - name: build the AAX bundle, which checks it
+        run: |
+          set -euo pipefail
+          python3 -m cmake --build native/build-aax --target VoxAtl_validate_aax \
+            -j "$(sysctl -n hw.ncpu)"
+
+      # The build's own output names the verdict; this asks again in the log, on
+      # the path build-aax uses, so a green job shows what was checked rather than
+      # only that the target exited 0.
+      - name: the validator's verdict on the bundle the job built
+        run: |
+          set -euo pipefail
+          bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
+          test -d "$bundle"
+          file "$bundle/Contents/MacOS/VoxAtl"
+          python3 tools/aax_validate.py --allow-adhoc "$bundle"

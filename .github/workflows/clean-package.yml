@@ -103,6 +103,14 @@ jobs:
             echo "no dist/stage/CHECKS.txt: the run stopped before it wrote one"
           fi
 
+      # The refusals themselves, exercised through the gates rather than by hand: a
+      # fixture image with an AAX planted in it, a tampered installer, a moved
+      # packaging/stage, a run with no checkout, and build-dmg's own refusal of an
+      # AAX left in dist/plugins. It comes after the record step because the last
+      # case runs build-dmg, which clears the stage record before it refuses.
+      - name: the gates refuse what they say
+        run: bash tools/packaging_gates_test.sh
+
       - name: the record, when the run failed
         if: failure()
         uses: actions/upload-artifact@v4
