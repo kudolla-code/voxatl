@@ -69,6 +69,12 @@ step() {
 say()  { printf '%s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# This file's own syntax, before a run is trusted to it: an unbalanced quote leaves
+# every line above the break to run, prints a parse error at the end and still exits
+# 0, which would make a run that never reached the image look like one that built it.
+bash -n "${BASH_SOURCE[0]}" 2>/dev/null \
+    || { printf 'error: %s does not parse\n' "${BASH_SOURCE[0]}" >&2; exit 2; }
+
 notarise=0
 checks=1
 # sandbox | here | none — see "where the install goes" below

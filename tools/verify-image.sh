@@ -44,6 +44,13 @@
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
 set -euo pipefail
 
+# This file's own syntax, before anything is trusted to it. An unbalanced quote
+# leaves every line above the break to run, prints a parse error at the end and
+# still exits 0 — this script lost its tail that way and reported a pass — so the
+# file is parsed once before it is allowed to judge anything.
+bash -n "${BASH_SOURCE[0]}" 2>/dev/null \
+    || { printf 'error: %s does not parse\n' "${BASH_SOURCE[0]}" >&2; exit 2; }
+
 image="${1:-}"
 if [ -z "$image" ]; then
     printf 'usage: verify-image.sh <image.dmg>\n' >&2
