@@ -11,19 +11,19 @@ find out, so it is examined instead:
 
     python3 tools/aax_validate.py native/build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
     python3 tools/aax_validate.py dist/plugins/VoxAtl.aaxplugin --defs ~/defs/Defs.txt
-    python3 tools/aax_validate.py BUNDLE --identifier local.voxatl.aax --category Effect
 
 The identifier and the category are the two values Pro Tools keys saved state and
-menu placement to, so they are the two a run has to agree with. The identifier is
-a string in the executable and is checked there. The category is not recorded in
-a bundle at all — the wrapper turns it into a number at run time — so it is
-checked against the `JucePlugin_AAXCategory` the binary was compiled with, read
-from the `JuceLibraryCode/*/Defs.txt` in the build tree above the bundle, or from
-`--defs`. A copy of the bundle away from its build tree has no defines to read:
-the run says so and exits 2, a skip rather than a pass.
+menu placement to, and this project ships one of each: IDENTIFIER and CATEGORY
+below mirror AAX_IDENTIFIER and AAX_CATEGORY in native/CMakeLists.txt. The
+identifier is a string in the executable and is checked there. The category is not
+recorded in a bundle at all — the wrapper turns it into a number at run time — so
+it is checked against the `JucePlugin_AAXCategory` the binary was compiled with,
+read from `JuceLibraryCode/*/Defs.txt` in the build tree above the bundle, or from
+`--defs`. A copy of the bundle away from its build tree has no defines to read: the
+run says so and exits 2, a skip rather than a pass.
 
-Exit 0 when every check passed, 1 when one failed, 2 when there is nothing to
-check or a value could not be asked — the same shape as `vst3_validate.py`, so a
+Exit 0 when every check passed, 1 when one failed, 2 when there is nothing to check
+or a value could not be asked — the same shape as `vst3_validate.py`, so a
 packaging run can record a skip instead of a pass.
 """
 import argparse
@@ -33,6 +33,13 @@ import re
 import shutil
 import subprocess
 import sys
+
+# native/CMakeLists.txt's AAX_IDENTIFIER and AAX_CATEGORY, and what every build of
+# this plug-in puts in its binary. One plug-in, one pair: a validator that could be
+# told other values would be checking a bundle this project does not make.
+IDENTIFIER = "local.voxatl.aax"
+CATEGORY = "Effect"
+ARCHS = ("x86_64", "arm64")
 
 # JUCE's AAX_CATEGORY names and the bits they become: index 0 is "no category",
 # every other name is 1 << (position in JUCE's list - 1).
@@ -59,7 +66,6 @@ CATEGORIES = {
 # ACFRegisterComponent, ACFGetClassFactory and ACFCanUnloadNow functions".
 REQUIRED_ENTRIES = ("ACFRegisterPlugin", "ACFRegisterComponent",
                     "ACFGetClassFactory", "ACFCanUnloadNow")
-OPTIONAL_ENTRIES = ("ACFStartup", "ACFShutdown")
 
 
 def say(line):
@@ -68,6 +74,10 @@ def say(line):
 
 def failed(line):
     print("FAIL  %s" % line)
+
+
+def name_of_category(bit):
+    return next((name for name, value in CATEGORIES.items() if value == bit), str(bit))
 
 
 def load_plist(bundle):
@@ -139,12 +149,6 @@ def define(defines, name):
 def main(argv):
     parser = argparse.ArgumentParser(description="Check the structure of an AAX bundle.")
     parser.add_argument("bundle", nargs="?", help="the .aaxplugin bundle to check")
-    parser.add_argument("--identifier", default="local.voxatl.aax",
-                        help="the AAX identifier Pro Tools should see (default: local.voxatl.aax)")
-    parser.add_argument("--category", default="Effect",
-                        help="the AAX category, as a JUCE name or its number (default: Effect)")
-    parser.add_argument("--arch", action="append", default=None,
-                        help="an architecture that has to be present (default: x86_64, arm64)")
     parser.add_argument("--defs", default=None,
                         help="the Defs.txt the bundle was compiled with "
                              "(default: JuceLibraryCode/*/Defs.txt above the bundle)")
@@ -158,6 +162,7 @@ def main(argv):
 
     checks = failures = 0
     unasked = False
+    wanted_category = CATEGORIES[CATEGORY]
 
     def check(passed, line):
         nonlocal checks, failures
@@ -168,21 +173,8 @@ def main(argv):
             failures += 1
             failed(line)
 
-    wanted_archs = args.arch or ["x86_64", "arm64"]
-
-    category_text = args.category
-    if category_text.lower().startswith("aax_eplugin"):
-        category_text = re.sub(r"^aax_eplugincategory_", "", category_text, flags=re.I)
-    if category_text.isdigit():
-        wanted_category = int(category_text)
-        category_name = next((name for name, bit in CATEGORIES.items() if bit == wanted_category),
-                             str(wanted_category))
-    else:
-        category_name = next((name for name in CATEGORIES if name.lower() == category_text.lower()), None)
-        if category_name is None:
-            parser.error("unknown AAX category %r: one of %s, or its number"
-                         % (args.category, ", ".join(CATEGORIES)))
-        wanted_category = CATEGORIES[category_name]
+    def unreadable(what):
+        check(False, "could not read the %s of Contents/MacOS/%s" % (what, executable_name))
 
     plist = load_plist(bundle)
     if plist is None:
@@ -198,15 +190,13 @@ def main(argv):
 
     present = slices_of(binary)
     if present is None:
-        checks += 1
-        failures += 1
-        failed("could not read the architectures of Contents/MacOS/%s" % executable_name)
-    elif [arch for arch in wanted_archs if arch not in present]:
+        unreadable("architectures")
+    elif [arch for arch in ARCHS if arch not in present]:
         check(False, "%s carries %s; %s missing"
               % (executable_name, " ".join(present) or "no slice",
-                 " ".join(arch for arch in wanted_archs if arch not in present)))
+                 " ".join(arch for arch in ARCHS if arch not in present)))
     else:
-        check(True, "%s carries %s" % (executable_name, " ".join(wanted_archs)))
+        check(True, "%s carries %s" % (executable_name, " ".join(ARCHS)))
 
     icon_key = (plist.get("CFBundleIconFile") or "").strip()
     icon_file = bundle / "Contents" / "Resources" / (icon_key if icon_key.endswith(".icns")
@@ -220,56 +210,40 @@ def main(argv):
         check(True, "CFBundleIconFile is %s and resolves to Contents/Resources/%s"
               % (icon_key, icon_file.name))
 
-    data = binary.read_bytes()
-    occurrences = data.count(args.identifier.encode())
+    occurrences = binary.read_bytes().count(IDENTIFIER.encode())
     if occurrences:
         check(True, "the executable carries the AAX identifier %s (%d occurrence%s)"
-              % (args.identifier, occurrences, "" if occurrences == 1 else "s"))
+              % (IDENTIFIER, occurrences, "" if occurrences == 1 else "s"))
     else:
-        check(False, "the executable does not carry the AAX identifier %s" % args.identifier)
+        check(False, "the executable does not carry the AAX identifier %s" % IDENTIFIER)
 
     defines = pathlib.Path(args.defs).expanduser() if args.defs else defines_beside(bundle)
     built_category = define(defines, "AAXCategory")
-    built_identifier = define(defines, "AAXIdentifier")
     if built_category is None:
         unasked = True
         where = ("the defines at %s name no JucePlugin_AAXCategory" % defines if args.defs
                  else "no defines sit beside this bundle")
         say("%s, and a bundle records no category of its own — the wrapper turns it into a "
             "number at run time — so %s (%d) could not be checked; pass --defs"
-            % (where, category_name, wanted_category))
+            % (where, CATEGORY, wanted_category))
     elif not built_category.isdigit() or int(built_category) != wanted_category:
-        built_name = built_category
-        if built_category.isdigit():
-            built_name = next((name for name, bit in CATEGORIES.items()
-                               if bit == int(built_category)), built_category)
         check(False, "the defines it was built with file it under %s, not %s (%d)"
-              % (built_name, category_name, wanted_category))
+              % (built_category if not built_category.isdigit()
+                 else name_of_category(int(built_category)), CATEGORY, wanted_category))
     else:
         check(True, "the defines it was built with file it under %s (%d)"
-              % (category_name, wanted_category))
-        if built_identifier is not None:
-            if built_identifier == args.identifier:
-                check(True, "the defines it was built with register %s" % built_identifier)
-            else:
-                check(False, "the defines it was built with register %s, not %s"
-                      % (built_identifier, args.identifier))
+              % (CATEGORY, wanted_category))
 
     names = exports_of(binary)
     if names is None:
-        checks += 1
-        failures += 1
-        failed("could not read the exports of Contents/MacOS/%s" % executable_name)
+        unreadable("exports")
     else:
-        missing = [name for name in REQUIRED_ENTRIES if name not in names]
+        missing = [entry for entry in REQUIRED_ENTRIES if entry not in names]
         if missing:
             check(False, "does not export %s" % ", ".join(missing))
         else:
             check(True, "exports the ACF entry points Pro Tools resolves (%s)"
                   % ", ".join(REQUIRED_ENTRIES))
-        extras = [name for name in OPTIONAL_ENTRIES if name in names]
-        if extras:
-            say("also exports the optional %s" % ", ".join(extras))
 
     print("\naax   %d checks, %d failure%s" % (checks, failures, "" if failures == 1 else "s"))
     if failures:
