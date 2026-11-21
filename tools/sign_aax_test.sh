@@ -48,6 +48,10 @@ absent() { # absent <what> <needle>
     if grep -qF -- "$2" "$work/out"; then fail "$1 (\"$2\" is in the output)"
     else ok "$1"; fi
 }
+record_has() { # record_has <what> <whole-line>
+    if grep -qxF -- "$2" "$record" 2>/dev/null; then ok "$1"
+    else fail "$1 (no '$2' in $record)"; fi
+}
 
 # ---- the pieces the script is given ----------------------------------------
 # The stub does what STUB_WRAP says and remembers how it was called. It signs
@@ -164,11 +168,14 @@ contains "the refusal lists the identity" "PACE_SIGNID"
 expect "a refused sign exits 1" 1 "$rc"
 contains "a refused sign is reported as one" "wraptool could not sign"
 absent "a refused sign is not reported as signed" "signed  $plain"
+absent "a refused sign points at no record" "record  "
+if [ -e "$plain.signed.txt" ]; then fail "a refused sign writes no record"; else ok "a refused sign writes no record"; fi
 
 (STUB_WRAP=fail-verify bash "$subject" "$plain" > "$work/out" 2>&1); rc=$?
 expect "a refused wraptool verify exits 1" 1 "$rc"
 contains "a refused verify names Pro Tools" "Pro Tools would not load it"
 absent "a refused verify is not reported as signed" "signed  $plain"
+if [ -e "$plain.signed.txt" ]; then fail "a refused verify writes no record"; else ok "a refused verify writes no record"; fi
 
 # wraptool's verify accepts, but the signature the build made is still there.
 bash "$subject" "$work/adhoc.aaxplugin" > "$work/out" 2>&1; rc=$?
@@ -188,6 +195,7 @@ PATH="$work/codesign-ok:$PATH" bash "$subject" "$plain" > "$work/out" 2>&1; rc=$
 expect "a signature codesign names exits 0" 0 "$rc"
 contains "the authority is printed" "Developer ID Application: Stub (ABCDE12345)"
 contains "the bundle is named as signed" "signed  $plain"
+contains "the record is pointed at" "record  $plain.signed.txt"
 contains_calls "the call carries the account" "--account stub-account"
 contains_calls "the call carries the wrap configuration" "--wcguid stub-guid"
 contains_calls "the call carries the identity to sign with" "--signid Developer ID Application: Stub (ABCDE12345)"
@@ -196,6 +204,39 @@ if grep -qx 'verify --verbose --in '"$plain" "$calls"; then
     ok "wraptool's own verify is asked about the same bundle"
 else
     fail "wraptool's own verify is asked about the same bundle"
+fi
+
+# ---- the record a signed bundle leaves beside it ---------------------------
+# The next VoxAtl_AAX build replaces the PACE signature without a word, so what
+# was signed has to be readable afterwards: which bundle, by which identity, for
+# which wrap configuration, at what time.
+. "$root/tools/tree_hash.sh"
+record="$plain.signed.txt"
+if [ -f "$record" ]; then ok "a signed bundle leaves a record beside it"
+else fail "a signed bundle leaves a record beside it ($record is missing)"; fi
+case "$record" in
+    "$plain"/*) fail "the record is outside the bundle, so it cannot change what was signed" ;;
+    *) ok "the record is outside the bundle, so it cannot change what was signed" ;;
+esac
+# the script resolves the path it records, so $work's doubled slash goes away
+plain_abs="$(cd "$(dirname "$plain")" && pwd)/$(basename "$plain")"
+record_has "the record names the bundle it sits beside" "bundle          $plain_abs"
+record_has "the record holds the hash of the signed bundle" "sha256          $(tree_hash "$plain")"
+record_has "the record names the signature wraptool was given" "signature       Developer ID Application: Stub (ABCDE12345)"
+record_has "the record names the wrap configuration" "wrap guid       stub-guid"
+record_has "the record names the tool that wrote it" \
+    "signed by       tools/sign-aax.sh $(shasum -a 256 "$subject" | cut -c1-12)"
+if grep -Eq '^signed          [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC$' "$record"; then
+    ok "the record carries the time in UTC"
+else
+    fail "the record carries the time in UTC (got: $(grep '^signed ' "$record" 2>/dev/null))"
+fi
+# The hash is what a later build cannot fake: a rebuilt bundle does not match it.
+printf 'later\n' >> "$plain/Contents/MacOS/VoxAtl"
+if [ "$(tree_hash "$plain")" = "$(sed -n 's/^sha256          //p' "$record")" ]; then
+    fail "a bundle rebuilt after the record hashes to something else"
+else
+    ok "a bundle rebuilt after the record hashes to something else"
 fi
 
 printf '\nsign-aax  %d checks, %d failures' "$checks" "$failures"
