@@ -488,6 +488,23 @@ else
     want "error: dist/plugins carries a bundle that is not the AU or the VST3: VoxAtl.aaxplugin VoxAtl.clap"
 fi
 
+# 18. an AAX in the three places a release could hide one: at the volume root,
+#     beside the AU the installer copies, and nested inside the app, which is a
+#     directory a person opens and a host never scans. The volume walk is the one
+#     rule that has to find all three, whatever folder they sit in.
+begin strays-nested-aax
+volume
+mkdir -p "$vol/VoxAtl.aaxplugin/Contents" \
+         "$vol/Plug-Ins/VoxAtl.aaxplugin/Contents" \
+         "$vol/VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin/Contents"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the image carries VoxAtl.aaxplugin, which is not the AU or the VST3"
+want "FAIL  the image carries Plug-Ins/VoxAtl.aaxplugin, which is not the AU or the VST3"
+want "FAIL  the image carries VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin, which is not the AU or the VST3"
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'

@@ -1039,6 +1039,15 @@ the tool takes the logs only:
   `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
   — so a reader could have typed the rounded `-24 dB` back into a knob holding
   `-23.9`. Both builders and the band-face builder now pass `true`.
+- `tools/bundle_rule_test.sh`: the bundle rule both gates carry — `strays_in` in
+  `tools/build-dmg.sh` and its copy in `tools/verify-image.sh` — on synthetic
+  trees: an AAX beside the AU, a bundle at the root, one nested inside the app,
+  the allowed bundle's name under a path that is not the allowed one, one bundle
+  per extension a host loads, and the names the rule does not match (`.aax`,
+  `.dpm`, a trimmed `.component`). It first requires the two copies to be the
+  same function, then puts every tree to both and requires the same list. The
+  packaging run executes it before it reads the payload, so a divergence fails
+  the run that would have carried it into an image.
 - `tools/aax_validate_test.sh`: `tools/aax_validate.py`'s refusals, one property per
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
   ACF entry points and carrying the identifier) and ad-hoc signs: a bundle not
@@ -1225,7 +1234,8 @@ The headless proof, and why this Mac cannot show it:
     first on PATH, reaching each branch deliberately — a wrong team, an image that
     reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray bundle and
     a stray bundle-named file, the optional 10.11 payload with and without its
-    record line, an AAX planted in the image, an installer whose bytes are not the
+    record line, an AAX planted in the image at the volume root, beside the AU and
+    nested inside the app, an installer whose bytes are not the
     ones the record fingerprints, a `packaging/stage` that moved since the record
     was written, and a machine with no checkout, where the stage hash and the tool
     fingerprints are skips. Its last case leaves an AAX bundle and a CLAP bundle in

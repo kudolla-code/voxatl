@@ -79,6 +79,12 @@ jobs:
       - name: the README counts gate
         run: python3 native/Tools/test_readme_counts.py
 
+      # The bundle rule the two gates carry in two copies, on synthetic trees:
+      # it costs a second, and a divergence between the copies is the kind of
+      # thing only a test notices.
+      - name: the bundle rule both scripts carry
+        run: bash tools/bundle_rule_test.sh
+
       # One command, as the README says. It fetches the pinned JUCE, draws the
       # icon, materialises the app skeleton, builds, checks and writes the image,
       # and stops with its own message on the first thing it cannot do.

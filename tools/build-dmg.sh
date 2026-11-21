@@ -537,6 +537,18 @@ diff tools/install-plugins.sh "dist/stage/Install Plug-Ins.command" >/dev/null \
 # installer knows its name. So the payload is checked rather than the tree it was
 # copied from: the two bundles in the folders the installer reads, and no other
 # bundle anywhere in it.
+# The rule below exists in two copies — this one and tools/verify-image.sh's — so
+# an image can be read on a Mac with no checkout. That is only safe while the two
+# are the same function, and while the names they call strays are the ones a host
+# loads; tools/bundle_rule_test.sh holds both, and this is the point in the run
+# where a divergence would otherwise reach an image.
+rule_out="$(bash tools/bundle_rule_test.sh 2>&1)" || {
+    printf '%s\n' "$rule_out" | tail -8
+    die "the bundle rule and its copy in tools/verify-image.sh disagree about what a stray is (bash tools/bundle_rule_test.sh says which)"
+}
+printf '%s\n' tools/bundle_rule_test.sh >> "$tools_ran"
+note "bundle rule     one rule in two copies, and both give the same answer"
+
 step "checking the image payload carries nothing but the AU and VST3"
 bundles_only dist/stage "the image payload" \
     "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" \
