@@ -1233,6 +1233,17 @@ else
     signature="$identity"
 fi
 
+# Gatekeeper's switch, asked here because the record is sealed into the app before
+# the verifier runs and cannot be written afterwards: without this line the only
+# account of a Developer ID image whose spctl verdicts were skipped is a skip line
+# in a terminal that scrolls away. The verifier runs in the same run on the same
+# Mac, so its answer is this one, and with assessments off spctl accepts what it
+# never judged — the state, not a verdict, is what a reader of the record needs.
+case "$(spctl --status 2>&1 || true)" in
+    *enabled*) record_gatekeeper="enabled on this Mac, so a Developer ID image's spctl verdicts count" ;;
+    *)         record_gatekeeper="off or unreadable on this Mac, so a Developer ID image's spctl verdicts are skips" ;;
+esac
+
 # Provenance a person can retrieve. The hashes further down say which tools ran and
 # which editor sources were folded in, but a hash names no place to look: the commit
 # does, and it carries the diff and the message behind these files. A tree outside a
@@ -1324,6 +1335,7 @@ record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
     printf 'VoxAtl — build record\n\n'
     printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
     printf 'signature       %s\n' "$signature"
+    printf 'gatekeeper      %s\n' "$record_gatekeeper"
     printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
     printf 'commit          %s\n' "$record_commit"
     printf 'changes         %s\n' "$record_changes"
