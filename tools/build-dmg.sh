@@ -551,7 +551,8 @@ if [ "$checks" -eq 1 ]; then
     for bundle in dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
         icon=$(plutil -extract CFBundleIconFile raw "$bundle/Contents/Info.plist" 2>/dev/null)
         [ "$icon" = "VoxAtl" ] \
-            || die "$(basename "$bundle") names no icon (CFBundleIconFile is '$icon')"
+            || die "$(basename "$bundle") names no icon (CFBundleIconFile is '$icon'); rebuild it:" \
+                   "python3 -m cmake --build native/build --target VoxAtl_bundle_icons"
         carrier="$bundle/Contents/Resources/$icon.icns"
         [ -s "$carrier" ] || die "$(basename "$bundle") has no $icon.icns"
         cmp -s "$carrier" dist/icon/VoxAtl.icns \
