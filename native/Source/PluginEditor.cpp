@@ -635,17 +635,21 @@ public:
         juce::Path chip;
         chip.addRoundedRectangle(area, 6.0f);
 
-        // `.btn-primary`: the panel's gold ENGAGE, with its dark drop edge
+        // `.btn-primary`: the panel's ENGAGE — gold while the chain is out, red
+        // while it is in — with its dark drop edge
         if (b.getName() == "engage") {
+            const bool chainIn = b.getToggleState();
+            const auto high = chainIn ? juce::Colour(0xffff9b8a) : kGoldHigh;
+            const auto low = chainIn ? juce::Colour(0xffb32a12) : juce::Colour(0xffd9a612);
             juce::Path edge(chip);
-            g.setColour(juce::Colour(0xff8a6204));
+            g.setColour(chainIn ? juce::Colour(0xff7a1a08) : juce::Colour(0xff8a6204));
             g.fillPath(edge, juce::AffineTransform::translation(0.0f, 3.0f));
-            juce::ColourGradient gold(kGoldHigh, area.getX(), area.getY(),
-                                      juce::Colour(0xffd9a612), area.getX(), area.getBottom(), false);
-            gold.addColour(0.45, kGold);
-            g.setGradientFill(gold);
+            juce::ColourGradient fill(high, area.getX(), area.getY(),
+                                      low, area.getX(), area.getBottom(), false);
+            fill.addColour(0.45, chainIn ? juce::Colour(0xffe8432a) : kGold);
+            g.setGradientFill(fill);
             g.fillPath(chip);
-            g.setColour(kGoldHigh);
+            g.setColour(high);
             g.strokePath(chip, juce::PathStrokeType(1.0f));
             if (down) {
                 g.setColour(juce::Colours::black.withAlpha(0.2f));
@@ -1925,7 +1929,12 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
     // the panel's ENGAGE/STOP pair: the chain in, the chain out
     engageButton.setClickingTogglesState(false);
     engageButton.onClick = [this] { setBool("bypass", false); };
+    // the red chip is right from the first paint, not from the first timer tick
+    engageButton.setToggleState(!boolValue("bypass"), juce::dontSendNotification);
     stopButton.onClick = [this] { setBool("bypass", true); };
+    // the panel's STOP is plain white, not the dimmed ink the other chips use
+    stopButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    stopButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
     locksButton.onClick = [this] {
         lockLog.setVisible(!lockLog.isVisible());
         repaint();

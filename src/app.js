@@ -775,6 +775,8 @@ function disengage() {
 function setStatus(text, detail) {
   $("statusText").textContent = text;
   $("statusText").classList.toggle("is-live", text === "LIVE");
+  // the ENGAGE chip turns red for exactly as long as the pill says LIVE
+  $("engageBtn").classList.toggle("is-live", text === "LIVE");
   $("statusDetail").textContent = detail || (engaged ? "monitor through headphones" : "microphone off");
 }
 

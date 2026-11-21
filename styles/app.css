@@ -386,6 +386,18 @@ body::before {
   box-shadow: 0 3px 0 #8a6204, 0 0 18px rgba(255, 210, 61, 0.28);
 }
 .btn-primary:hover { color: #06131a; }
+/* The ENGAGE chip says whether the microphone is running: gold before the click,
+   red while it is live, so the header carries the state twice — the pill's word
+   and this chip's colour. Same ink, same drop edge, only the stops change. */
+.btn-primary.is-live {
+  border-color: #ffb3a0;
+  background: linear-gradient(180deg, #ff9b8a, #e8432a 45%, #b32a12);
+  box-shadow: 0 3px 0 #7a1a08, 0 0 18px rgba(239, 75, 50, 0.33);
+}
+
+/* STOP is the way out of a live take, so it carries plain white rather than the
+   dimmed ink the rest of the chips use */
+#stopBtn { color: #fff; }
 
 .btn-accent {
   color: var(--yellow);
