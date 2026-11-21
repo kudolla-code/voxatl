@@ -55,10 +55,13 @@ below.
 ### Pro Tools (AAX)
 
 Pro Tools loads a format of its own, and its SDK is proprietary — Avid's
-licence, commercial or GPLv3. The JUCE checkout `bootstrap.sh` pins carries a
-copy (`third_party/JUCE/modules/juce_audio_plugin_client/AAX/SDK`), and JUCE's
-CMake uses that copy without being pointed at it, so the format needs nothing
-downloaded. From `native/`:
+licence, commercial or GPLv3. The JUCE checkout `bootstrap.sh` pins carries the
+whole SDK, not a stub:
+`third_party/JUCE/modules/juce_audio_plugin_client/AAX/SDK` holds Avid's
+`Interfaces`, `Libs` and `Utilities` with the licence beside them — the headers
+and libraries JUCE's wrapper compiles against — and JUCE's CMake uses that tree
+without being pointed at it, so the format needs nothing downloaded. From
+`native/`:
 
 ```sh
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DVOXATL_BUILD_AAX=ON
@@ -66,11 +69,12 @@ cmake --build build --target VoxAtl_All -j 8
 ```
 
 `VoxAtl.aaxplugin` lands in `build/VoxAtl_artefacts/Release/AAX/`, with the same
-icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` builds
-against another copy of the SDK instead, and juceaide stops with that path in
-its message when the folder is not one. It means nothing on its own: passed
-without `-DVOXATL_BUILD_AAX=ON` it is ignored, and the configure step says so in
-a warning rather than leave a run that built no AAX bundle looking like one that
+icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` is an
+override only: it points the build at a different SDK tree instead of the one
+JUCE carries, and juceaide stops with that path in its message when the folder
+is not one. On its own it means nothing — passed without
+`-DVOXATL_BUILD_AAX=ON` it is ignored, and the configure step says so in a
+warning rather than leave a run that built no AAX bundle looking like one that
 did.
 
 Two fields are set for Pro Tools rather than left to JUCE, which would use the
