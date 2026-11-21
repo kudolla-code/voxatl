@@ -1227,7 +1227,10 @@ fi
 if [ "$identity" = "-" ]; then
     signature="ad-hoc: runs on this Mac only"
 else
-    signature="Developer ID ${identity}"
+    # the certificate's name as the signer was given it, which is also the Authority
+    # codesign prints: prefixing it made 'Developer ID Developer ID Application: …',
+    # and the verifier matches this line against that Authority as one string
+    signature="$identity"
 fi
 
 # Provenance a person can retrieve. The hashes further down say which tools ran and
