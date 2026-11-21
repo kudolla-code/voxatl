@@ -155,13 +155,17 @@ AAX DSP is not built.
 
 It is off unless asked for — `-DVOXATL_BUILD_AAX=ON` at configure, which appends
 AAX to the formats the rest of the build already handles — and turning it on also
-attaches the check: `VoxAtl_validate_aax` runs `tools/aax_validate.py --allow-adhoc`
-against the bundle the build just made, is an ALL target, and is a dependency of
-`VoxAtl_All`, so a build of the AAX format cannot end with a bundle that names the
-wrong identifier or category, lacks a slice, has no icon, or carries no signature
-at all. `.github/workflows/aax.yml` is what configures with the option in CI,
-because a guard nothing enables is a paragraph again — it builds the bundle from a
-clean checkout and asks the validator about it in the log.
+attaches the check in three places, because a guard on one build path is a guard
+somebody's build does not take: `VoxAtl_AAX` runs `tools/aax_validate.py
+--allow-adhoc` on the bundle it just linked, so the command that means build the
+AAX plug-in is the command that judges it; `VoxAtl_validate_aax` is an ALL target
+for a build that finds nothing to relink; and `VoxAtl_All` depends on it. Whichever
+one a build takes cannot end with a bundle that names the wrong identifier or
+category, lacks a slice, has no icon, or carries no signature at all.
+`.github/workflows/aax.yml` is what configures with the option in CI, because a
+guard nothing enables is a paragraph again — it builds `VoxAtl_AAX` from a clean
+checkout, so the link is what runs the check there, and asks the validator about
+the bundle again in the log.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
