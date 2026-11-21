@@ -19,11 +19,13 @@ it once.
 The rule used to be written out in each of them, and they could disagree — an
 indented `#` comment counted for one and not for another. It is written here, once.
 
-`Tests/param_ids.cpp` reads the same file with a parser of its own, and should:
-it is the compiled guard the build runs with no Python in reach, and it is a
-validator rather than a counter, so it also looks at rows this fold cannot use and
-can report an id the table does not have. That difference is its job. What none of
-the readers may do is decide for itself which lines are rows.
+`Tests/param_ids.cpp` is the compiled guard, and it reads the same file with the
+same rule written in C++: a compiled binary cannot import this module, and these
+gates cannot call into it, so `Tools/test_param_rows.py` is what makes the two one
+rule — it hands both the same awkward manifest on every build. They differ in one
+place, deliberately: a line that is neither a row nor blank or a comment fails the
+guard, because a validator must not certify a file the counters are skipping, while
+this fold ignores it. Both halves are pinned by that test rather than by a comment.
 
     python3 Tools/param_manifest.py Tests/param_ids.txt "READ ME FIRST.txt"
 """

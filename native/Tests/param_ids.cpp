@@ -19,6 +19,14 @@
    same promise: a number that quietly stops being milliseconds is a different
    parameter to anything reading it.
 
+   The manifest's row rule is Tools/param_manifest.py's, and it is repeated here in
+   C++ rather than shared: a compiled guard cannot import a Python module, and the
+   Python gates cannot call into a binary. Tools/test_param_rows.py is what makes
+   the two one rule — it feeds both the same awkward manifest on every build. The
+   one deliberate difference is below readManifest: a line that is neither a row nor
+   blank or a comment fails this check, where the fold ignores it, because a guard
+   must not certify a file whose count it cannot account for.
+
    Usage: param_ids <manifest>            check (exit 1 if the contract moved)
           param_ids <manifest> --update   rewrite the manifest (a deliberate break) */
 #include "../Source/dsp/ChainParams.h"
@@ -35,10 +43,8 @@ namespace {
 struct Entry {
     std::string id;
     std::string name;
-    std::string min, max, unit; // recorded from the first manifest with ranges
-    std::string choices;        // labels a host shows, '|'-joined; empty if continuous
-    bool hasRange { false };
-    bool hasChoices { false };
+    std::string min, max, unit;
+    std::string choices; // labels a host shows, '|'-joined; empty if continuous
 };
 
 /* %.6g is the same rounding the manifest was written with, so an unchanged
@@ -73,29 +79,47 @@ std::vector<std::string> splitTabs(const std::string& line) {
     }
 }
 
-std::vector<Entry> readManifest(const std::string& path, bool& ok) {
+/* param_manifest.py's rule, in C++: a line is a row when it is not blank, its
+   first non-blank character is not '#', and it splits on tabs into exactly six
+   cells, each stripped of surrounding whitespace. The whitespace set is spelled
+   out because Python's strip() and splitlines() cover a carriage return that
+   std::getline leaves behind. */
+bool isBlank(const std::string& line) {
+    return line.find_first_not_of(" \t\r\v\f") == std::string::npos;
+}
+
+bool isComment(const std::string& line) {
+    const auto first = line.find_first_not_of(" \t\r\v\f");
+    return first != std::string::npos && line[first] == '#';
+}
+
+std::string trimmed(const std::string& cell) {
+    const auto first = cell.find_first_not_of(" \t\r\v\f");
+    if (first == std::string::npos) return {};
+    const auto last = cell.find_last_not_of(" \t\r\v\f");
+    return cell.substr(first, last - first + 1);
+}
+
+std::vector<Entry> readManifest(const std::string& path, bool& ok,
+                                std::vector<std::string>& notRows) {
     std::vector<Entry> entries;
     std::ifstream in(path);
     ok = in.good();
     std::string line;
+    std::size_t number = 0;
     while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        const auto fields = splitTabs(line);
-        if (fields.size() < 2) continue;
-        Entry entry;
-        entry.id = fields[0];
-        entry.name = fields[1];
-        if (fields.size() >= 5) {
-            entry.min = fields[2];
-            entry.max = fields[3];
-            entry.unit = fields[4];
-            entry.hasRange = true;
+        ++number;
+        if (isBlank(line) || isComment(line)) continue;
+        auto fields = splitTabs(line);
+        for (auto& field : fields) field = trimmed(field);
+        if (fields.size() != 6) {
+            // the readers would silently drop this line, so the file they count is
+            // not the file this guard is reading: name it rather than pass either
+            notRows.push_back("line " + std::to_string(number) + " has "
+                              + std::to_string(fields.size()) + " cells, not six");
+            continue;
         }
-        if (fields.size() >= 6) {
-            entry.choices = fields[5];
-            entry.hasChoices = true;
-        }
-        entries.push_back(entry);
+        entries.push_back(Entry {fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]});
     }
     return entries;
 }
@@ -142,10 +166,21 @@ int main(int argc, char** argv) {
     }
 
     bool readable = false;
-    const auto known = readManifest(manifestPath, readable);
+    std::vector<std::string> notRows;
+    const auto known = readManifest(manifestPath, readable, notRows);
     if (!readable) {
         std::fprintf(stderr, "cannot read %s\n", manifestPath.c_str());
         return 2;
+    }
+    if (!notRows.empty()) {
+        for (const auto& what : notRows)
+            std::printf("NOT A ROW  %s: %s\n", manifestPath.c_str(), what.c_str());
+        std::printf("\n%d line(s) of %s are neither rows nor blank lines or comments.\n"
+                    "Tools/param_manifest.py ignores them, so the counts derived from this\n"
+                    "file and this guard would describe different contracts: fix the line\n"
+                    "or drop it.\n",
+                    static_cast<int>(notRows.size()), manifestPath.c_str());
+        return 1;
     }
 
     std::set<std::string> current;
@@ -175,7 +210,6 @@ int main(int argc, char** argv) {
 
     int moved = 0;
     for (const auto& entry : known) {
-        if (!entry.hasRange) continue;
         const auto found = specById.find(entry.id);
         if (found == specById.end()) continue; // already reported as gone
         const auto& spec = *found->second;
@@ -189,7 +223,6 @@ int main(int argc, char** argv) {
 
     int relabelled = 0;
     for (const auto& entry : known) {
-        if (!entry.hasChoices) continue;
         const auto found = specById.find(entry.id);
         if (found == specById.end()) continue; // already reported as gone
         const std::string labels = join(voxatl::displayChoices(*found->second));

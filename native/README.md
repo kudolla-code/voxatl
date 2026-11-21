@@ -623,6 +623,15 @@ A missing ID is fatal because AU automation is keyed by a hash of the ID
 for it. Adding a parameter is safe — it cannot shift the others — so new IDs are
 reported rather than refused.
 
+The row rule — which lines are rows, and what the sixth cell means — is
+`Tools/param_manifest.py`'s, the one `bootstrap.sh` stages the image's READ ME
+with and the README gates count with. `param_ids` is compiled, so it writes that
+rule again in C++ rather than importing it, and `Tools/test_param_rows.py` (run by
+`param_id_rows_guard` on every build) hands both the same awkward manifest and
+fails if they read it differently. The guard is the stricter of the two on
+purpose: a line that is neither a row nor blank or a comment fails the check,
+because a file the counters are silently skipping is not one it can certify.
+
 An option list is the third part of the same promise, and it is recorded in the
 same manifest column: a choice stores its index, so renaming `chromatic` leaves
 every saved setting pointing at a word that now means something else — and the

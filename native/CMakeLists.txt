@@ -272,6 +272,22 @@ add_custom_target(param_id_guard ALL
     COMMENT "Checking the shipped parameter contract: IDs, ranges, units"
     VERBATIM)
 
+# The manifest's row rule is written twice, in this target's C++ and in
+# Tools/param_manifest.py, because neither side can load the other. Left to
+# comments the two could disagree about which lines are rows, and then the guard
+# and the README figures would describe different contracts, so both are handed
+# the same awkward manifest on every build.
+add_custom_target(param_id_rows_guard ALL
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_param_rows.py"
+        "$<TARGET_FILE:param_ids>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/param_ids.txt"
+    DEPENDS
+        param_ids
+        Tools/test_param_rows.py
+        Tools/param_manifest.py
+    COMMENT "Checking param_ids and param_manifest.py read the manifest's rows the same way"
+    VERBATIM)
+
 # The README repeats the option lists for people, and `param_id_guard` only holds
 # the manifest to the built bundles — nothing made the documentation agree with
 # either. A rename in the plug-in then left the README quoting a word the plug-in
@@ -458,6 +474,6 @@ target_link_libraries(editor_preview PRIVATE
 if (TARGET VoxAtl_All)
     # `cmake --build build --target VoxAtl_All` builds the plug-ins; the guard has
     # to run with them, not only on a bare `cmake --build build`
-    add_dependencies(VoxAtl_All param_id_guard editor_literal_guard readme_options_guard
-        readme_counts_guard)
+    add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
+        readme_options_guard readme_counts_guard)
 endif()
