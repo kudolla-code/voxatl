@@ -1081,17 +1081,27 @@ The headless proof, and why this Mac cannot show it:
     it;
   - reads the finished image back with the same verifier the packaging run ends
     with, `tools/verify-image.sh`, instead of a copy of its checks: the app and
-    every plug-in folder present and verifying; the image, the app and every
-    bundle carrying one `TeamIdentifier` or none, because a bundle signed by a
-    second Developer ID still verifies on its own; the architectures and minimum
-    macOS in their Mach-O headers the ones the record claims; `Editor-SHA.txt`
-    the hash it names; `CHECKS.txt` byte-identical to the record sealed inside
-    the app; and the image's signature the one it describes — put to Gatekeeper
-    as well, for the image and each bundle, when that line claims a Developer ID,
-    since a seal stays intact when the certificate behind it is revoked. Nothing
-    in the workflow names an architecture or a macOS version: the record is what
-    the image is held to, so a constant that drifts from the build fails here
-    instead of passing;
+    every plug-in folder present and verifying; the app and every bundle carrying
+    the team the record's signature line names, or none when it says ad-hoc — a
+    bundle signed by a second Developer ID still verifies on its own, and a signed
+    image does not always report a team of its own to compare against; the
+    architectures and minimum macOS in their Mach-O headers the ones the record
+    claims; `Editor-SHA.txt` the hash it names; `CHECKS.txt` byte-identical to the
+    record sealed inside the app; and the image's signature the one it describes —
+    put to Gatekeeper as well, for the image and each bundle, when that line
+    claims a Developer ID, since a seal stays intact when the certificate behind
+    it is revoked. That last part means a Developer ID image has to be notarised
+    and the ticket stapled to it before it verifies: an intact seal alone is
+    refused, and the verifier's line names the reason —
+
+        FAIL  Gatekeeper rejects the image as a downloaded disk image
+              (source=Unnotarized Developer ID origin=Developer ID Application: …)
+
+    — with `xcrun stapler validate dist/VoxAtl.dmg` the direct check that a
+    ticket is there, and the packaging run's `--notarise` the step that signs,
+    notarises and staples in one go. Nothing in the workflow names an
+    architecture or a macOS version: the record is what the image is held to, so
+    a constant that drifts from the build fails here instead of passing;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles

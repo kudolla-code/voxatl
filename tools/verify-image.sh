@@ -4,17 +4,38 @@
 #   bash tools/verify-image.sh dist/VoxAtl.dmg
 #
 # Mounts the image read-only and checks what a person opening it relies on: the
-# app, both plug-in folders, the installer and the record are there and readable;
+# app, both plug-in folders, the installer and the record are there and readable,
+# and no bundle but the AU and the VST3 is in the volume at all;
 # the app and every bundle verify; the architecture and minimum-version claims in
 # the record match the Mach-O headers, for both universal bundles and for the
 # Intel 10.11 payload when the image carries it; Editor-SHA.txt is the hash the
 # record names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
-# and the image's signature matches the record's signature line. The image, the app
-# and every bundle must also carry one TeamIdentifier, or none: a bundle signed by
-# a different Developer ID still verifies on its own. When the record claims a
-# Developer ID, Gatekeeper is asked about the image and each bundle as well, since
-# an intact seal is not the same as a file this Mac would open. Every expectation
-# is read from the record — nothing here names an architecture or a macOS version.
+# and the image's signature matches the record's signature line. The app and every
+# bundle must carry the team that line names, or none when it says ad-hoc: a bundle
+# signed by a different Developer ID still verifies on its own, and a signed disk
+# image does not always report a TeamIdentifier of its own to compare against. When
+# the record claims a Developer ID, Gatekeeper is asked about the image and each
+# bundle as well, since an intact seal is not the same as a file this Mac would
+# open — and the verdict is only counted when assessments are enabled, because a
+# Mac with Gatekeeper off accepts what it never judged.
+#
+# Those verdicts are why a Developer ID image has to be notarised and the ticket
+# stapled to it before it verifies here: an intact seal by itself is refused, and
+# Gatekeeper says why —
+#
+#     VoxAtl.dmg: rejected
+#     source=Unnotarized Developer ID
+#
+# which this script reports as
+#
+#     FAIL  Gatekeeper rejects the image as a downloaded disk image
+#           (source=Unnotarized Developer ID origin=Developer ID Application: …)
+#
+# An image that has been notarised but not stapled can pass while Gatekeeper can
+# reach Apple's service and fails when it cannot; stapling the ticket is what
+# makes the verdict hold. `xcrun stapler validate` says whether a ticket is there.
+# Every expectation is read from the record — nothing here names an architecture
+# or a macOS version.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
@@ -35,10 +56,22 @@ for tool in hdiutil codesign lipo vtool cmp spctl; do
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
 
+# Gatekeeper's own switch, asked once. A Mac with assessments off still answers
+# spctl --assess — usually with "accepted" — so a verdict by itself says nothing
+# about the image, and the Developer ID branch below reports it as skipped rather
+# than counting it.
+gatekeeper_status="$(spctl --status 2>&1 || true)"
+gatekeeper=0
+case "$gatekeeper_status" in
+    *enabled*) gatekeeper=1 ;;
+esac
+
 checks=0
 failures=0
+skipped=0
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
+skip() { skipped=$((skipped + 1)); printf 'skip  %s (%s)\n' "$1" "$2"; }
 
 # The mount is disposable, so the trap detaches whatever happened — including a
 # refused attach — rather than tracking whether it succeeded. A signal does not
@@ -73,10 +106,11 @@ verifies() { # verifies <bundle> <what>
 # one this Mac would refuse to open. Only the record's Developer ID claim can
 # justify asking, so this is called from there and nowhere else.
 gate() {
-    local path="$1" what="$2" verdict detail
+    local path="$1" what="$2" verdict detail source
     shift 2
     if verdict="$(spctl --assess --verbose "$@" "$path" 2>&1)"; then
-        ok "Gatekeeper accepts $what"
+        source="$(printf '%s\n' "$verdict" | sed -n 's/^source=//p' | paste -sd' ' - || true)"
+        ok "Gatekeeper accepts $what${source:+ ($source)}"
     else
         detail="$(printf '%s\n' "$verdict" | grep -E '^(source|origin)=' | paste -sd' ' - || true)"
         fail "Gatekeeper rejects $what${detail:+ ($detail)}"
@@ -95,34 +129,13 @@ team() {
     printf '%s' "$line"
 }
 
-# ---- what has to be there ---------------------------------------------------
+# ---- what the image carries -------------------------------------------------
 
-present "$vol/VoxAtl.app" "the app"
-present "$vol/Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.component"
-present "$vol/Plug-Ins/VoxAtl.vst3" "Plug-Ins/VoxAtl.vst3"
-present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
-present "$vol/CHECKS.txt" "CHECKS.txt"
-
-# ---- signatures -------------------------------------------------------------
-
-verifies "$vol/VoxAtl.app" "the app"
-verifies "$vol/Plug-Ins/VoxAtl.component" "the AU"
-verifies "$vol/Plug-Ins/VoxAtl.vst3" "the VST3"
-# The Intel payload is optional: its folder is there only on a run that built
-# dist/legacy, and every bundle in it still has to verify when it is.
-if [ -d "$vol/Plug-Ins-10.11" ]; then
-    for bundle in "$vol/Plug-Ins-10.11"/*; do
-        [ -d "$bundle" ] || continue
-        verifies "$bundle" "the 10.11 $(basename "$bundle")"
-    done
-fi
-
-# ---- one identity across the image -----------------------------------------
-
-# The image, the app and every plug-in: one team or none. Each bundle passes
-# codesign --verify on its own even when it was signed with a different Developer
-# ID, so without this an image can vouch for two identities at once, and a host
-# would load a bundle from a team nothing else in the image belongs to.
+# The app, the AU and the VST3, plus the Intel pair in Plug-Ins-10.11 when that
+# payload is there: one list, walked by the presence, signature, team and
+# Gatekeeper checks alike, so a bundle cannot be verified by one and forgotten by
+# another.
+record="$vol/CHECKS.txt"
 signed_paths=("$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3")
 if [ -d "$vol/Plug-Ins-10.11" ]; then
     for bundle in "$vol/Plug-Ins-10.11"/*; do
@@ -130,20 +143,91 @@ if [ -d "$vol/Plug-Ins-10.11" ]; then
         signed_paths+=("$bundle")
     done
 fi
+
+present "$record" "CHECKS.txt"
+present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
+for path in "${signed_paths[@]}"; do
+    present "$path" "${path#"$vol"/}"
+done
+
+# ---- signatures -------------------------------------------------------------
+
+for path in "${signed_paths[@]}"; do
+    verifies "$path" "${path#"$vol"/}"
+done
+
+# ---- nothing in the image but the AU and the VST3 ---------------------------
+
+# Every folder in the image is something a person can double-click, and the
+# installer there would copy whatever bundle it found into ~/Library. The two
+# folders below may hold only the AU and the VST3, and the volume is scanned for
+# any bundle at all, because a folder check cannot see one dropped at the root.
+# The names are this script's, not the record's: the record describes the build
+# that made the image, and this is the contract an image has to meet whoever made
+# it — an AAX here is a bundle nothing signed for Pro Tools.
+for folder in Plug-Ins Plug-Ins-10.11; do
+    [ -d "$vol/$folder" ] || continue
+    listed="$(cd "$vol/$folder" && ls -A | grep -vxF .DS_Store \
+        | LC_ALL=C sort | paste -sd' ' - || true)"
+    if [ "$listed" = "VoxAtl.component VoxAtl.vst3" ]; then
+        ok "$folder holds only the AU and the VST3"
+    else
+        fail "$folder holds '${listed:-nothing}', not just the AU and the VST3"
+    fi
+done
+# Only those two folders may hold a bundle, and their contents are the check above.
+# Everywhere else is scanned, pruned at those two paths and no others, so a bundle
+# a person could double-click — at the volume's root, nested in the app, or in a
+# folder that merely shares the name — is refused.
+strays="$(find "$vol" \
+    \( -path "$vol/Plug-Ins" -o -path "$vol/Plug-Ins-10.11" \) -prune -o \
+    \( -name '*.aaxplugin' -o -name '*.aax' -o -name '*.vst3' -o -name '*.component' \
+       -o -name '*.vst' -o -name '*.clap' -o -name '*.dpm' \) -print 2>/dev/null \
+    | sed "s|^$vol/||" | LC_ALL=C sort || true)"
+if [ -z "$strays" ]; then
+    ok "the image carries no bundle but the AU and the VST3"
+else
+    while IFS= read -r stray; do
+        fail "the image carries $stray, which is not the AU or the VST3"
+    done <<< "$strays"
+fi
+
+# ---- one identity across the image -----------------------------------------
+
+# The app and every plug-in have to carry one team: each passes codesign --verify on
+# its own even when it was signed with a different Developer ID, so without this an
+# image can vouch for two identities at once and a host would load a bundle from a
+# team nothing else in the image belongs to.
+#
+# They are held to the team the record's signature line names, not to the disk
+# image's own: codesign does not report a TeamIdentifier for every signed image — a
+# Developer ID image can answer "not set" — and comparing each bundle with that
+# empty answer failed a correct image. The image's team is compared when it is
+# reported, and the image itself is held to the record in the last section.
+record_sig="$(sed -n 's/^signature  *//p' "$record" 2>/dev/null | head -1 || true)"
+record_team="$(printf '%s' "$record_sig" | sed -n 's/.*(\([A-Z0-9]\{10\}\)) *$/\1/p')"
 image_team="$(team "$image")"
+if [ -z "$image_team" ]; then
+    [ -z "$record_team" ] \
+        || ok "codesign reports no TeamIdentifier for the image; the bundles are held to the record's $record_team instead"
+elif [ -z "$record_team" ] || [ "$image_team" = "$record_team" ]; then
+    ok "the image is signed by team $image_team"
+else
+    fail "the image is signed by team $image_team, the record names $record_team"
+fi
 for path in "${signed_paths[@]}"; do
     what="${path#"$vol"/}"
     path_team="$(team "$path")"
-    if [ "$path_team" = "$image_team" ]; then
-        ok "$what carries the same team as the image (${path_team:-none})"
+    if [ -n "$record_team" ] && [ "$path_team" = "$record_team" ]; then
+        ok "$what carries the team the record names ($record_team)"
+    elif [ -n "$record_team" ] || [ -n "$path_team" ]; then
+        fail "$what is signed by team '${path_team:-none}', the record names ${record_team:-none}"
     else
-        fail "$what is signed by team '${path_team:-none}', the image by '${image_team:-none}'"
+        ok "$what carries no team, as the record's ad-hoc signature has none"
     fi
 done
 
 # ---- what the record claims about the machines it opens on ------------------
-
-record="$vol/CHECKS.txt"
 
 # headers <bundle> <archs the record claims> <minimum it claims>
 # Only the Mach-O headers are read, and what they must say comes from the record;
@@ -242,7 +326,8 @@ fi
 
 # ---- the image's signature is the one the record names ---------------------
 
-record_sig="$(sed -n 's/^signature  *//p' "$record" | head -1)"
+# record_sig was read with the identity check above: the same line names both the
+# team every bundle has to carry and the signature this image has to match.
 image_sig="$(codesign -dv "$image" 2>&1 || true)"
 case "$record_sig" in
     ad-hoc*)
@@ -262,17 +347,28 @@ case "$record_sig" in
         # not ask it: a certificate that has been revoked, or a bundle this Mac
         # would refuse to open, still verifies. So the claim is put to Gatekeeper
         # itself — the image as a downloaded disk image, each bundle as a host
-        # would see it — and a rejection is a failure here like any other.
-        gate "$image" "the image as a downloaded disk image" \
-            --type open --context context:primary-signature
-        for path in "${signed_paths[@]}"; do
-            gate "$path" "${path#"$vol"/}"
-        done ;;
+        # would see it — and a rejection is a failure here like any other. Only
+        # when assessments are on, though: with Gatekeeper off, spctl answers
+        # "accepted" for what it never judged, and a green line from that would be
+        # this check saying nothing.
+        if [ "$gatekeeper" -eq 1 ]; then
+            ok "Gatekeeper is enabled, so the verdicts below are the ones a download gets"
+            gate "$image" "the image as a downloaded disk image" \
+                --type open --context context:primary-signature
+            for path in "${signed_paths[@]}"; do
+                gate "$path" "${path#"$vol"/}"
+            done
+        else
+            skip "Gatekeeper's verdict on the image and on every bundle" \
+                "this Mac reports '${gatekeeper_status:-no answer}', so spctl would accept what it did not judge"
+        fi ;;
     "")
         fail "the record states no signature" ;;
     *)
         fail "the record's signature line is not one this script knows: $record_sig" ;;
 esac
 
-printf '\nverify  %d checks, %d failures\n' "$checks" "$failures"
+printf '\nverify  %d checks, %d failures' "$checks" "$failures"
+[ "$skipped" -eq 0 ] || printf ', %d skipped' "$skipped"
+printf '\n'
 [ "$failures" -eq 0 ]
