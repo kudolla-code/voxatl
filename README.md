@@ -109,7 +109,9 @@ line. Only one of the two names is ever present, and both are plain text you can
 read from the mounted volume without opening the app. Its first line says how many
 checks ran and which were skipped, its `commit` line names the commit the image was
 built from (with `with changes since that commit` when the tree moved after it),
-and its `tools` list hashes every script the build ran.
+its `gatekeeper` line quotes what `spctl --status` answered on this Mac, which is
+what decides whether the image's `spctl` verdicts counted or were skipped, and its
+`tools` list hashes every script the build ran.
 
 The same record travels **inside** the app, so it does not need the image to be
 read: `VoxAtl.app/Contents/MacOS/VoxAtl --record` prints it, and `--about` opens

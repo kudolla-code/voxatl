@@ -182,7 +182,7 @@ record() {
     {
         printf 'VoxAtl — build record\n\n'
         printf 'signature       %s\n' "$signature"
-        printf 'gatekeeper      enabled on this Mac, so a Developer ID image is judged by spctl\n'
+        printf 'gatekeeper      %s\n' "${STUB_STATUS:-assessments enabled}"
         printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$stage_hash" "$stage_entries"
         printf '  plug-ins macOS %s+, %s, both bundles\n' "$minos" "$archs"
         [ -z "$legacy" ] || printf '  plug-ins 10.11 macOS %s+, %s, both bundles\n' "$minos" "$archs"

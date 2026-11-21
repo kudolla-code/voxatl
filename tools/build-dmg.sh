@@ -1315,22 +1315,18 @@ fi
 if [ "$identity" = "-" ]; then
     signature="ad-hoc: runs on this Mac only"
 else
-    # the certificate's name as the signer was given it, which is also the Authority
-    # codesign prints: prefixing it made 'Developer ID Developer ID Application: …',
-    # and the verifier matches this line against that Authority as one string
+    # the name as given, which is the Authority codesign prints: the verifier
+    # matches this line against that string, so a prefix here would never match
     signature="$identity"
 fi
 
 # Gatekeeper's switch, asked here because the record is sealed into the app before
-# the verifier runs and cannot be written afterwards: without this line the only
-# account of a Developer ID image whose spctl verdicts were skipped is a skip line
-# in a terminal that scrolls away. The verifier runs in the same run on the same
-# Mac, so its answer is this one, and with assessments off spctl accepts what it
-# never judged — the state, not a verdict, is what a reader of the record needs.
-case "$(spctl --status 2>&1 || true)" in
-    *enabled*) record_gatekeeper="enabled on this Mac, so a Developer ID image's spctl verdicts count" ;;
-    *)         record_gatekeeper="off or unreadable on this Mac, so a Developer ID image's spctl verdicts are skips" ;;
-esac
+# the verifier runs and cannot be written afterwards. With assessments off spctl
+# accepts what it never judged, so the state is what a reader needs, in the
+# machine's own words: this is the same question, and the same answer, that
+# tools/verify-image.sh turns into its skip line.
+record_gatekeeper="$(spctl --status 2>&1 || true)"
+[ -n "$record_gatekeeper" ] || record_gatekeeper="spctl --status gave no answer"
 
 # Provenance a person can retrieve. The hashes further down say which tools ran and
 # which editor sources were folded in, but a hash names no place to look: the commit
