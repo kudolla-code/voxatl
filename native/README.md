@@ -70,9 +70,37 @@ icon and ad-hoc signature the other two get. `-DAAX_SDK_PATH=<folder>` builds
 against another copy of the SDK instead, and juceaide stops with that path in
 its message when the folder is not one.
 
+Two fields are set for Pro Tools rather than left to JUCE, which would use the
+bundle id for the first and no category for the second: the AAX identifier,
+`local.voxatl.aax`, which Pro Tools keys a plug-in's saved state to, and the
+category, `Effect`, which is the menu it appears under. VoxAtl is a whole vocal
+chain, so Effect is the honest place for it rather than the EQ or Dynamics it
+contains. Neither value may move once a session has saved the plug-in, which is
+why both are written in `CMakeLists.txt` instead of being derived.
+
+Before signing, `tools/aax_validate.py` examines what Pro Tools reads rather than
+loads: the `.aaxplugin` name, both slices in the executable, the
+`CFBundleIconFile` key and the `.icns` it resolves to, the identifier written into
+the binary, the category held against the defines it was compiled with, and the
+ACF entry points the host resolves at the top of it.
+
+```sh
+python3 tools/aax_validate.py build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
+```
+
+It exits 2 rather than 0 when the bundle has been copied away from its build
+tree, because the category is a number the wrapper makes at run time and no
+bundle records it: with no `JuceLibraryCode/Defs.txt` to read it from, that check
+is a skip rather than a pass, and `--defs` names one when it is elsewhere.
+
 The format is off by default, and the disk image and the 10.11 payload stay AU
 and VST3: Pro Tools loads only a PACE-signed AAX, so the bundle this build makes
-is not one Pro Tools would open and the image does not pretend to carry it.
+is not one Pro Tools would open and the image does not pretend to carry it. The
+packaging run says so twice rather than trusting the copies it makes: it refuses
+any bundle left in `dist/plugins` before signing, and any bundle in the staged
+payload before the image is written, so an unwrapped `.aaxplugin` cannot ride
+along in a disk image — and `tools/verify-image.sh` reads the mounted volume back
+for the same thing, which is the copy that reached a user's disk.
 
 `tools/sign-aax.sh` is the signing step rather than a paragraph to assemble
 commands from. It signs the built bundle in place against the wrap configuration

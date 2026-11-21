@@ -90,6 +90,9 @@ juce_add_binary_data(VoxAtlFonts
 # off by default because Pro Tools loads only a PACE-signed plug-in, which takes
 # tools and a certificate from Avid's developer programme.
 option(VOXATL_BUILD_AAX "Build VoxAtl.aaxplugin too, for Pro Tools" OFF)
+# A cache entry rather than a plain variable, so `cmake -L` and the GUI list the
+# escape hatch beside the option that uses it; empty is the bundled copy.
+set(AAX_SDK_PATH "" CACHE PATH "AAX SDK folder instead of the bundled copy")
 set(VOXATL_FORMATS AU VST3)
 if (VOXATL_BUILD_AAX)
     if (AAX_SDK_PATH)
@@ -99,6 +102,12 @@ if (VOXATL_BUILD_AAX)
     list(APPEND VOXATL_FORMATS AAX)
 endif()
 
+# The two AAX fields are written out rather than left to JUCE, which would use
+# the bundle id for one and no category for the other: Pro Tools keys a plug-in's
+# saved state to the identifier, so it has to be this project's own choice and it
+# must not move once a session has saved the plug-in, and the category is the menu
+# the plug-in appears under. VoxAtl is a whole vocal chain, so it belongs under
+# Effect rather than under the EQ or Dynamics it contains.
 juce_add_plugin(VoxAtl
     COMPANY_NAME "VoxAtl"
     BUNDLE_ID "local.voxatl.plugin"
@@ -107,6 +116,8 @@ juce_add_plugin(VoxAtl
     PRODUCT_NAME "VoxAtl"
     FORMATS ${VOXATL_FORMATS}
     AU_MAIN_TYPE kAudioUnitType_Effect
+    AAX_IDENTIFIER local.voxatl.aax
+    AAX_CATEGORY Effect
     VST3_CATEGORIES Fx Vocal
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
