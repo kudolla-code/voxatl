@@ -332,8 +332,15 @@ step "building the AU and VST3"
 if [ ! -f native/build/CMakeCache.txt ]; then
     python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
 fi
-python3 -m cmake --build native/build --target VoxAtl_All host_test preset_test chain_test \
-    editor_snapshot rt_safety_test golden_audio_test render_compare -j "$jobs"
+# VoxAtl_bundle_icons is named here as well as being a dependency of VoxAtl_All:
+# the configure rewrites every Info.plist through juceaide with an empty
+# CFBundleIconFile, and that target is what puts the icon and the key back on
+# bundles nobody relinked. Depending on the aggregate to bring it in makes the
+# run's correctness a property of the dependency graph; asking for it is a
+# property of this script.
+python3 -m cmake --build native/build --target VoxAtl_All VoxAtl_bundle_icons \
+    host_test preset_test chain_test editor_snapshot rt_safety_test \
+    golden_audio_test render_compare -j "$jobs"
 
 # the minimum the bundles must report, kept here so the check above is a check
 # and not a restatement of whatever the compiler happened to emit
