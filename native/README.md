@@ -174,8 +174,8 @@ with one that names the wrong identifier or category, lacks a slice, has no icon
 or carries no signature at all. `.github/workflows/aax.yml` is what configures with
 the option in CI, because a guard nothing enables is a paragraph again — it builds
 `VoxAtl_AAX` from a clean checkout, so the link is what runs the check there, and
-counts the guard's line in the build log: one is the hook, none means it was lost,
-two mean a second check found its way in.
+counts the validator's own verdict in the build log: one passing line is the
+hook, none means it was lost, two mean a second check joined in.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment

@@ -36,6 +36,8 @@ on:
       - "tools/sign-aax.sh"
       - "tools/sign_aax_test.sh"
       - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh
+      # The drawing the validator checks is made by this tool during bootstrap.
+      - "tools/icon.py"
   workflow_dispatch:
 
 concurrency:
@@ -101,42 +103,38 @@ jobs:
 
       # The build's log already carries the guard's verdict, so asking again would
       # be a second run that passes while the hook is gone — the failure this step
-      # exists to catch. It counts the line instead: one is the hook, none means
-      # the POST_BUILD was lost, two mean a second check found its way in.
+      # exists to catch. It reads the verdict instead: the build targeted
+      # VoxAtl_AAX alone, so exactly one passing line in that log can only be the
+      # hook on the link, and the line is the validator's own summary rather than a
+      # comment, which CMakeLists.txt is free to reword.
       - name: the build's guard ran once, on the bundle it linked
         run: |
           set -euo pipefail
-          bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
-          test -d "$bundle"
-          ran="$(grep -cF 'Checking the AAX bundle this build just linked' \
+          verdicts="$(grep -cE '^aax +[0-9]+ checks, 0 failures$' \
               "$RUNNER_TEMP/aax-build.log" || true)"
-          if [ "${ran:-0}" -ne 1 ]; then
-            echo "::error::the build ran the AAX guard ${ran:-0} time(s), not once: the POST_BUILD hook is missing or doubled"
+          if [ "${verdicts:-0}" -ne 1 ]; then
+            echo "::error::the build log carries ${verdicts:-0} passing verdict(s) from the AAX guard, not one: the POST_BUILD hook is missing or doubled"
             exit 1
           fi
-          echo "aax   the POST_BUILD guard ran once; its checks are the lines above"
+          echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"
 
       # A green build says the guard ran; this says it can fail. Each case copies
       # the bundle this job built, breaks the one thing the validator is meant to
       # read, and requires exit 1 — not any non-zero, because 2 is the code for a
       # value it could not ask, and a copy it could not read would satisfy a looser
       # test with the check never biting. The untouched copy is asked first, so a
-      # refusal below can only be the one thing that was broken. --defs keeps the
-      # category checkable in $RUNNER_TEMP, where no JuceLibraryCode sits above the
-      # copy; without it every copy would exit 2 and the step would prove nothing.
+      # refusal below can only be the one thing that was broken. The copies sit
+      # under the build's own artefact root, where JuceLibraryCode is above them:
+      # the category is read through the same upward walk the real bundle gets, so
+      # the step needs no --defs and nothing outside the tree.
       - name: the validator refuses a damaged copy of the bundle
         run: |
           set -euo pipefail
           bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
-          test -d "$bundle"
-          # The defines the AAX target was compiled with, read from its own artefact
-          # directory rather than found by name anywhere in the build tree: another
-          # target's Defs.txt carries no AAXCategory, and the validator would then
-          # report the category unasked (exit 2) for every copy below.
-          artefacts="$(dirname "$(dirname "$(dirname "$bundle")")")"
-          defs="$(find "$artefacts" -path '*/JuceLibraryCode/*/Defs.txt' -print -quit)"
-          test -f "$defs"
-          work="$RUNNER_TEMP/damaged"
+          # Beside the artefact tree, not in $RUNNER_TEMP: the validator looks for
+          # JuceLibraryCode above the bundle, and the copies have to answer the
+          # category question the way the real bundle does rather than skip it.
+          work=native/build-aax/VoxAtl_artefacts/Damaged
           rm -rf "$work"
           mkdir -p "$work"
 
@@ -149,7 +147,7 @@ jobs:
 
           verdict() { # verdict <name> <bundle> <exit it must take> <line in its log>
             local name="$1" path="$2" want="$3" line="$4" rc=0
-            python3 tools/aax_validate.py --allow-adhoc --defs "$defs" "$path" \
+            python3 tools/aax_validate.py --allow-adhoc "$path" \
               > "$work/$name.log" 2>&1 || rc=$?
             if [ "$rc" -ne "$want" ]; then
               echo "::error::$name exited $rc, not $want"
