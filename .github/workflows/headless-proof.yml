@@ -72,6 +72,13 @@ jobs:
       # where it may say "signed" stubs what codesign would answer.
       - name: the AAX signing script's refusals
         run: bash tools/sign_aax_test.sh
+      # The validator's own refusals, beside the signing script's: they need a
+      # compiler and nothing else — no bundle from this run, no Pro Tools — and a
+      # validator that had stopped refusing would leave tools/sign-aax.sh calling a
+      # gate that agrees with everything. Its fixtures build here, so the release
+      # tag exercises the validator even when that commit never met the AAX job.
+      - name: the AAX validator's refusals
+        run: bash tools/aax_validate_test.sh
 
   proof:
     runs-on: [self-hosted, macOS, headless]
