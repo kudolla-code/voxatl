@@ -14,9 +14,11 @@
 # What that proves is the script's own reasoning: which team it compares, what it
 # does with an image that reports no TeamIdentifier, that Gatekeeper's switch
 # changes a verdict into a skip, that a rejection is a failure with its source
-# quoted, that a bundle or bundle-named file the checks never saw is caught, that
-# the 10.11 payload is optional only when its line is absent too, and that a
-# machine with no checkout may skip the stage hash and the tool fingerprints and
+# quoted, that a bundle or bundle-named file the checks never saw is caught, that a
+# payload whose bundles are gone fails instead of passing as one that carries
+# nothing extra, that the 10.11 payload is optional only when its line is absent
+# too, and that a machine with no checkout may skip the stage hash and the tool
+# fingerprints and
 # nothing else. A checkout that has lost tools/tree_hash.sh is still a checkout:
 # its budget stays zero, so the stage gate fails the run instead of passing as a
 # skip. An image built with --no-checks is said once and stops, rather than
@@ -361,7 +363,21 @@ finish
 expect_rc 1
 want "FAIL  the image carries Loose.vst3, which is not the AU or the VST3"
 
-# 9. the optional 10.11 payload, present with its line: it gets its own checks
+# 9. the payload the image should carry is gone: an empty Plug-Ins holds nothing
+#    the stray rule can find, so the presence half is the only thing that can fail
+#    it — the shape a check that only looked for strays would call clean. It has to
+#    fail the image and name both paths in the order the run would have.
+begin payload-gone
+volume
+rm -rf "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the image payload is missing Plug-Ins/VoxAtl.component, Plug-Ins/VoxAtl.vst3: nothing was there to check, so nothing was checked"
+want_not "ok    the image payload carries every bundle it names"
+
+# 10. the optional 10.11 payload, present with its line: it gets its own checks
 begin legacy-present
 volume --legacy
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" "yes"
@@ -372,7 +388,7 @@ expect_zero_failures
 want "ok    the record claims macOS $minos+, $archs for Plug-Ins-10.11"
 want "ok    Plug-Ins-10.11/VoxAtl.component carries $archs"
 
-# 10. the payload without its line: an unchecked payload is a failure, not a pass
+# 11. the payload without its line: an unchecked payload is a failure, not a pass
 begin legacy-line-missing
 volume --legacy
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
@@ -381,7 +397,7 @@ finish
 expect_rc 1
 want "FAIL  the record states no 'plug-ins 10.11 macOS X+, Y, both bundles' line"
 
-# 11. no payload, no line: nothing about 10.11 is asked or claimed
+# 12. no payload, no line: nothing about 10.11 is asked or claimed
 begin legacy-absent
 volume
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
@@ -390,7 +406,7 @@ finish
 expect_rc 0
 want_not "10.11"
 
-# 12. an installer changed after the record was written: its bytes are held to the
+# 13. an installer changed after the record was written: its bytes are held to the
 #     fingerprint the record names
 begin tampered-installer
 volume
@@ -402,7 +418,7 @@ finish
 expect_rc 1
 want "FAIL  the image's installer hashes to $tampered_hash; the record names tools/install-plugins.sh@$installer_hash"
 
-# 13. packaging/stage moved since the record was written: run from a copy of the
+# 14. packaging/stage moved since the record was written: run from a copy of the
 #     checkout with one file edited, so the real tree is not touched
 begin stage-mutated
 volume
@@ -420,7 +436,7 @@ finish
 expect_rc 1
 want "FAIL  the record's stage hash is $stage_hash ($stage_entries entries); this checkout's packaging/stage hashes to $moved_hash ($moved_entries entries)"
 
-# 14. no checkout: the script copied out of its tools directory can still read
+# 15. no checkout: the script copied out of its tools directory can still read
 #     an image, and the two things it cannot ask without a tree are skips rather
 #     than failures
 begin no-checkout
@@ -439,7 +455,7 @@ want "skip  the record's stage hash (there is no tools/tree_hash.sh here to reco
 want "skip  the record's fingerprints (there is no copy of them here)"
 want "budget  2 skipped, 2 explained by a run with no checkout beside it"
 
-# 15. a checkout that has lost tools/tree_hash.sh: the tools directory is still
+# 16. a checkout that has lost tools/tree_hash.sh: the tools directory is still
 #     beside the script, so the stage gate it owes cannot drop to a skip and be
 #     explained away with the two a copy outside a checkout is allowed. The
 #    names are what say so, and the stage hash is not passed unchecked.
@@ -455,7 +471,7 @@ expect_rc 1
 want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
 want "FAIL  the run skipped the record's stage hash, which this machine does not explain (it explains none; skipped: the record's stage hash): a check that used to run now says skipped"
 
-# 16. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
+# 17. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
 #     image explains, and the third is a gate this run could not ask
 begin downloaded-over-budget
 volume
@@ -473,7 +489,7 @@ finish
 expect_rc 1
 want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundle, which this machine does not explain (it explains the record's stage hash and the record's fingerprints; skipped: the record's stage hash, the record's fingerprints, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 
-# 17. the two places case 7's Plug-Ins stray does not reach: the volume root,
+# 18. the two places case 7's Plug-Ins stray does not reach: the volume root,
 #     beside the app, and inside the app, which is a directory a person opens and
 #     a host never scans. Same walk, two folders it has to descend into.
 begin strays-nested-aax
@@ -487,7 +503,7 @@ expect_rc 1
 want "FAIL  the image carries VoxAtl.aaxplugin, which is not the AU or the VST3"
 want "FAIL  the image carries VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin, which is not the AU or the VST3"
 
-# 18. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
+# 19. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
 #     place of a record, so every expectation this script holds an image to has
 #     nothing to be read from. That is one line and a stop — not a FAIL for a
 #     missing CHECKS.txt, a sed error from reading fields out of a file that is
@@ -511,7 +527,7 @@ else
     problems=$((problems + 1))
 fi
 
-# 19. the packaging run asks dist/plugins the payload rule. The rule's decisions
+# 20. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
 #     cannot see is whether the run still calls it on the folder that becomes the
 #     image. Reaching the refusal in a real run costs the whole build, so the call
@@ -527,7 +543,7 @@ else
     problems=$((problems + 1))
 fi
 
-# 20. the image step discards the previous image and its checksum first. What
+# 21. the image step discards the previous image and its checksum first. What
 #     discard_image does is tools/publish_hash_test.sh's subject; this is the line
 #     that puts it in front of a new image, because a step nothing calls would
 #     prove only that rm works.
