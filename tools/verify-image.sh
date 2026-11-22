@@ -78,14 +78,17 @@ for tool in hdiutil codesign lipo vtool cmp spctl shasum; do
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
 
-# The checkout this script came from, for the parts of the record that name it:
-# the stage the image was built from, and the tools that made it. Running from
-# somewhere else is allowed — a downloaded image can be checked on a Mac with no
-# checkout at all — and then those two fields are the skips the run may explain.
-# It explains no others: a run from the checkout may skip nothing, and any skip
-# past the budget fails the run, so a gate that stopped being asked cannot read as
-# one that passed.
+# The tree this script came from, for the parts of the record that name it: the
+# stage the image was built from, and the tools that made it. A downloaded image
+# can be checked on a Mac with no checkout at all, and then those two fields are
+# the skips the run may explain; a run from the checkout may skip nothing, so a
+# gate that stopped being asked fails the run instead of reading as one that
+# passed. The checkout is the tools directory the script sits in, not one file in
+# it: a tree that has lost tools/tree_hash.sh still owes the stage gate, so
+# deleting a helper does not buy the allowance.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+have_checkout=0
+[ -d "$root/tools" ] && have_checkout=1
 have_tree_hash=0
 if [ -f "$root/tools/tree_hash.sh" ]; then
     . "$root/tools/tree_hash.sh"
@@ -121,7 +124,7 @@ skip() {
 # image, so it may skip nothing: a check that quietly turned into a skip is a
 # failure here rather than a pass, which is what the budget at the end counts.
 skip_budget=2
-[ "$have_tree_hash" -eq 0 ] || skip_budget=0
+[ "$have_checkout" -eq 0 ] || skip_budget=0
 
 # The mount is disposable, so the trap detaches whatever happened — including a
 # refused attach — rather than tracking whether it succeeded. A signal does not
@@ -461,10 +464,10 @@ if [ -z "$stage_want" ]; then
     fail "the record states no stage hash this script can read: '${stage_line:-nothing}'"
 elif [ "$have_tree_hash" -eq 0 ]; then
     skip "the record's stage hash" \
-        "this copy of the script has no tools/tree_hash.sh to recompute it with"
+        "there is no tools/tree_hash.sh here to recompute it from"
 elif [ ! -d "$root/packaging/stage" ]; then
     skip "the record's stage hash" \
-        "there is no packaging/stage beside this checkout to recompute it from"
+        "there is no packaging/stage here to recompute it from"
 else
     stage_got="$(tree_hash "$root/packaging/stage")"
     stage_got_entries="$(find "$root/packaging/stage" \( -type f -o -type l \) | wc -l | tr -d ' ')"
@@ -516,7 +519,7 @@ else
     fi
     if [ "$tree_missing" -gt 0 ]; then
         skip "the record's fingerprints for $tree_missing tools" \
-            "this checkout has no copy of them"
+            "there is no copy of them here"
     fi
 fi
 
