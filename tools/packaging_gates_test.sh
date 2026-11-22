@@ -473,20 +473,18 @@ finish
 expect_rc 1
 want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundle, which this machine does not explain (it explains the record's stage hash and the record's fingerprints; skipped: the record's stage hash, the record's fingerprints, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 
-# 17. an AAX in the three places a release could hide one: at the volume root,
-#     beside the AU the installer copies, and nested inside the app, which is a
-#     directory a person opens and a host never scans. The volume walk is the one
-#     rule that has to find all three, whatever folder they sit in.
+# 17. the two places case 7's Plug-Ins stray does not reach: the volume root,
+#     beside the app, and inside the app, which is a directory a person opens and
+#     a host never scans. Same walk, two folders it has to descend into.
 begin strays-nested-aax
 volume
-mkdir -p "$vol/VoxAtl.aaxplugin" "$vol/Plug-Ins/VoxAtl.aaxplugin" \
+mkdir -p "$vol/VoxAtl.aaxplugin" \
          "$vol/VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin"
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
 want "FAIL  the image carries VoxAtl.aaxplugin, which is not the AU or the VST3"
-want "FAIL  the image carries Plug-Ins/VoxAtl.aaxplugin, which is not the AU or the VST3"
 want "FAIL  the image carries VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin, which is not the AU or the VST3"
 
 # 18. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
