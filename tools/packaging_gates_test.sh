@@ -479,9 +479,8 @@ want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundl
 #     rule that has to find all three, whatever folder they sit in.
 begin strays-nested-aax
 volume
-mkdir -p "$vol/VoxAtl.aaxplugin/Contents" \
-         "$vol/Plug-Ins/VoxAtl.aaxplugin/Contents" \
-         "$vol/VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin/Contents"
+mkdir -p "$vol/VoxAtl.aaxplugin" "$vol/Plug-Ins/VoxAtl.aaxplugin" \
+         "$vol/VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin"
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
