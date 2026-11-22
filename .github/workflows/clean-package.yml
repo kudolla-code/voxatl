@@ -85,6 +85,11 @@ jobs:
       - name: the bundle rule both scripts carry
         run: bash tools/bundle_rule_test.sh
 
+      # The checksum a downloader reads back, from the function that writes it: a
+      # second, and the file it describes is the only thing it needs.
+      - name: the checksum beside the image
+        run: bash tools/publish_hash_test.sh
+
       # One command, as the README says. It fetches the pinned JUCE, draws the
       # icon, materialises the app skeleton, builds, checks and writes the image,
       # and stops with its own message on the first thing it cannot do.
@@ -109,11 +114,9 @@ jobs:
             echo "no dist/stage/CHECKS.txt: the run stopped before it wrote one"
           fi
 
-      # The refusals themselves, exercised through the gates rather than by hand: a
-      # fixture image with an AAX planted in it, a tampered installer, a moved
-      # packaging/stage, a run with no checkout, and build-dmg's own refusal of an
-      # AAX left in dist/plugins. It comes after the record step because the last
-      # case runs build-dmg, which clears the stage record before it refuses.
+      # The verifier's decisions on fixture images with stubbed codesign, spctl and
+      # xcrun: every branch a record can reach, plus the two steps build-dmg.sh has
+      # to call. The fixtures are the bundles this run just built, so it follows it.
       - name: the gates refuse what they say
         run: bash tools/packaging_gates_test.sh
 

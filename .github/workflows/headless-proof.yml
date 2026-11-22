@@ -184,6 +184,15 @@ jobs:
       - name: the image, read back by verify-image.sh
         run: bash tools/verify-image.sh dist/VoxAtl.dmg
 
+      # The verifier's decisions on fixture images, with stubbed codesign, spctl
+      # and xcrun: every branch a record can reach, asked deliberately rather
+      # than only the one this image took. The fixtures are the bundles this run
+      # just built. Asking here as well as in the clean-checkout job means a gate
+      # that stopped refusing fails the release job itself, not only the commit
+      # that introduced it.
+      - name: the gates refuse what they say
+        run: bash tools/packaging_gates_test.sh
+
       # build-dmg.sh installs the bundles it has just built, so the copy of the
       # installer inside the image is the one thing nothing else runs. Here it is
       # the only installer in play, its source is the image's own Plug-Ins folder,
