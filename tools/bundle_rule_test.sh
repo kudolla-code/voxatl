@@ -38,11 +38,28 @@ expect() { # expect <what> <expected> <actual>
 # ---- the two copies are one rule -------------------------------------------
 # Only the functions are compared: each file's comment above them explains why that
 # copy exists, and differs on purpose.
-extract() { # extract <file> <function>: a definition whose body is indented
-    awk -v start="$2() {" '
-        index($0, start) == 1 { inside = 1 }
-        inside { print }
-        inside && /^\}$/ { exit }' "$1"
+# The function is taken from its first line to its closing brace, which both files
+# put at column 0. Counting braces instead would read a brace inside a string as
+# structure, and an over-read here is worse than a missed definition: the text is
+# sourced below, so it would run the rest of the verifier in this shell. A
+# definition written on one line, like die, ends there.
+extract() { # extract <file> <name>: one definition, first line to its closing brace
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+lines = open(sys.argv[1]).read().splitlines()
+head = re.compile(re.escape(sys.argv[2]) + r"\s*\(\)\s*\{")
+for start, line in enumerate(lines):
+    if not head.match(line):
+        continue
+    if line.rstrip().endswith("}"):
+        print(line)
+        sys.exit(0)
+    for end in range(start + 1, len(lines)):
+        if lines[end] == "}":
+            print("\n".join(lines[start:end + 1]))
+            sys.exit(0)
+    sys.exit(1)   # no closing brace: not a definition, not half of one
+PY
 }
 
 for rule in strays_in missing_in; do
@@ -139,31 +156,10 @@ rule "a folder whose name begins with an allowed bundle's" "$d" ""
 # test, which is why they assert the joined message, not the exit status alone.
 # The functions and die are taken from the script itself, so this is the gate's own
 # wording that is required.
-# By braces, not by the first line that is a closing brace: die is written on one
-# line, and a rule that waited for a line holding only "}" would swallow the
-# script's argument parsing and run it here.
-extract_fn() { # extract_fn <file> <name>
-    python3 - "$1" "$2" <<'PY'
-import sys
-lines = open(sys.argv[1]).read().splitlines()
-want = sys.argv[2] + "()"
-for start, line in enumerate(lines):
-    if line.startswith(want):
-        out, depth = [line], line.count("{") - line.count("}")
-        if not ("{" in line and depth == 0):
-            for nxt in lines[start + 1:]:
-                out.append(nxt)
-                depth += nxt.count("{") - nxt.count("}")
-                if depth <= 0:
-                    break
-        print("\n".join(out))
-        sys.exit(0)
-PY
-}
 {
-    extract_fn "$root/tools/build-dmg.sh" die
-    extract_fn "$root/tools/build-dmg.sh" missing_in
-    extract_fn "$root/tools/build-dmg.sh" bundles_only
+    extract "$root/tools/build-dmg.sh" die
+    extract "$root/tools/build-dmg.sh" missing_in
+    extract "$root/tools/build-dmg.sh" bundles_only
 } > "$work/gate.fn"
 for fn in die missing_in bundles_only; do
     if grep -q "^$fn()" "$work/gate.fn"; then ok "the gate's $fn was found"
