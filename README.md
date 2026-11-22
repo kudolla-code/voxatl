@@ -71,7 +71,10 @@ writes `dist/VoxAtl.dmg`. It then verifies every signature, runs
 spectrum's simplification) and the panel's layout check, writes the image's
 SHA-256 to `dist/VoxAtl.dmg.sha256` beside it — in the form `shasum -a 256 -c`
 reads back, which is the line the image's own READ ME FIRST tells a downloader to
-run — and prints it. `auval` and the AU half of the host test need an Audio Unit
+run — and prints it. The image and that checksum are removed together before a new
+image is written, so a run that stops after writing one and before its hash leaves
+no sidecar describing an image that is no longer there. `auval` and the AU half of
+the host test need an Audio Unit
 installed for this Mac, so a run that does not pass `--install-here` records them
 as skipped; the image says so in its first line rather than counting them as met.
 Those three are named — `auval`, `AU ranges` and `AU host test` — and the run
@@ -107,7 +110,9 @@ Whatever it ran is written into the image beside the app, so a build can be judg
 after the fact: `CHECKS.txt` lists each check and what it found, and an image built
 with `--no-checks` carries `CHECKS-NOT-RUN.txt` instead, saying so in its first
 line. Only one of the two names is ever present, and both are plain text you can
-read from the mounted volume without opening the app. Its first line says how many
+read from the mounted volume without opening the app. `tools/verify-image.sh`
+refuses such an image with that one line and stops: with no record in it, there is
+nothing to hold it to. Its first line says how many
 checks ran and which were skipped, its `commit` line names the commit the image was
 built from (with `with changes since that commit` when the tree moved after it),
 its `gatekeeper` line quotes what `spctl --status` answered on this Mac, which is

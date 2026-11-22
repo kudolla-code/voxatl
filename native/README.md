@@ -103,10 +103,11 @@ something had signed it.
 python3 tools/aax_validate.py build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
 ```
 
-It runs with the build, too: `VoxAtl_validate_aax` depends on the bundle being
-dressed and is part of `VoxAtl_All`, so a build checks the format it just made
-without anyone remembering to, passing `--allow-adhoc` for the signature a build
-leaves. A bundle meant for Pro Tools is checked without that flag.
+It runs with the build, too: the AAX target's post-build step checks the bundle it
+just linked, after dressing it, so every command that writes the bundle —
+`--target VoxAtl_AAX`, `VoxAtl_All`, or a plain build — ends with one that has
+been read, passing `--allow-adhoc` for the signature a build leaves. A bundle
+meant for Pro Tools is checked without that flag.
 
 It exits 2 rather than 0 when the bundle has been copied away from its build
 tree, because the category is a number the wrapper makes at run time and no
@@ -128,8 +129,10 @@ nothing else.
 
 `tools/sign-aax.sh` is the signing step rather than a paragraph to assemble
 commands from. It signs the built bundle in place against the wrap configuration
-PACE Central keeps for the plug-in, then has wraptool verify the result and
-codesign name the identity it asked for:
+PACE Central keeps for the plug-in, then has wraptool verify the result, codesign
+name the identity it asked for, and `tools/aax_validate.py` — without
+`--allow-adhoc` — hold the wrapped bundle to the gate the build runs with that
+flag:
 
 ```sh
 PACE_ACCOUNT=<ilok account> PACE_PASSWORD=<its password> \
@@ -142,9 +145,10 @@ It signs `build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin` unless another
 bundle is named; `WRAPTOOL=<path>` points at a copy of the tool that is not
 where PACE's install puts it, and `WRAPTOOL_FLAGS` carries extra arguments for
 accounts that need them, such as `--dsig1-compat off`. A missing tool, a missing
-variable, a signature wraptool cannot make, or one codesign does not name end
-the run non-zero with a line saying which of those it was — and the ad-hoc
-signature the build leaves is never reported as a signed bundle. A cloud iLok
+variable, a signature wraptool cannot make, one codesign does not name, or a
+wrapped bundle the validator rejects end the run non-zero with a line saying
+which of those it was — and the ad-hoc signature the build leaves is never
+reported as a signed bundle. A cloud iLok
 needs `iloktool cloud --open` around the run; a plugged-in one does not. Pro
 Tools reads the bundle from `/Library/Application Support/Avid/Audio/Plug-Ins`,
 and the next `VoxAtl_AAX` build replaces the signature with the ad-hoc one.
@@ -161,18 +165,16 @@ This is the native AAX target over the same DSP code as the other two formats;
 AAX DSP is not built.
 
 It is off unless asked for — `-DVOXATL_BUILD_AAX=ON` at configure, which appends
-AAX to the formats the rest of the build already handles — and turning it on also
-attaches the check in three places, because a guard on one build path is a guard
-somebody's build does not take: `VoxAtl_AAX` runs `tools/aax_validate.py
---allow-adhoc` on the bundle it just linked, so the command that means build the
-AAX plug-in is the command that judges it; `VoxAtl_validate_aax` is an ALL target
-for a build that finds nothing to relink; and `VoxAtl_All` depends on it. Whichever
-one a build takes cannot end with a bundle that names the wrong identifier or
-category, lacks a slice, has no icon, or carries no signature at all.
-`.github/workflows/aax.yml` is what configures with the option in CI, because a
-guard nothing enables is a paragraph again — it builds `VoxAtl_AAX` from a clean
-checkout, so the link is what runs the check there, and asks the validator about
-the bundle again in the log.
+AAX to the formats the rest of the build already handles — and turning it on
+attaches the check to the format's own link: `VoxAtl_AAX` runs
+`tools/aax_validate.py --allow-adhoc` on the bundle it just linked, so the command
+that means build the AAX plug-in is the command that judges it, and `VoxAtl_All`
+reaches the same step through that target. A build that writes a bundle cannot end
+with one that names the wrong identifier or category, lacks a slice, has no icon,
+or carries no signature at all. `.github/workflows/aax.yml` is what configures with
+the option in CI, because a guard nothing enables is a paragraph again — it builds
+`VoxAtl_AAX` from a clean checkout, so the link is what runs the check there, and
+asks the validator about the bundle again in the log.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
@@ -1046,24 +1048,36 @@ the tool takes the logs only:
   `false`, which quietly re-enabled typing after `styleValueBox` had disabled it
   — so a reader could have typed the rounded `-24 dB` back into a knob holding
   `-23.9`. Both builders and the band-face builder now pass `true`.
-- `tools/bundle_rule_test.sh`: the bundle rule both gates carry — `strays_in` in
-  `tools/build-dmg.sh` and its copy in `tools/verify-image.sh` — on synthetic
-  trees: an AAX beside the AU, a bundle at the root, one nested inside the app,
-  the allowed bundle's name under a path that is not the allowed one, one bundle
-  per extension a host loads, and the names the rule does not match (`.aax`,
-  `.dpm`, a trimmed `.component`). It first requires the two copies to be the
-  same function, then puts every tree to both and requires the same list. The
-  packaging run executes it before it reads the payload, so a divergence fails
-  the run that would have carried it into an image.
+- `tools/bundle_rule_test.sh`: the two rules both gates carry — `strays_in`, which
+  says what should not be in a payload, and `missing_in`, which says what should be
+  and is not — on synthetic trees: an AAX beside the AU, a bundle at the root, one
+  nested inside the app, the allowed bundle's name under a path that is not the
+  allowed one, one bundle per extension a host loads, and the names the rule does
+  not match (`.aax`, `.dpm`, a trimmed `.component`), then a whole payload, a
+  half-staged one and an empty one for the paths it must report. It first requires
+  each pair of copies to be the same function, then puts every tree to both and
+  requires the same answer. The packaging run executes it before it reads the
+  payload, so a divergence fails the run that would have carried it into an image.
+- `tools/publish_hash_test.sh`: the checksum `publish_hash` writes beside the
+  image, from the function itself rather than from a copy of it. It runs the step
+  on a file standing in for the image and requires a `VoxAtl.dmg.sha256` beside it
+  holding `shasum`'s own line — the image's hash and the bare filename — that
+  `shasum -a 256 -c` accepts in another folder, which is what a downloader has;
+  that `discard_image` takes the checksum with the image; and that a folder the
+  sidecar cannot be written into stops the run with the file named, rather than
+  leaving an image nothing holds a hash for. It builds nothing and signs nothing,
+  so it costs a second; `.github/workflows/clean-package.yml` runs it before the
+  package.
 - `tools/aax_validate_test.sh`: `tools/aax_validate.py`'s refusals, one property per
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
   ACF entry points and carrying the identifier) and ad-hoc signs: a bundle not
   named `.aaxplugin`, one slice, no icon key, an icon key pointing at nothing, no
   identifier in the executable, an export missing, the wrong category in the
-  defines, no defines at all (exit 2, unasked), no signature, an ad-hoc one
-  without `--allow-adhoc`, a wrapped one, one codesign will not name, no
-  Info.plist, no executable, and a path that is not a bundle — each required to
-  print its exact line and exit 1 or 2. The validator also asks its own question
+  defines, no defines at all (exit 2, unasked), no signature with and without
+  `--allow-adhoc`, an ad-hoc one without it, a wrapped one, one codesign will not
+  name, no Info.plist, no executable, and a path that is not a bundle — each
+  required to print its exact line and exit 1 or 2. The validator also asks its
+  own question
   about the build: `--check-constants` reads `AAX_IDENTIFIER`, `AAX_CATEGORY` and
   `CMAKE_OSX_ARCHITECTURES` out of `native/CMakeLists.txt` and fails when its own
   copies of them have drifted, because a validator that agrees with a stale copy of
@@ -1074,15 +1088,20 @@ the tool takes the logs only:
   follows. It does not prove Pro Tools would load one: nothing here is
   PACE-wrapped. `.github/workflows/aax.yml` runs it before it configures.
 - `tools/sign_aax_test.sh`: `tools/sign-aax.sh`'s refusals, with a stub wraptool
-  where PACE's would be. It builds throwaway AAX bundles — one unsigned, one
-  ad-hoc signed the way the build signs — and requires the script to exit 2 and
+  where PACE's would be. It builds throwaway AAX bundles — a universal binary
+  exporting the ACF entry points, so the validator the script now ends with can
+  read them; one unsigned, one ad-hoc signed the way the build signs — and
+  requires the script to exit 2 and
   name the missing piece when there is no bundle, no executable inside it, no
   wraptool or no variable; to exit 1 and say which step refused when the stub
   will not sign or will not verify; to leave no record when it refused, and the
-  record it leaves when it did sign — the bundle's hash, the identity, the wrap
-  GUID and a UTC time, with a rebuilt bundle no longer matching that hash; and to
-  refuse to call a bundle signed when
-  codesign still reports the ad-hoc signature or none at all. The one case that
+  record it leaves when it did sign — beside the bundle rather than inside it,
+  carrying the bundle's hash, the identity, the wrap GUID and a UTC time, with a
+  rebuilt bundle no longer matching that hash, and with a bundle named by a path
+  ending in a slash still leaving its record beside it; to refuse to call a
+  bundle signed when codesign still reports the ad-hoc signature or none at all,
+  and to refuse a wrapped bundle the strict validator rejects
+  while still signing one whose category it cannot ask. The one case that
   must say `signed` stubs codesign's answer, because no certificate exists on a
   build machine, and that case is also where the account, GUID, identity and in
   and out paths the stub was called with are checked. What it cannot show is
@@ -1182,7 +1201,7 @@ The headless proof, and why this Mac cannot show it:
   A bundle `host_test` calls `STALE` or `MISSING`, or a VST3 it cannot read, is a
   gate failure — exit 1 — and `build-dmg.sh`'s message says which of those it was.
 - The whole CI job is that one command, which is the point of the script.
-  `.github/workflows/headless-proof.yml` is that job, and it does eight things
+  `.github/workflows/headless-proof.yml` is that job, and it does nine things
   around the command:
 
   - names the console owner and the build's tools before anything is built, so a
@@ -1242,22 +1261,28 @@ The headless proof, and why this Mac cannot show it:
     instead of passing;
   - checks the gates themselves: `tools/packaging_gates_test.sh` builds a small
     image from the real bundles and puts stubbed `codesign`, `spctl` and `xcrun`
-    first on PATH, reaching each branch deliberately — a wrong team, an image that
-    reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray bundle and
-    a stray bundle-named file, the optional 10.11 payload with and without its
-    record line, an AAX planted in the image at the volume root, beside the AU and
-    nested inside the app, an installer whose bytes are not the
+    first on PATH, reaching each branch deliberately — a wrong team, an image
+    that reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray
+    bundle and a stray bundle-named file, the optional 10.11 payload with and
+    without its record line, an AAX planted in the image at the volume root,
+    beside the AU and nested inside the app, an installer whose bytes are not the
     ones the record fingerprints, a `packaging/stage` that moved since the record
-    was written, and a machine with no checkout, where the stage hash and the tool
-    fingerprints are skips. Its last case leaves an AAX bundle and a CLAP bundle in
-    `dist/plugins` and takes `build-dmg.sh`'s own refusal, which has to name both. That proves the refusals, not Apple's tools: no
-    certificate is used and no image is notarised, so a pass here says the
-    reasoning holds, and the packaging run's own verify step is still what puts
-    Apple's tools to a real image. The verifier budgets its own skips the way the
-    packaging run does: no skip is explained when it runs from the checkout, and a
-    copy with no checkout may explain the stage hash and the tool fingerprints —
-    the two gates that read the tree — and nothing else, so a check that quietly
-    stopped being asked fails the run instead of rounding up to a pass;
+    was written, a machine with no checkout, where the stage hash and the tool
+    fingerprints are skips, and a checkout that has lost `tools/tree_hash.sh`,
+    where they are not: the tools directory the script sits in is what the budget
+    counts, so a lost helper buys no allowance. Two further cases read the
+    packaging run's script rather than run it: that it asks `dist/plugins` the
+    payload rule, and that `discard_image` comes before a new image is written.
+    That proves the reasoning, not Apple's tools: no certificate is used and no
+    image is notarised, so a pass here says the reasoning holds, and the
+    packaging run's own verify step is still what puts Apple's tools to a real
+    image. Both this job and the clean-checkout job run it after their own build,
+    so a gate that stopped refusing fails there too. The verifier budgets its own
+    skips the way the packaging run does: no skip is explained when it runs from
+    the checkout, and a copy with no checkout may explain the stage hash and the
+    tool fingerprints — the two gates that read the tree — and nothing else, so a
+    check that quietly stopped being asked fails the run instead of rounding up
+    to a pass;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles
