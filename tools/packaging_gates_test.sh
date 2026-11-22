@@ -326,7 +326,7 @@ cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
 want "skip  Gatekeeper's verdict on the image and on every bundle (this Mac reports 'assessments disabled'"
-want "FAIL  the run skipped 1 check, more than the 0 this machine explains (skipped: Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
+want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundle, which this machine does not explain (it explains none; skipped: Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 want "budget  1 skipped, 0 explained by this checkout"
 
 # 6. a rejected image: the verdict is a failure and the source is what names why
@@ -436,13 +436,13 @@ finish
 expect_rc 0
 expect_zero_failures
 want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
-want "skip  the record's fingerprints for 1 tools (there is no copy of them here)"
+want "skip  the record's fingerprints (there is no copy of them here)"
 want "budget  2 skipped, 2 explained by a run with no checkout beside it"
 
 # 15. a checkout that has lost tools/tree_hash.sh: the tools directory is still
 #     beside the script, so the stage gate it owes cannot drop to a skip and be
 #     explained away with the two a copy outside a checkout is allowed. The
-#     budget is what says so, and the stage hash is not passed unchecked.
+#    names are what say so, and the stage hash is not passed unchecked.
 begin checkout-without-tree-hash
 volume
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
@@ -453,7 +453,7 @@ script="$case_dir/tree/tools/verify-image.sh"
 finish
 expect_rc 1
 want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
-want "FAIL  the run skipped 1 check, more than the 0 this machine explains (skipped: the record's stage hash): a check that used to run now says skipped"
+want "FAIL  the run skipped the record's stage hash, which this machine does not explain (it explains none; skipped: the record's stage hash): a check that used to run now says skipped"
 
 # 16. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
 #     image explains, and the third is a gate this run could not ask
@@ -471,7 +471,7 @@ cp tools/verify-image.sh "$case_dir/bare/"
 script="$case_dir/bare/verify-image.sh"
 finish
 expect_rc 1
-want "FAIL  the run skipped 3 checks, more than the 2 this machine explains (skipped: the record's stage hash, the record's fingerprints for 1 tools, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
+want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundle, which this machine does not explain (it explains the record's stage hash and the record's fingerprints; skipped: the record's stage hash, the record's fingerprints, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 
 # 17. an AAX in the three places a release could hide one: at the volume root,
 #     beside the AU the installer copies, and nested inside the app, which is a

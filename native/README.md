@@ -1268,21 +1268,22 @@ The headless proof, and why this Mac cannot show it:
     beside the AU and nested inside the app, an installer whose bytes are not the
     ones the record fingerprints, a `packaging/stage` that moved since the record
     was written, a machine with no checkout, where the stage hash and the tool
-    fingerprints are skips, and a checkout that has lost `tools/tree_hash.sh`,
-    where they are not: the tools directory the script sits in is what the budget
-    counts, so a lost helper buys no allowance. Two further cases read the
+    fingerprints are skips,     and a checkout that has lost `tools/tree_hash.sh`,
+    where they are not: the tools directory the script sits in is what decides
+    whether a checkout is there, so a lost helper buys no allowance. Two further cases read the
     packaging run's script rather than run it: that it asks `dist/plugins` the
     payload rule, and that `discard_image` comes before a new image is written.
     That proves the reasoning, not Apple's tools: no certificate is used and no
     image is notarised, so a pass here says the reasoning holds, and the
     packaging run's own verify step is still what puts Apple's tools to a real
     image. Both this job and the clean-checkout job run it after their own build,
-    so a gate that stopped refusing fails there too. The verifier budgets its own
-    skips the way the packaging run does: no skip is explained when it runs from
-    the checkout, and a copy with no checkout may explain the stage hash and the
-    tool fingerprints — the two gates that read the tree — and nothing else, so a
-    check that quietly stopped being asked fails the run instead of rounding up
-    to a pass;
+    so a gate that stopped refusing fails there too. The verifier holds its skips
+    to the same accounting the packaging run uses for its AU checks: the names are
+    compared, not the count, so no skip is explained when it runs from the
+    checkout, and a copy with no checkout may explain the stage hash and the tool
+    fingerprints — the two gates that read the tree — and nothing else. A gate that
+    quietly stopped being asked fails the run, and so does one skip standing in
+    for another while the total stays the same;
   - runs the image's own installer against it: `clean_install_test.sh` mounts
     `dist/VoxAtl.dmg`, runs the `Install Plug-Ins.command` it carries against the
     `Plug-Ins` folder beside it, and requires what lands to be the image's bundles

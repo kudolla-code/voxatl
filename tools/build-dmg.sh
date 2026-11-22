@@ -265,11 +265,9 @@ skip_note() { # skip_note <name> <why>
 # invocation explains — compared at the end, so a substitution fails the run.
 au_explained="|auval|AU ranges|AU host test|"
 au_explained_text="auval, the AU's ranges and the AU half of the host test"
-au_skip_budget=3
 if [ "$install" = "here" ]; then
     au_explained=""
     au_explained_text="none"
-    au_skip_budget=0
 fi
 au_skipped=0
 au_skip_names=""
@@ -1268,9 +1266,10 @@ fi
 # that line reading exactly as it always did. tools/clean_install_test.sh holds
 # its AU skips to the number the machine explains; this is the same accounting for
 # the run that writes the record, with the names compared against the list set
-# above: a skip this invocation does not explain is a failure even when the count
-# is under the budget, because one check going quiet and another starting is
-# exactly what the count cannot see.
+# above: a skip this invocation does not explain is a failure, because one check
+# going quiet while another starts is exactly what a total cannot see. The list is
+# the whole rule — each name below comes from one site, so a fourth skip can only
+# be one this invocation does not explain.
 au_unexplained=""
 while IFS= read -r au_name; do
     [ -n "$au_name" ] || continue
@@ -1281,9 +1280,6 @@ while IFS= read -r au_name; do
 done <<< "$au_skip_names"
 if [ -n "$au_unexplained" ]; then
     die "the run skipped $au_unexplained, which this invocation does not explain (it explains $au_explained_text; skipped: $skip_names): a check that used to run now says skipped"
-fi
-if [ "$au_skipped" -gt "$au_skip_budget" ]; then
-    die "the run skipped $au_skipped Audio Unit checks, more than the $au_skip_budget this invocation explains (skipped: $skip_names): a check that used to run now says skipped"
 fi
 if [ "$checks" -eq 1 ]; then
     note "skip budget     $au_skipped Audio Unit checks skipped, each one this invocation explains ($au_explained_text)"

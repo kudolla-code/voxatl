@@ -108,23 +108,36 @@ esac
 checks=0
 failures=0
 skipped=0
-skip_names=""
+skip_names=""    # the same names as one line: "a, b"
+skip_asked=""    # one per line, for the comparison at the end
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 skip() {
     skipped=$((skipped + 1))
     skip_names="${skip_names}${skip_names:+, }$1"
+    skip_asked="${skip_asked}$1"$'\n'
     printf 'skip  %s (%s)\n' "$1" "$2"
 }
 
-# The skips this run can explain. Two gates have to read the tree the image was
-# built from — the stage hash and the tool fingerprints — so a copy with no
+# The skips this run can explain, named. Two gates have to read the tree the image
+# was built from — the stage hash and the tool fingerprints — so a copy with no
 # checkout beside it may skip those and nothing else. A run from the checkout
 # itself can read both, and everything else it needs is on any Mac checking an
 # image, so it may skip nothing: a check that quietly turned into a skip is a
-# failure here rather than a pass, which is what the budget at the end counts.
-skip_budget=2
-[ "$have_checkout" -eq 0 ] || skip_budget=0
+# failure here rather than a pass, which is what the check at the end asks.
+#
+# Named rather than counted, for the reason build-dmg.sh gives for its AU skips:
+# two skips where there were two before can be a different two, and a run that
+# stopped asking for the stage hash while another gate began skipping would keep
+# the total and leave every line reading exactly as it always did.
+explained=""
+explained_count=0
+explained_text="none"
+if [ "$have_checkout" -eq 0 ]; then
+    explained="|the record's stage hash|the record's fingerprints|"
+    explained_count="$(printf '%s' "$explained" | awk -F'|' '{print NF - 2}')"
+    explained_text="the record's stage hash and the record's fingerprints"
+fi
 
 # The mount is disposable, so the trap detaches whatever happened — including a
 # refused attach — rather than tracking whether it succeeded. A signal does not
@@ -518,7 +531,10 @@ else
         ok "the record's fingerprints are this checkout's for $tree_ok tools"
     fi
     if [ "$tree_missing" -gt 0 ]; then
-        skip "the record's fingerprints for $tree_missing tools" \
+        # One name however many tools are absent: the budget above compares
+        # names, and a count in the name would make every different checkout a
+        # different skip to compare.
+        skip "the record's fingerprints" \
             "there is no copy of them here"
     fi
 fi
@@ -575,18 +591,29 @@ case "$record_sig" in
 esac
 
 # ---- the skip budget ------------------------------------------------------
-# Last, because every skip is counted by the time this runs. The summary could
+# Last, because every skip is on record by the time this runs. The summary could
 # read "checks, 0 failures" with a gate that never ran behind it, which is the
-# shape clean_install_test.sh holds its AU skips to as well. The budget is the
-# one set at the top: none from the checkout, and the two tree-reading gates in a
-# copy with no checkout. A skip beyond it is a failure here, and the line names
-# the skips that went past it.
-if [ "$skipped" -gt "$skip_budget" ]; then
-    fail "the run skipped $skipped check$([ "$skipped" -eq 1 ] || printf 's'), more than the $skip_budget this machine explains (skipped: $skip_names): a check that used to run now says skipped"
+# shape clean_install_test.sh holds its AU skips to as well. The names recorded by
+# skip() are compared against the list set at the top, so the failure names the
+# skip this machine does not explain — a substitution, not a surplus.
+unexplained=""
+while IFS= read -r asked; do
+    [ -n "$asked" ] || continue
+    case "$explained" in
+        *"|$asked|"*) ;;
+        *) unexplained="${unexplained}${unexplained:+, }$asked" ;;
+    esac
+done <<< "$skip_asked"
+if [ -n "$unexplained" ]; then
+    fail "the run skipped $unexplained, which this machine does not explain (it explains $explained_text; skipped: $skip_names): a check that used to run now says skipped"
+elif [ "$skipped" -gt "$explained_count" ]; then
+    # Only reachable with every name explained and one of them recorded twice —
+    # the backstop the count was, kept behind the check that names the skip.
+    fail "the run skipped $skipped check$([ "$skipped" -eq 1 ] || printf 's'), more than the $explained_count this machine explains (skipped: $skip_names): a check that used to run now says skipped"
 fi
 budget_where="this checkout"
-[ "$skip_budget" -eq 0 ] || budget_where="a run with no checkout beside it"
-printf 'budget  %d skipped, %d explained by %s\n' "$skipped" "$skip_budget" "$budget_where"
+[ "$explained_count" -eq 0 ] || budget_where="a run with no checkout beside it"
+printf 'budget  %d skipped, %d explained by %s\n' "$skipped" "$explained_count" "$budget_where"
 
 printf '\nverify  %d checks, %d failures' "$checks" "$failures"
 [ "$skipped" -eq 0 ] || printf ', %d skipped' "$skipped"
