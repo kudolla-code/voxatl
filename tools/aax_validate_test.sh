@@ -3,11 +3,11 @@
 # time: a bundle that is not named .aaxplugin, one with a single slice, no icon
 # key, an icon key pointing at nothing, no identifier in the executable, one
 # export missing, a category the binary was not compiled with, no defines at all,
-# no signature, an ad-hoc signature without --allow-adhoc, no Info.plist, no
-# executable, and something that is not a bundle at all. Each case is a real
-# bundle — a universal Mach-O this test compiles and ad-hoc signs — copied from a
-# template and changed in one place, so a FAIL line can only come from the check
-# that property belongs to.
+# no signature with and without --allow-adhoc, an ad-hoc signature without it, no
+# Info.plist, no executable, and something that is not a bundle at all. Each case
+# is a real bundle — a universal Mach-O this test compiles and ad-hoc signs —
+# copied from a template and changed in one place, so a FAIL line can only come
+# from the check that property belongs to.
 #
 # That is also what it cannot prove: Pro Tools loads no AAX bundle that PACE has
 # not signed, and no bundle here is wrapped, so these are the validator's
@@ -150,6 +150,12 @@ codesign --remove-signature "$bundle" >/dev/null 2>&1
 "$subject" --allow-adhoc "$bundle" > "$work/out" 2>&1; rc=$?
 expect_rc "a bundle with no signature, even with --allow-adhoc" 1 "$rc"
 contains "the missing signature is named" "FAIL  carries no code signature at all"
+
+# The flag excuses the signature a build makes, not the absence of one: a bundle
+# Pro Tools could never load has no flag that makes it a pass.
+"$subject" "$bundle" > "$work/out" 2>&1; rc=$?
+expect_rc "a bundle with no signature, without --allow-adhoc" 1 "$rc"
+contains "the missing signature is named there too" "FAIL  carries no code signature at all"
 
 mkdir -p "$work/stub-dev-id" "$work/stub-no-authority"
 printf '#!/bin/bash\nprintf "Authority=Developer ID Application: Stub (ABCDE12345)\\nTeamIdentifier=ABCDE12345\\n"\n' \

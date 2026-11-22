@@ -337,20 +337,22 @@ def main(argv):
         unasked = True
         say("codesign is not on PATH, so the signature Pro Tools reads could not be "
             "asked about: this run does not count as a pass")
+    elif "not signed at all" in details:
+        # First, because no flag excuses it: --allow-adhoc says the signature a
+        # build makes is enough for this run, not that none is.
+        check(False, "carries no code signature at all")
+    elif "Signature=adhoc" in details:
+        if args.allow_adhoc:
+            check(True, "carries the ad-hoc signature this build makes (--allow-adhoc): "
+                        "not a bundle Pro Tools would load")
+        else:
+            check(False, "carries only the ad-hoc signature this build makes, which Pro "
+                         "Tools will not load: sign it with tools/sign-aax.sh, or pass "
+                         "--allow-adhoc to check a build")
     else:
         authority = next((line.split("=", 1)[1].strip() for line in details.splitlines()
                           if line.startswith("Authority=")), "")
-        if "Signature=adhoc" in details:
-            if args.allow_adhoc:
-                check(True, "carries the ad-hoc signature this build makes (--allow-adhoc): "
-                            "not a bundle Pro Tools would load")
-            else:
-                check(False, "carries only the ad-hoc signature this build makes, which Pro "
-                             "Tools will not load: sign it with tools/sign-aax.sh, or pass "
-                             "--allow-adhoc to check a build")
-        elif "not signed at all" in details:
-            check(False, "carries no code signature at all")
-        elif authority:
+        if authority:
             check(True, "is signed by %s" % authority)
         else:
             check(False, "codesign names no signing authority for it")

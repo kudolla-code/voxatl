@@ -233,31 +233,19 @@ if (APPLE)
     # copy without PACE's signature, so no run here can try it. tools/
     # aax_validate.py reads what Pro Tools reads instead — the .aaxplugin name, both
     # slices, the icon, the identifier in the binary, the category in the defines,
-    # the ACF exports and the signature — and it hangs off the build rather than a
-    # paragraph someone has to remember. It runs after the dressing above, because a
-    # plist a configure has just rewritten has no CFBundleIconFile and the icon
-    # check would fail on a bundle that is otherwise fine. --allow-adhoc is passed
-    # because the signature a build leaves is the ad-hoc one: PACE wrapping is
-    # tools/sign-aax.sh's step, and a bundle meant for Pro Tools is checked without
-    # the flag, where the ad-hoc signature fails it.
+    # the ACF exports and the signature — and it rides the format's own link, so
+    # every command that writes the bundle judges it: --target VoxAtl_AAX,
+    # VoxAtl_All (which depends on this target) and a plain build alike. It runs
+    # after the dressing above, because a configure rewrites the plist with no
+    # CFBundleIconFile and the icon check would fail on a bundle that is otherwise
+    # fine. --allow-adhoc is passed because the signature a build leaves is the
+    # ad-hoc one: PACE wrapping is tools/sign-aax.sh's step, and a bundle meant for
+    # Pro Tools is checked without the flag, where the ad-hoc signature fails it.
     if (VOXATL_BUILD_AAX)
-        # A target that depends on the bundle is not the bundle's build: `--target
-        # VoxAtl_AAX` never enters the ALL target below, so a bundle could be made
-        # by the one command that means "build the AAX plug-in" and never be read.
-        # This rides the link instead, so the build that writes the bundle is the
-        # build that judges it, and a wrong identifier, a wrong category or a
-        # missing ACF export fails that build rather than waiting for the ALL
-        # target or for someone to type the validator's name.
         add_custom_command(TARGET VoxAtl_AAX POST_BUILD
             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
                     --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
-            COMMENT "Checking the AAX bundle this build just wrote"
-            VERBATIM)
-        add_custom_target(VoxAtl_validate_aax ALL
-            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
-                    --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
-            DEPENDS VoxAtl_AAX
-            COMMENT "Checking the AAX bundle's identifier, category, icon and signature"
+            COMMENT "Checking the AAX bundle this build just linked"
             VERBATIM)
     endif()
 endif()
@@ -547,10 +535,4 @@ if (TARGET VoxAtl_All)
     # to run with them, not only on a bare `cmake --build build`
     add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
         readme_options_guard readme_counts_guard aax_constants_guard)
-    if (APPLE)
-        if (VOXATL_BUILD_AAX)
-            # and with the one format nothing can open checked
-            add_dependencies(VoxAtl_All VoxAtl_validate_aax)
-        endif()
-    endif()
 endif()

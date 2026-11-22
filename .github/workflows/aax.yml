@@ -2,9 +2,9 @@ name: AAX build
 
 # tools/aax_validate.py is the only thing that reads an AAX bundle: Pro Tools
 # loads no copy that PACE has not signed, so no run here can open one. The check
-# is attached to the build itself — VoxAtl_validate_aax, an ALL target, and a
-# dependency of VoxAtl_All when VOXATL_BUILD_AAX is ON — but a guard behind an
-# option that nothing turns on is dormant code. This job is what turns it on: it
+# rides the format's own link — VoxAtl_AAX runs it on the bundle it just wrote —
+# but a guard behind an option that nothing turns on is dormant code. This job is
+# what turns it on: it
 # configures a fresh tree with the option, builds from a checkout, and then asks
 # the validator about the bundle the job made, so the identifier, the category,
 # both slices, the icon, the ACF exports and the signature are checked on every
