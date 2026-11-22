@@ -3,12 +3,12 @@ name: AAX build
 # tools/aax_validate.py is the only thing that reads an AAX bundle: Pro Tools
 # loads no copy that PACE has not signed, so no run here can open one. The check
 # rides the format's own link — VoxAtl_AAX runs it on the bundle it just wrote —
-# but a guard behind an option that nothing turns on is dormant code. This job is
-# what turns it on: it
-# configures a fresh tree with the option, builds from a checkout, and then asks
-# the validator about the bundle the job made, so the identifier, the category,
-# both slices, the icon, the ACF exports and the signature are checked on every
-# change rather than only in whoever remembered to configure with AAX.
+# but a guard behind an option that nothing turns on is dormant code. This job
+# turns it on: it configures a fresh tree with the option, builds from a checkout,
+# and requires the build's own log to carry the guard's line once, so the
+# identifier, the category, both slices, the icon, the ACF exports and the
+# signature are checked on every change rather than only in whoever remembered to
+# configure with AAX.
 #
 # The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
 # that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
@@ -97,18 +97,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m cmake --build native/build-aax --target VoxAtl_AAX \
-            -j "$(sysctl -n hw.ncpu)"
+            -j "$(sysctl -n hw.ncpu)" | tee "$RUNNER_TEMP/aax-build.log"
 
-      # The build's own output names the verdict; this asks again in the log, on
-      # the path build-aax uses, so a green job shows what was checked rather than
-      # only that the target exited 0.
-      - name: the validator's verdict on the bundle the job built
+      # The build's log already carries the guard's verdict, so asking again would
+      # be a second run that passes while the hook is gone — the failure this step
+      # exists to catch. It counts the line instead: one is the hook, none means
+      # the POST_BUILD was lost, two mean a second check found its way in.
+      - name: the build's guard ran once, on the bundle it linked
         run: |
           set -euo pipefail
           bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
           test -d "$bundle"
-          file "$bundle/Contents/MacOS/VoxAtl"
-          python3 tools/aax_validate.py --allow-adhoc "$bundle"
+          ran="$(grep -cF 'Checking the AAX bundle this build just linked' \
+              "$RUNNER_TEMP/aax-build.log" || true)"
+          if [ "${ran:-0}" -ne 1 ]; then
+            echo "::error::the build ran the AAX guard ${ran:-0} time(s), not once: the POST_BUILD hook is missing or doubled"
+            exit 1
+          fi
+          echo "aax   the POST_BUILD guard ran once; its checks are the lines above"
 
       # A green build says the guard ran; this says it can fail. Each case copies
       # the bundle this job built, breaks the one thing the validator is meant to
