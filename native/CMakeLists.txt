@@ -194,57 +194,39 @@ if (APPLE)
     if (NOT EXISTS "${VOXATL_ICON}")
         message(FATAL_ERROR "${VOXATL_ICON} is missing: run `bash bootstrap.sh` from native/ first")
     endif()
-    # The same two commands are attached twice, on purpose. POST_BUILD covers the
-    # ordinary build; the target below covers the configure, which rewrites
-    # Info.plist from CMake's own values — empty CFBundleIconFile — while nothing
-    # relinks, so the POST_BUILD step does not run and the bundle keeps a plist with
-    # no icon until something does. That stopped a packaging run at its icon gate
-    # twice. The target runs on every build of the plug-ins and asks the script for
-    # the state the bundle should be in, so a build after any configure leaves a
-    # bundle the gate accepts.
-    set(VOXATL_DRESS "")
-    set(VOXATL_BUNDLE_TARGETS "")
+    # The icon tool's fixtures run before any bundle is dressed — that is what
+    # failed before: a configure leaves an empty CFBundleIconFile and the bundle
+    # opens as a blank page. A change that stops naming the icon now fails the
+    # build that would have dressed it, not the packaging run's icon gate later.
+    add_custom_target(bundle_icon_guard
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_bundle_icon.py"
+        DEPENDS
+            Tools/bundle_icon.py
+            Tools/test_bundle_icon.py
+        COMMENT "Checking Tools/bundle_icon.py against the bundle states a build leaves"
+        VERBATIM)
+    # One dressing step, at the two moments a bundle can need it: after a link,
+    # when it exists for the first time with juceaide's empty CFBundleIconFile, and
+    # before a build, when a configure has rewritten that plist without relinking.
+    # The same command serves both, so the paths cannot drift; the directory test
+    # makes the before-build run a no-op on a tree with no bundle, and the
+    # after-link run always finds one.
     foreach (format IN LISTS VOXATL_FORMATS)
         # JUCE knows where it put the bundle — every format here is a CFBundle —
         # so asking the target beats spelling the path and extension out again.
+        # The list is expanded twice, so the script's semicolons are escaped.
         set(dress
-            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py"
-                    --icns "${VOXATL_ICON}" "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
-            COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>")
+            COMMAND /bin/sh -c
+                "if [ -d \"$1\" ]\; then python3 \"$2\" --icns \"$3\" \"$1\" && codesign --force --deep --sign - \"$1\"\; fi"
+                _ "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py" "${VOXATL_ICON}")
         add_custom_command(TARGET VoxAtl_${format} POST_BUILD ${dress}
             COMMENT "Giving the ${format} bundle its icon and an ad-hoc signature"
             VERBATIM)
-        list(APPEND VOXATL_DRESS ${dress})
-        list(APPEND VOXATL_BUNDLE_TARGETS VoxAtl_${format})
-    endforeach()
-    add_custom_target(VoxAtl_bundle_icons ALL
-        ${VOXATL_DRESS}
-        DEPENDS ${VOXATL_BUNDLE_TARGETS}
-        COMMENT "Re-dressing the bundles after a configure that leaves CFBundleIconFile empty"
-        VERBATIM)
-    # Neither of those covers the case that stopped a packaging run: the configure
-    # rewrites every bundle's Info.plist through juceaide, with an empty
-    # CFBundleIconFile, and a bundle whose link is still up to date never enters
-    # either step — so a build of one format, or a reconfigure followed by a build
-    # that finds nothing to do, leaves a bundle the icon gate rejects. The rewrite
-    # happens after this file has run, so it cannot be undone here; what can be
-    # done is a step that runs before every build of a format and re-dresses the
-    # bundle that is already on disk. Naming the format target as a dependency of
-    # the icon target would be a cycle (that target already depends on the
-    # formats), and naming the plist as a link dependency would relink on every
-    # build, because the dressing writes the plist again. So the check is before
-    # the build instead of after it. The directory test is for a tree where the
-    # format has no bundle at all (a configure without that format, a build tree
-    # that was cleared): there is nothing to dress and nothing to report, and the
-    # POST_BUILD step above takes the work when the bundle is actually made.
-    foreach (format IN LISTS VOXATL_FORMATS)
-        add_custom_target(VoxAtl_dress_${format}
-            COMMAND /bin/sh -c
-                "if [ -d \"$1\" ]; then python3 \"$2\" --icns \"$3\" \"$1\" && codesign --force --deep --sign - \"$1\"; fi"
-                _ "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py" "${VOXATL_ICON}"
-            COMMENT "Dressing the ${format} bundle if a configure has left it stale"
+        add_custom_target(VoxAtl_dress_${format} ${dress}
+            COMMENT "Re-dressing the ${format} bundle after a configure"
             VERBATIM)
+        add_dependencies(VoxAtl_dress_${format} bundle_icon_guard)
         add_dependencies(VoxAtl_${format} VoxAtl_dress_${format})
     endforeach()
     # The AAX bundle is the one format nothing else can open: Pro Tools loads no
@@ -274,7 +256,7 @@ if (APPLE)
         add_custom_target(VoxAtl_validate_aax ALL
             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
                     --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
-            DEPENDS VoxAtl_AAX VoxAtl_bundle_icons
+            DEPENDS VoxAtl_AAX
             COMMENT "Checking the AAX bundle's identifier, category, icon and signature"
             VERBATIM)
     endif()
@@ -566,8 +548,6 @@ if (TARGET VoxAtl_All)
     add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
         readme_options_guard readme_counts_guard aax_constants_guard)
     if (APPLE)
-        # a build of the aggregate has to end with the bundles dressed as well
-        add_dependencies(VoxAtl_All VoxAtl_bundle_icons)
         if (VOXATL_BUILD_AAX)
             # and with the one format nothing can open checked
             add_dependencies(VoxAtl_All VoxAtl_validate_aax)

@@ -354,13 +354,10 @@ step "building the AU and VST3"
 if [ ! -f native/build/CMakeCache.txt ]; then
     python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
 fi
-# VoxAtl_bundle_icons is named here as well as being a dependency of VoxAtl_All:
-# the configure rewrites every Info.plist through juceaide with an empty
-# CFBundleIconFile, and that target is what puts the icon and the key back on
-# bundles nobody relinked. Depending on the aggregate to bring it in makes the
-# run's correctness a property of the dependency graph; asking for it is a
-# property of this script.
-python3 -m cmake --build native/build --target VoxAtl_All VoxAtl_bundle_icons \
+# Every format target depends on its own dress step and runs it again after the
+# link, so this build — even one that relinks nothing after a configure — leaves
+# bundles that name the icon the gate reads.
+python3 -m cmake --build native/build --target VoxAtl_All \
     host_test preset_test chain_test editor_snapshot rt_safety_test \
     golden_audio_test render_compare -j "$jobs"
 
@@ -626,7 +623,7 @@ if [ "$checks" -eq 1 ]; then
         icon=$(plutil -extract CFBundleIconFile raw "$bundle/Contents/Info.plist" 2>/dev/null)
         [ "$icon" = "VoxAtl" ] \
             || die "$(basename "$bundle") names no icon (CFBundleIconFile is '$icon'); rebuild it:" \
-                   "python3 -m cmake --build native/build --target VoxAtl_bundle_icons"
+                   "python3 -m cmake --build native/build --target VoxAtl_All"
         carrier="$bundle/Contents/Resources/$icon.icns"
         [ -s "$carrier" ] || die "$(basename "$bundle") has no $icon.icns"
         cmp -s "$carrier" dist/icon/VoxAtl.icns \

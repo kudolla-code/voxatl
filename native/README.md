@@ -50,7 +50,11 @@ and names it in `CFBundleIconFile`, so Finder and hosts that read a bundle's ico
 show the mark rather than a blank page, and the signature comes after — macOS 14
 refuses to list an unsigned Audio Unit with its registrar, which is how `auval`
 and every host look for it. An AAX bundle joins the two when it is asked for,
-below.
+below. The dressing step is checked on every build: `Tools/test_bundle_icon.py`
+hands it the states a build leaves behind — an empty `CFBundleIconFile`, a bundle
+with no `Contents/Resources`, a path that is not a bundle — and reads each bundle
+back (`bundle_icon_guard`), before any bundle is dressed, so the step is proven
+where it runs rather than by the packaging run's icon gate afterwards.
 
 ### Pro Tools (AAX)
 

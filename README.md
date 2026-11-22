@@ -82,11 +82,12 @@ The Intel 10.11 payload is left out of such an image for the same reason: it is
 staged only after that same check loaded it, so a release image that has to carry
 `Plug-Ins-10.11` is built with `--install-here`.
 
-The run names `VoxAtl_bundle_icons` in its build command rather than letting the
-aggregate target bring it in. A configure rewrites each bundle's `Info.plist`
+Every format target depends on a dress step that runs before its build, and the
+same step runs after its link. A configure rewrites each bundle's `Info.plist`
 through juceaide with an empty `CFBundleIconFile`, and a bundle whose link is
-current never reaches a post-build step; that target re-dresses every bundle and
-puts the key back, so the image's icon gate reads a bundle the same run repaired.
+current never reaches a post-build step; the before-build run re-dresses it, so a
+build of one format, a reconfigure with nothing to relink, and a fresh link all
+leave a bundle the image's icon gate accepts.
 
 `VOXATL_HEADLESS=1` runs the checks the way a build machine does: the editor
 audit, the host test and the typed-text test start without JUCE's GUI layer
