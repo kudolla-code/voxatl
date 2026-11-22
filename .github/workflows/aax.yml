@@ -13,8 +13,14 @@ name: AAX build
 # The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
 # that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
 # signature a build leaves is the ad-hoc one — so --allow-adhoc is what both the
-# build guard and the last step pass, and the bundle this job checks is exactly
+# build guard and the steps below pass, and the bundle this job checks is exactly
 # the one a release would hand to tools/sign-aax.sh.
+#
+# A pass on a sound bundle only says the validator agrees with it, so the job ends
+# by proving it can say no: it copies the bundle it built, strips the icon key
+# from one copy and the signature from another, and requires the validator to
+# refuse each. Without that, a validator whose checks had gone quiet would leave
+# this job green — the failure it exists to catch.
 
 on:
   push:
@@ -24,7 +30,12 @@ on:
       - ".github/workflows/aax.yml"
       - "native/**"
       - "tools/aax_validate.py"
+      # The suites themselves: a case that no longer compiles, or a fixture that
+      # stopped matching the bundle, is a change this job has to answer for.
+      - "tools/aax_validate_test.sh"
       - "tools/sign-aax.sh"
+      - "tools/sign_aax_test.sh"
+      - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh
   workflow_dispatch:
 
 concurrency:
@@ -55,6 +66,17 @@ jobs:
       # with a stale copy of the build would pass a bundle the build cannot make.
       - name: the validator's refusals and its constants
         run: bash tools/aax_validate_test.sh
+
+      # The signing script's refusals, beside the validator's and for the same
+      # reason: a bundle this job builds is what a release hands to
+      # tools/sign-aax.sh, and this suite otherwise runs only in the headless
+      # workflow, which answers a manual dispatch or a version tag — so a change
+      # to the script could reach main unexercised. It costs seconds, needs no
+      # wraptool, iLok account or certificate (a stub stands in for each), and
+      # its last line is `[ "$failures" -eq 0 ]`, so the step fails the job
+      # rather than printing a FAIL line into a green run.
+      - name: the signing script's refusals
+        run: bash tools/sign_aax_test.sh
 
       # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
       # icon and the app skeleton; without the icon the configure stops with its
@@ -87,3 +109,62 @@ jobs:
           test -d "$bundle"
           file "$bundle/Contents/MacOS/VoxAtl"
           python3 tools/aax_validate.py --allow-adhoc "$bundle"
+
+      # A green build says the guard ran; this says it can fail. Each case copies
+      # the bundle this job built, breaks the one thing the validator is meant to
+      # read, and requires exit 1 — not any non-zero, because 2 is the code for a
+      # value it could not ask, and a copy it could not read would satisfy a looser
+      # test with the check never biting. The untouched copy is asked first, so a
+      # refusal below can only be the one thing that was broken. --defs keeps the
+      # category checkable in $RUNNER_TEMP, where no JuceLibraryCode sits above the
+      # copy; without it every copy would exit 2 and the step would prove nothing.
+      - name: the validator refuses a damaged copy of the bundle
+        run: |
+          set -euo pipefail
+          bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
+          test -d "$bundle"
+          # The defines the AAX target was compiled with, read from its own artefact
+          # directory rather than found by name anywhere in the build tree: another
+          # target's Defs.txt carries no AAXCategory, and the validator would then
+          # report the category unasked (exit 2) for every copy below.
+          artefacts="$(dirname "$(dirname "$(dirname "$bundle")")")"
+          defs="$(find "$artefacts" -path '*/JuceLibraryCode/*/Defs.txt' -print -quit)"
+          test -f "$defs"
+          work="$RUNNER_TEMP/damaged"
+          rm -rf "$work"
+          mkdir -p "$work"
+
+          copy_of() { # copy_of <name>: an untouched copy, still named .aaxplugin
+            rm -rf "$work/$1"
+            mkdir -p "$work/$1"
+            cp -R "$bundle" "$work/$1/VoxAtl.aaxplugin"
+            printf '%s/%s/VoxAtl.aaxplugin' "$work" "$1"
+          }
+
+          verdict() { # verdict <name> <bundle> <exit it must take> <line in its log>
+            local name="$1" path="$2" want="$3" line="$4" rc=0
+            python3 tools/aax_validate.py --allow-adhoc --defs "$defs" "$path" \
+              > "$work/$name.log" 2>&1 || rc=$?
+            if [ "$rc" -ne "$want" ]; then
+              echo "::error::$name exited $rc, not $want"
+              cat "$work/$name.log"
+              exit 1
+            fi
+            if ! grep -qF -- "$line" "$work/$name.log"; then
+              echo "::error::$name exited $want but its log does not say: $line"
+              cat "$work/$name.log"
+              exit 1
+            fi
+            echo "aax   $name: exit $rc, and the log names the break"
+          }
+
+          copy="$(copy_of unchanged)"
+          verdict unchanged "$copy" 0 "checks, 0 failures"
+
+          copy="$(copy_of no-icon-key)"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$copy/Contents/Info.plist"
+          verdict no-icon-key "$copy" 1 "CFBundleIconFile is empty"
+
+          copy="$(copy_of unsigned)"
+          codesign --remove-signature "$copy"
+          verdict unsigned "$copy" 1 "carries no code signature at all"
