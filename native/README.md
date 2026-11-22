@@ -1051,14 +1051,17 @@ the tool takes the logs only:
   `-23.9`. Both builders and the band-face builder now pass `true`.
 - `tools/bundle_rule_test.sh`: the two rules both gates carry — `strays_in`, which
   says what should not be in a payload, and `missing_in`, which says what should be
-  and is not — on synthetic trees: an AAX beside the AU, a bundle at the root, one
-  nested inside the app, the allowed bundle's name under a path that is not the
-  allowed one, one bundle per extension a host loads, and the names the rule does
-  not match (`.aax`, `.dpm`, a trimmed `.component`), then a whole payload, a
-  half-staged one and an empty one for the paths it must report. It first requires
-  each pair of copies to be the same function, then puts every tree to both and
-  requires the same answer. The packaging run executes it before it reads the
-  payload, so a divergence fails the run that would have carried it into an image.
+  and is not — on synthetic trees: an AAX beside the AU, the allowed bundle's name
+  under a path that is not the allowed one, one bundle per extension a host loads,
+  a nest and a root bundle in one tree for the order of a multi-line answer, and
+  the names the rule does not match (`.aax`, `.dpm`, a trimmed `.component`), then
+  a whole, a half-staged and an empty payload through the gate around the rule,
+  which is where the paths it must report are asserted. It first requires each pair
+  of copies to be one function, defined once, then compares the two as text and
+  puts every tree to one copy: identical text is the stronger claim, since a branch
+  no tree reaches cannot differ either. The packaging run executes it before it
+  reads the payload, so a divergence fails the run that would have carried it into
+  an image.
 - `tools/publish_hash_test.sh`: the checksum `publish_hash` writes beside the
   image, from the function itself rather than from a copy of it. It runs the step
   on a file standing in for the image and requires a `VoxAtl.dmg.sha256` beside it

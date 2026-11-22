@@ -2,15 +2,17 @@
 # Proves the two rules the packaging gates carry in two copies — strays_in, which
 # says what should not be in a payload, and missing_in, which says what should be
 # and is not — on synthetic trees rather than through a disk image: what it calls a
-# stray beside the AU, at a volume root, nested inside the app, under a name it
-# already allows, and at the two ends of its extension list, and which bundles a
-# whole, half-staged and empty payload is missing.
+# stray beside the AU, under a name it already allows, at the two ends of its
+# extension list, and which bundles a whole, half-staged and empty payload is
+# missing.
 #
 # Each rule exists twice — in tools/build-dmg.sh and in tools/verify-image.sh —
-# because an image can be checked on a Mac with no checkout. That is only safe while
-# the two copies are the same function, so the first check for each is that they are
-# identical text, and every tree is then run through both and must produce the same
-# answer.
+# because the verifier has to answer on a Mac with no checkout, and the stray rule
+# is the one check it may not skip there. That is only safe while the two copies are
+# the same function, so the first checks are that each file defines the rule once
+# and that the two definitions are identical text. Every tree below is then put to
+# one copy: identical text is the stronger claim, because one copy cannot answer
+# differently in a branch no tree reaches, while running both would only repeat it.
 #
 # What it proves is the rules' decisions, not the gates' plumbing: an image, a
 # signed bundle and a mounted volume are tools/packaging_gates_test.sh's job.
@@ -42,12 +44,18 @@ extract() { # extract <file> <function>: a definition whose body is indented
         inside { print }
         inside && /^\}$/ { exit }' "$1"
 }
+
 for rule in strays_in missing_in; do
-    extract "$root/tools/build-dmg.sh" "$rule" > "$work/build-$rule.fn"
-    extract "$root/tools/verify-image.sh" "$rule" > "$work/verify-$rule.fn"
     for copy in build verify; do
+        file="$root/tools/verify-image.sh"
+        [ "$copy" = build ] && file="$root/tools/build-dmg.sh"
+        extract "$file" "$rule" > "$work/$copy-$rule.fn"
         if [ -s "$work/$copy-$rule.fn" ]; then ok "the $copy copy of $rule was found"
         else fail "the $copy copy of $rule was found (no \"$rule() {\" function)"; fi
+        # A second definition would make the one compared here a decoy: the file
+        # would run its last copy, while the extraction read the first.
+        defs="$(grep -cE "^$rule[[:space:]]*\(\)[[:space:]]*\{" "$file" || true)"
+        expect "the $copy copy of $rule is defined once" 1 "$defs"
     done
     if diff -u "$work/build-$rule.fn" "$work/verify-$rule.fn" > "$work/$rule.diff" 2>&1; then
         ok "the two copies of $rule are identical"
@@ -56,14 +64,9 @@ for rule in strays_in missing_in; do
     fi
 done
 
-# Source all four: the verifier's copies under their own names, the packaging run's
-# under names of their own, so every tree below can be put to each of them and the
-# answers compared.
-for rule in strays_in missing_in; do
-    . "$work/verify-$rule.fn"
-    sed "s/^$rule() {/${rule}_build() {/" "$work/build-$rule.fn" > "$work/build-copy-$rule.fn"
-    . "$work/build-copy-$rule.fn"
-done
+# One copy of each, from the file that has to answer without the other: the
+# verifier's strays_in, and the packaging run's gate around the rules.
+. "$work/verify-strays_in.fn"
 
 allowed=("Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3")
 
@@ -75,18 +78,11 @@ tree() { # tree <name>: an empty tree with the two bundles a stage is allowed
     printf '%s\n' "$dir"
 }
 
-# rule <name> <tree> <expected>: both copies must return exactly <expected>
+# rule <name> <tree> <expected>: the rule must return exactly <expected>
 rule() {
-    local name="$1" dir="$2" want="$3" got_build got_verify
-    got_verify="$(strays_in "$dir" "${allowed[@]}")"
-    got_build="$(strays_in_build "$dir" "${allowed[@]}")"
-    expect "$name (verify-image.sh's copy)" "$want" "$got_verify"
-    expect "$name (build-dmg.sh's copy)" "$want" "$got_build"
-    if [ "$got_verify" = "$got_build" ]; then
-        ok "$name: both copies agree"
-    else
-        fail "$name: both copies agree (build said '$(printf '%s' "$got_build" | tr '\n' ',')', verify said '$(printf '%s' "$got_verify" | tr '\n' ',')')"
-    fi
+    local name="$1" dir="$2" want="$3" got
+    got="$(strays_in "$dir" "${allowed[@]}")"
+    expect "$name" "$want" "$got"
 }
 
 # ---- the trees -------------------------------------------------------------
@@ -96,15 +92,6 @@ rule "a stage holding only the AU and the VST3" "$d" ""
 d="$(tree beside-the-au)"
 mkdir -p "$d/Plug-Ins/VoxAtl.aaxplugin/Contents"
 rule "an AAX beside the AU" "$d" "Plug-Ins/VoxAtl.aaxplugin"
-
-d="$(tree at-the-root)"
-mkdir -p "$d/Freebie.component/Contents"
-rule "a bundle at the root" "$d" "Freebie.component"
-
-d="$(tree nested-in-the-app)"
-mkdir -p "$d/VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin/Contents"
-rule "a bundle nested inside the app" "$d" \
-    "VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin"
 
 d="$(tree same-name-folder)"
 mkdir -p "$d/VoxAtl.app/Contents/PlugIns/VoxAtl.component/Contents"
@@ -117,19 +104,26 @@ rule "one bundle per extension a host loads" "$d" "A.vst
 B.clap
 C.aaxplugin"
 
+# A root bundle and one nested two folders down, in one tree: depth and the sorted
+# order of a multi-line answer, without a tree that only repeats one of them.
 d="$(tree several-deep)"
 mkdir -p "$d/Zed.component/Contents" "$d/Plug-Ins/Deep/VoxAtl.vst3/Contents"
 rule "a nest and a root bundle together, in path order" "$d" "Plug-Ins/Deep/VoxAtl.vst3
 Zed.component"
 
-# The trimmed names are the rule's edge: a host loads none of them, and the
-# extensions it matches are the ones a host does load. Named here so a later
-# widening of the list is a decision someone makes, not a surprise.
+# The trimmed names are the rule's edge, and the list is a host list rather than
+# a bundle list: `.aax` is not a bundle at all; `.dpm` is the TDM/PowerPC-era
+# format, 32-bit and bound to hardware no Mac this image supports runs; and
+# `.component.bak` is not a suffix a host matches. The rule matches names, not
+# types, so a file and a folder of the same name are one probe — `Off.dpm` and
+# `Hardware.dpm` below stand for both shapes, so the decision holds for a stray
+# bundle and not just for a stray name. A format a supported host does load
+# belongs in strays_in in both copies, with its own line here; nothing else does.
 d="$(tree trimmed-names)"
 printf 'not a bundle\n' > "$d/VoxAtl.aax"
 printf 'not a bundle\n' > "$d/Off.dpm"
-mkdir -p "$d/VoxAtl.component.bak/Contents"
-rule "names the rule does not match (.aax, .dpm, a trimmed .component)" "$d" ""
+mkdir -p "$d/Hardware.dpm/Contents" "$d/VoxAtl.component.bak/Contents"
+rule "names the rule does not match by design (.aax, .dpm, a trimmed .component)" "$d" ""
 
 # Matching is by suffix, not by prefix: a folder whose name merely begins with
 # an allowed bundle's is not a bundle a host loads, so it is not a stray either.
@@ -137,43 +131,14 @@ d="$(tree same-name-bundle)"
 mkdir -p "$d/Plug-Ins/VoxAtl.component.copy/Contents"
 rule "a folder whose name begins with an allowed bundle's" "$d" ""
 
-# ---- what a payload must carry ---------------------------------------------
-# missing_in is the other half of the payload rule: strays_in says what should not
-# be there, and this says what should be and is not. Both gates call it with the
-# same list, so the same half-staged payload has to produce the same answer in each
-# — the packaging run stopping before it writes an image, the verifier failing an
-# image that is missing a bundle it names — rather than one of them passing a tree
-# that is empty and calling it clean.
-presence() { # presence <name> <tree> <expected missing, comma-separated>
-    local name="$1" dir="$2" want="$3" got_verify got_build
-    got_verify="$(missing_in "$dir" "${allowed[@]}")"
-    got_build="$(missing_in_build "$dir" "${allowed[@]}")"
-    expect "$name (verify-image.sh's copy)" "$want" "$got_verify"
-    expect "$name (build-dmg.sh's copy)" "$want" "$got_build"
-    if [ "$got_verify" = "$got_build" ]; then
-        ok "$name: both copies agree"
-    else
-        fail "$name: both copies agree (build said '$got_build', verify said '$got_verify')"
-    fi
-}
-
-d="$(tree presence-whole)"
-presence "a payload holding both bundles" "$d" ""
-
-d="$(tree presence-half)"
-rm -rf "$d/Plug-Ins/VoxAtl.vst3"
-presence "a half-staged payload" "$d" "Plug-Ins/VoxAtl.vst3"
-
-d="$(tree presence-empty)"
-rm -rf "$d/Plug-Ins/VoxAtl.component" "$d/Plug-Ins/VoxAtl.vst3"
-presence "an empty payload" "$d" "Plug-Ins/VoxAtl.component, Plug-Ins/VoxAtl.vst3"
-
 # ---- the gate the rule sits inside ------------------------------------------
 # strays_in says what is there that should not be. bundles_only is what the
-# packaging run calls, and a tree that is empty or half-staged has no strays to
-# find: without a presence check it would pass as a payload that carries nothing
-# else. The function and die are taken from the script itself, so this is the
-# gate's own wording that is required.
+# packaging run calls, and it also asks what must be there: a tree that is empty or
+# half-staged has no strays to find, so without that half the gate would pass as a
+# payload that carries nothing else. Its cases below are the presence half's only
+# test, which is why they assert the joined message, not the exit status alone.
+# The functions and die are taken from the script itself, so this is the gate's own
+# wording that is required.
 # By braces, not by the first line that is a closing brace: die is written on one
 # line, and a rule that waited for a line holding only "}" would swallow the
 # script's argument parsing and run it here.
