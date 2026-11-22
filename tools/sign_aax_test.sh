@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Drives tools/sign-aax.sh through the refusals it exists for: no bundle, a
 # bundle that is not this build's, no wraptool, missing variables, wraptool
-# refusing to sign, wraptool's own verify refusing, and a verify that succeeds
-# while codesign still reports the ad-hoc signature or none at all. Each case is
-# run against a throwaway AAX bundle and a stub wraptool; the last case also
-# stubs codesign, because a real Developer ID signature cannot be made on a build
+# refusing to sign, wraptool's own verify refusing, a verify that succeeds while
+# codesign still reports the ad-hoc signature or none at all, and the strict
+# validator that runs last — one wrapped bundle it rejects, and one whose
+# category it cannot ask because no defines sit beside it. Each case is run
+# against a throwaway AAX bundle and a stub wraptool; the success case also stubs
+# codesign, because a real Developer ID signature cannot be made on a build
 # machine that has no certificate, and requires the script to report the
 # signature it was shown.
 #
@@ -12,8 +14,9 @@
 # the iLok account and the wrap configuration the script itself documents. What
 # it proves is the part that runs before and after: that a missing piece ends the
 # run as "nothing attempted", that a refused sign or verify ends it as a failure
-# naming which one, and that a signature the bundle does not carry is never
-# reported as one. The calls the stub receives are logged, so the arguments the
+# naming which one, that a signature the bundle does not carry is never reported
+# as one, and that a wrapped bundle the strict validator rejects is not called
+# signed either. The calls the stub receives are logged, so the arguments the
 # script passes — account, GUID, identity, in and out paths — are checked too.
 #
 # Usage: bash tools/sign_aax_test.sh        (exit 0 = every check passed)
@@ -21,6 +24,7 @@ set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 subject="$root/tools/sign-aax.sh"
+. "$root/tools/tree_hash.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-sign-aax.XXXXXX")"
 calls="$work/calls"
 checks=0
@@ -93,26 +97,56 @@ exit 0
 STUB
 chmod +x "$work/codesign-ok/codesign"
 
-make_bundle() { # make_bundle <bundle>
-    mkdir -p "$1/Contents/MacOS"
-    printf '#!/bin/sh\nexit 0\n' > "$1/Contents/MacOS/VoxAtl"
-    chmod +x "$1/Contents/MacOS/VoxAtl"
-    # enough of a bundle for codesign to recognise one and report on its seal
+# The script ends by running tools/aax_validate.py on the wrapped bundle, so the
+# fixture has to be the bundle that validator accepts: a universal binary carrying
+# the identifier and exporting the ACF entry points, an icon, and the defines the
+# category is read from. Building that needs a compiler, as the build does;
+# without one the whole suite is a skip rather than a pass of nothing.
+if ! command -v cc >/dev/null 2>&1; then
+    skip "sign-aax's refusals and its strict gate" "cc is not on PATH, so no fixture bundle can be built"
+    printf '\nsign-aax  %d checks, %d failures, %d skipped\n' "$checks" "$failures" "$skips"
+    exit 0
+fi
+cat > "$work/full.c" <<'C'
+__attribute__((used)) const char voxatl_identifier[] = "local.voxatl.aax";
+void ACFRegisterPlugin(void) {}
+void ACFRegisterComponent(void) {}
+void ACFGetClassFactory(void) {}
+void ACFCanUnloadNow(void) {}
+C
+cc -arch x86_64 -arch arm64 -dynamiclib -o "$work/full.dylib" "$work/full.c" 2>"$work/cc.log" \
+    || { fail "the fixture binary compiles: $(tail -2 "$work/cc.log")"
+         printf '\nsign-aax  %d checks, %d failures\n' "$checks" "$failures"; exit 1; }
+
+make_bundle() { # make_bundle <bundle>: the shape tools/aax_validate.py accepts
+    mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
+    cp "$work/full.dylib" "$1/Contents/MacOS/VoxAtl"
     cat > "$1/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.voxatl.sign-aax-test</string>
 <key>CFBundleExecutable</key><string>VoxAtl</string>
+<key>CFBundleIconFile</key><string>VoxAtl</string>
 <key>CFBundlePackageType</key><string>AAXC</string>
 </dict></plist>
 PLIST
+    printf 'icns, said the fixture\n' > "$1/Contents/Resources/VoxAtl.icns"
 }
-make_bundle "$work/plain.aaxplugin"      # unsigned
+mkdir -p "$work/good"
+make_bundle "$work/good/VoxAtl.aaxplugin"   # the bundle a signature is made for
+mkdir -p "$work/good/JuceLibraryCode/Release"
+printf 'JucePlugin_AAXCategory=8192;\n' > "$work/good/JuceLibraryCode/Release/Defs.txt"
 make_bundle "$work/adhoc.aaxplugin"      # signed the way the build signs
 make_bundle "$work/unsigned.aaxplugin"   # no signature at all
 mkdir -p "$work/not-ours.aaxplugin/Contents"   # the right name, no binary
 codesign --force --sign - "$work/adhoc.aaxplugin" >/dev/null 2>&1
+# Two more shapes for the strict gate: one the validator rejects (no icon), and
+# one with no defines anywhere above it, so its category cannot be asked.
+mkdir -p "$work/bad" "$work/nodefs"
+cp -R "$work/good/VoxAtl.aaxplugin" "$work/bad/VoxAtl.aaxplugin"
+rm -f "$work/bad/VoxAtl.aaxplugin/Contents/Resources/VoxAtl.icns"
+cp -R "$work/good/VoxAtl.aaxplugin" "$work/nodefs/VoxAtl.aaxplugin"
 
 export PACE_ACCOUNT=stub-account
 export PACE_PASSWORD=stub-password
@@ -120,7 +154,11 @@ export PACE_WCGUID=stub-guid
 export PACE_SIGNID="Developer ID Application: Stub (ABCDE12345)"
 export WRAPTOOL="$work/wraptool"
 export STUB_CALLS="$calls"
-plain="$work/plain.aaxplugin"
+plain="$work/good/VoxAtl.aaxplugin"
+# TMPDIR can end in a slash, and the script prints the record path resolved.
+plain_abs="$(cd "$(dirname "$plain")" && pwd)/$(basename "$plain")"
+# What the bundle holds before anything signs it: the record must not change it.
+plain_before="$(tree_hash "$plain")"
 
 run() { # run <label> <expected exit> <bundle-or-option> [environment…]
     local label="$1" want="$2" target="$3"
@@ -195,7 +233,8 @@ PATH="$work/codesign-ok:$PATH" bash "$subject" "$plain" > "$work/out" 2>&1; rc=$
 expect "a signature codesign names exits 0" 0 "$rc"
 contains "the authority is printed" "Developer ID Application: Stub (ABCDE12345)"
 contains "the bundle is named as signed" "signed  $plain"
-contains "the record is pointed at" "record  $plain.signed.txt"
+contains "the record is pointed at" "record  $plain_abs.signed.txt"
+expect "signing and its record leave the bundle's own contents alone" "$plain_before" "$(tree_hash "$plain")"
 contains_calls "the call carries the account" "--account stub-account"
 contains_calls "the call carries the wrap configuration" "--wcguid stub-guid"
 contains_calls "the call carries the identity to sign with" "--signid Developer ID Application: Stub (ABCDE12345)"
@@ -206,21 +245,39 @@ else
     fail "wraptool's own verify is asked about the same bundle"
 fi
 
+# ---- the strict gate the run ends with --------------------------------------
+# The build's check passes --allow-adhoc because the build leaves an ad-hoc
+# signature; this run replaced it, so the wrapped bundle is asked without the
+# flag. One the validator rejects is not reported as signed, whatever wraptool
+# said; one whose category it cannot ask still signs, and says what was not read.
+bad="$work/bad/VoxAtl.aaxplugin"
+PATH="$work/codesign-ok:$PATH" bash "$subject" "$bad" > "$work/out" 2>&1; rc=$?
+expect "a wrapped bundle the strict gate rejects exits 1" 1 "$rc"
+contains "the validator's own line is shown" \
+    "FAIL  CFBundleIconFile is VoxAtl but Contents/Resources/VoxAtl.icns is missing"
+contains "the strict gate is named" "does not pass tools/aax_validate.py"
+absent "a rejected bundle is not reported as signed" "signed  $bad"
+if [ -e "$bad.signed.txt" ]; then fail "a rejected bundle writes no record"; else ok "a rejected bundle writes no record"; fi
+
+nodefs="$work/nodefs/VoxAtl.aaxplugin"
+PATH="$work/codesign-ok:$PATH" bash "$subject" "$nodefs" > "$work/out" 2>&1; rc=$?
+expect "a wrapped bundle whose category cannot be asked exits 0" 0 "$rc"
+contains "the unasked value is named" "the category was not checked: this run does not count as a pass"
+contains "the signature is not overclaimed" \
+    "the signature is the one Pro Tools loads; the rest of the gate could not be asked"
+
 # ---- the record a signed bundle leaves beside it ---------------------------
 # The next VoxAtl_AAX build replaces the PACE signature without a word, so what
 # was signed has to be readable afterwards: which bundle, by which identity, for
-# which wrap configuration, at what time.
-. "$root/tools/tree_hash.sh"
+# which wrap configuration, at what time. It sits beside the bundle and never in
+# it, because a file inside a signed bundle is a change to what PACE signed.
 record="$plain.signed.txt"
 if [ -f "$record" ]; then ok "a signed bundle leaves a record beside it"
 else fail "a signed bundle leaves a record beside it ($record is missing)"; fi
-case "$record" in
-    "$plain"/*) fail "the record is outside the bundle, so it cannot change what was signed" ;;
-    *) ok "the record is outside the bundle, so it cannot change what was signed" ;;
-esac
-# the script resolves the path it records, so $work's doubled slash goes away
-plain_abs="$(cd "$(dirname "$plain")" && pwd)/$(basename "$plain")"
-record_has "the record names the bundle it sits beside" "bundle          $plain_abs"
+if find "$plain" -name '*signed*' | grep -q .
+    then fail "the record is written beside the bundle, never inside it"
+    else ok "the record is written beside the bundle, never inside it"
+fi
 record_has "the record holds the hash of the signed bundle" "sha256          $(tree_hash "$plain")"
 record_has "the record names the signature wraptool was given" "signature       Developer ID Application: Stub (ABCDE12345)"
 record_has "the record names the wrap configuration" "wrap guid       stub-guid"
@@ -231,6 +288,16 @@ if grep -Eq '^signed          [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]
 else
     fail "the record carries the time in UTC (got: $(grep '^signed ' "$record" 2>/dev/null))"
 fi
+
+# A bundle path as tab completion writes it ends in a slash. The record still has
+# to land beside the bundle, and the bundle has to be the one that was signed.
+rm -f "$record"
+PATH="$work/codesign-ok:$PATH" bash "$subject" "$plain/" > "$work/out" 2>&1; rc=$?
+expect "a bundle path with a trailing slash still signs" 0 "$rc"
+if [ -f "$record" ]; then ok "the trailing-slash run leaves the record beside the bundle"
+else fail "the trailing-slash run leaves the record beside the bundle"; fi
+expect "the trailing-slash run leaves the bundle itself alone" "$plain_before" "$(tree_hash "$plain")"
+
 # The hash is what a later build cannot fake: a rebuilt bundle does not match it.
 printf 'later\n' >> "$plain/Contents/MacOS/VoxAtl"
 if [ "$(tree_hash "$plain")" = "$(sed -n 's/^sha256          //p' "$record")" ]; then

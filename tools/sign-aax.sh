@@ -18,16 +18,19 @@
 #   WRAPTOOL         wraptool itself, if it is not where PACE's tools put it
 #   WRAPTOOL_FLAGS   optional extra arguments, e.g. "--dsig1-compat off"
 #
-# The bundle is signed in place and then checked twice: by wraptool's own verify,
-# and by codesign, which has to name the Developer ID the signature asked for —
-# the ad-hoc one the build made is not a signature Pro Tools loads. Anything
-# missing ends the run before wraptool starts; a signature that does not arrive
-# ends it after, with a line saying which of the two did not happen. Nothing here
-# reports a signature it did not see.
+# The bundle is signed in place and then checked three times: by wraptool's own
+# verify; by codesign, which has to name the Developer ID the signature asked
+# for; and by tools/aax_validate.py without --allow-adhoc, so the wrapped bundle
+# is held to the same gate the build runs with that flag. Anything missing ends
+# the run before wraptool starts; a signature that does not arrive, or a bundle
+# the strict gate rejects, ends it after with a line saying which did not happen.
+# Nothing here reports a signature it did not see.
 #
 # What was signed is written beside the bundle as <bundle>.signed.txt: the
-# bundle's own hash, the identity wraptool was given, the wrap configuration and
-# the time. The next VoxAtl_AAX build replaces the bundle, and with it this PACE
+# bundle's own hash, the identity wraptool was given, the wrap configuration, the
+# time and the script that wrote it. It is written beside the bundle and never
+# inside it, because a file added to a signed bundle is a change to what PACE
+# signed. The next VoxAtl_AAX build replaces the bundle, and with it this PACE
 # signature, without saying so; the record is what a release can show, and its
 # hash is what says whether the bundle beside it is still the one that was signed.
 #
@@ -58,6 +61,12 @@ failed() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 [ -d "$bundle" ] || refuse "no AAX bundle at $bundle: build it with -DVOXATL_BUILD_AAX=ON (Pro Tools (AAX), native/README.md)"
 [ -f "$bundle/Contents/MacOS/VoxAtl" ] \
     || refuse "$bundle is not the bundle this build makes: no Contents/MacOS/VoxAtl inside"
+# The last check this run makes is tools/aax_validate.py's, so a machine that
+# cannot run it would sign a bundle and only then find out the gate never ran.
+command -v python3 >/dev/null 2>&1 \
+    || refuse "python3 is not on PATH, and tools/aax_validate.py is the strict gate this run ends with"
+[ -f "$root/tools/aax_validate.py" ] \
+    || refuse "tools/aax_validate.py is missing, and it is the strict gate this run ends with"
 
 # PACE's tools install wraptool under a version-named folder, so the path is
 # looked for as well as PATH, and WRAPTOOL overrides both.
@@ -106,36 +115,57 @@ authority="$(printf '%s\n' "$details" | sed -n 's/^Authority=//p' | head -1)"
 [ -n "$authority" ] \
     || failed "wraptool verify accepted $bundle, but codesign names no signing authority for it: this run does not call that signed"
 
+# Pro Tools reads the signature last, and the bundle that just got one is asked
+# the same question the build asks — without --allow-adhoc, because the ad-hoc
+# signature that flag excuses is the one this run replaced. Exit 2 is not a
+# failure: it is a value the validator could not ask (a bundle copied out of its
+# build tree has no defines to read the category from), and it is said here
+# rather than counted as a pass.
+strict_status=0
+strict_out="$(python3 "$root/tools/aax_validate.py" "$bundle" 2>&1)" || strict_status=$?
+case "$strict_status" in
+    0)
+        printf '  %s\n' "$(printf '%s\n' "$strict_out" | tail -1)" ;;
+    2)
+        printf '  %s\n' "$(printf '%s\n' "$strict_out" | grep 'does not count as a pass' | tail -1 || true)"
+        printf '  the signature is the one Pro Tools loads; the rest of the gate could not be asked\n' ;;
+    *)
+        printf '%s\n' "$strict_out" | grep '^FAIL' | sed 's/^/  /' || true
+        failed "the wrapped bundle does not pass tools/aax_validate.py, so Pro Tools would not load it whatever the signature says" ;;
+esac
+
 # ---- the record ------------------------------------------------------------
 # The signature is in the bundle and nowhere else, and the next VoxAtl_AAX build
 # puts the ad-hoc one back without a word. So what was signed is written beside
 # it, in the shape the build records use: the bundle's hash as it stands now, the
-# identity wraptool was given, the wrap configuration by GUID, and the time. The
-# hash is the part that stays useful — a bundle that has been rebuilt hashes to
-# something else, so a record beside it either names the signature it carries or
-# does not match it.
+# identity wraptool was given, the wrap configuration by GUID, the time and the
+# script that wrote it. The hash is the part that stays useful — a bundle that has
+# been rebuilt hashes to something else, so a record beside it either names the
+# signature it carries or does not match it.
 . "$root/tools/tree_hash.sh"
-bundle_path="$(cd "$(dirname "$bundle")" && pwd)/$(basename "$bundle")"
-record="${bundle}.signed.txt"
-bundle_hash="$(tree_hash "$bundle_path")"
+# Resolved from the bundle's directory and name rather than from the argument: a
+# path that ends in a slash would otherwise make the record "<bundle>/.signed.txt",
+# a file added to the bundle PACE just signed.
+bundle_dir="$(cd "$(dirname "$bundle")" && pwd)"
+bundle_name="$(basename "$bundle")"
+record="$bundle_dir/$bundle_name.signed.txt"
+bundle_hash="$(tree_hash "$bundle_dir/$bundle_name")"
 signed_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 signer_tool="$(shasum -a 256 "$root/tools/sign-aax.sh" | cut -c1-12)"
 tmp="${record}.tmp.$$"
 {
-    printf '%s, signed for Pro Tools\n\n' "$(basename "$bundle")"
-    printf 'bundle          %s\n' "$bundle_path"
+    printf '%s, signed for Pro Tools\n\n' "$bundle_name"
     printf 'sha256          %s\n' "$bundle_hash"
     printf 'signature       %s\n' "$authority"
     printf 'wrap guid       %s\n' "$PACE_WCGUID"
     printf 'signed          %s\n' "$signed_at"
     printf 'signed by       tools/sign-aax.sh %s\n' "$signer_tool"
-    printf '\n# The next VoxAtl_AAX build replaces this bundle, and with it the signature\n'
-    printf '# above. A bundle that no longer hashes to the sha256 on this line is not\n'
-    printf '# the bundle this record was written for.\n'
-} > "$tmp" 2>/dev/null \
-    || failed "the bundle is signed, but its record could not be written at $record: without it nothing says which bundle carries this signature"
-mv "$tmp" "$record" 2>/dev/null \
-    || failed "the bundle is signed, but its record could not be put in place at $record"
+    printf '\n# a bundle that no longer hashes to this sha256 is not the one this\n'
+    printf '# record was written for.\n'
+} > "$tmp" 2>/dev/null && mv "$tmp" "$record" 2>/dev/null || {
+    rm -f "$tmp"
+    failed "the bundle is signed, but its record could not be written at $record: without it nothing says which bundle carries this signature"
+}
 
 printf '\nsigned  %s\n' "$bundle"
 printf '        %s\n' "$authority"
