@@ -18,11 +18,11 @@
 # payload whose bundles are gone fails instead of passing as one that carries
 # nothing extra, that the 10.11 payload is optional only when its line is absent
 # too, and that a machine with no checkout may skip the stage hash and the tool
-# fingerprints and
-# nothing else. A checkout that has lost tools/tree_hash.sh is still a checkout:
-# its budget stays zero, so the stage gate fails the run instead of passing as a
-# skip. An image built with --no-checks is said once and stops, rather than
-# failing every field of a record it does not carry.
+# fingerprints and nothing else. A checkout that has lost tools/tree_hash.sh is
+# still a checkout: its budget stays zero, so the stage gate fails the run instead
+# of passing as a skip. An image built with --no-checks is said once and stops,
+# and so is one carrying no record at all: neither is a volume of fields to fail
+# one by one.
 #
 # Two facts belong to the packaging run rather than to the verifier, and are read
 # from the script instead of run: that build-dmg.sh asks dist/plugins the payload
@@ -527,7 +527,20 @@ else
     problems=$((problems + 1))
 fi
 
-# 20. the packaging run asks dist/plugins the payload rule. The rule's decisions
+# 20. an image carrying no record at all: neither CHECKS.txt nor the --no-checks
+#     marker, which is what a volume made before that marker existed looks like.
+#     The answer is case 19's — one line and a stop — rather than a FAIL for every
+#     field of a file that was never there.
+begin no-record
+volume
+finish
+expect_rc 1
+want "error: the image carries no CHECKS.txt: nothing recorded what it should pass, so there is nothing to verify it against"
+want_not "sed:"
+want_not "FAIL"
+want_not "verify  "
+
+# 21. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
 #     cannot see is whether the run still calls it on the folder that becomes the
 #     image. Reaching the refusal in a real run costs the whole build, so the call
@@ -543,7 +556,7 @@ else
     problems=$((problems + 1))
 fi
 
-# 21. the image step discards the previous image and its checksum first. What
+# 22. the image step discards the previous image and its checksum first. What
 #     discard_image does is tools/publish_hash_test.sh's subject; this is the line
 #     that puts it in front of a new image, because a step nothing calls would
 #     prove only that rm works.

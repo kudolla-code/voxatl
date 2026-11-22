@@ -247,13 +247,19 @@ missing_in() {
 # Gatekeeper checks alike, so a bundle cannot be verified by one and forgotten by
 # another.
 record="$vol/CHECKS.txt"
-# An image built with --no-checks carries CHECKS-NOT-RUN.txt in place of a record,
-# and every expectation below is read out of that file. There is nothing to hold
-# this image to, so it is said once and the run stops: reading a record that is not
-# there turned one answer — this image was never checked — into a FAIL for a
-# missing CHECKS.txt, a sed error, and a failure for every field of the file.
-if [ ! -e "$record" ] && [ -e "$vol/CHECKS-NOT-RUN.txt" ]; then
-    printf 'error: the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt: it was built with --no-checks, so there is nothing to verify it against\n' >&2
+# Every expectation below is read out of the record, so an image without one has
+# nothing to be held to and is said once rather than checked field by field:
+# reading a record that is not there turned one answer — this image was never
+# checked — into a FAIL for a missing CHECKS.txt, a sed error, and a failure for
+# every field of the file. An image built with --no-checks carries
+# CHECKS-NOT-RUN.txt in place of a record, and one built by an older run carries
+# neither, so both shapes are named for what they are.
+if [ ! -e "$record" ]; then
+    if [ -e "$vol/CHECKS-NOT-RUN.txt" ]; then
+        printf 'error: the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt: it was built with --no-checks, so there is nothing to verify it against\n' >&2
+    else
+        printf 'error: the image carries no CHECKS.txt: nothing recorded what it should pass, so there is nothing to verify it against\n' >&2
+    fi
     exit 1
 fi
 signed_paths=("$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3")
@@ -396,7 +402,7 @@ payload() { # payload <folder> <how the record's line starts>
     # The dot is made literal, so 10.11 selects its own line and not 10x11.
     pattern="${start//\./\\.}"
     line="$(sed -n "s/^  $pattern macOS \([0-9.]*\)+, \(.*\), both bundles$/\1 \2/p" \
-            "$record" | head -1)"
+            "$record" 2>/dev/null | head -1)"
     if [ -z "$line" ]; then
         fail "the record states no '$start macOS X+, Y, both bundles' line"
         return 0
@@ -426,7 +432,7 @@ if [ -f "$editor" ] && [ -r "$editor" ]; then
     else
         fail "Editor-SHA.txt is not a 64-character hex hash (${#sha} characters)"
     fi
-    prefix="$(sed -n 's/.*(\([0-9a-f]\{12\}\)\.\.\.).*/\1/p' "$record" | head -1)"
+    prefix="$(sed -n 's/.*(\([0-9a-f]\{12\}\)\.\.\.).*/\1/p' "$record" 2>/dev/null | head -1)"
     if [ -z "$prefix" ]; then
         fail "the record names no editor hash to compare with"
     else
