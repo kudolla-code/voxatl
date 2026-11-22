@@ -292,6 +292,15 @@ publish_hash() {
     say "  $stamp_note"
 }
 
+# The image and the checksum beside it describe each other, so they go together
+# before a new image is written. A run that writes the image and then stops — a
+# signature that does not verify, an install that fails, an interrupt — would
+# otherwise leave the previous hash beside this run's bytes, and
+# `shasum -a 256 -c` would call a sound image a mismatch.
+discard_image() {
+    rm -f "$dmg" "$dmg.sha256"
+}
+
 sign() {  # sign <bundle-or-image>
     if [ "$identity" = "-" ]; then
         codesign --force --sign - "$1"
@@ -322,17 +331,30 @@ strays_in() {
         | sed 's|^\./||' | grep -vxF "${args[@]}" | LC_ALL=C sort || true )
 }
 
+# missing_in <root> <expected path, relative to root>...
+# The expected paths that are not there, in the order given, comma-separated.
+# strays_in finds what should not be there; it cannot speak for something that
+# should be and is not, and a payload that is empty or half-staged would otherwise
+# pass as one that carries nothing else. tools/verify-image.sh asks its volume the
+# same question, and tools/bundle_rule_test.sh holds the two copies to one answer.
+missing_in() {
+    local root="$1" expected missing=""
+    shift
+    for expected in "$@"; do
+        [ -e "$root/$expected" ] || missing="${missing}${missing:+, }$expected"
+    done
+    printf '%s' "$missing"
+}
+
 # bundles_only <root> <what it is> <allowed bundle path, relative to root>...
 bundles_only() {
-    local root="$1" what="$2" strays missing="" allowed
+    local root="$1" what="$2" strays missing
     shift 2
     # The rule finds bundles that should not be there; it cannot speak for one
     # that should be and is not. Called with the payload's own list, a tree that
     # is empty or half-staged would otherwise pass as a tree that carries nothing
     # else, which is the one shape of tree this gate must not call a pass.
-    for allowed in "$@"; do
-        [ -e "$root/$allowed" ] || missing="${missing}${missing:+, }$allowed"
-    done
+    missing="$(missing_in "$root" "$@")"
     [ -z "$missing" ] \
         || die "$what is missing $missing: nothing was there to check, so nothing was checked"
     strays="$(strays_in "$root" "$@")"
@@ -1457,7 +1479,7 @@ codesign --verify --deep --strict --verbose=1 "$app" \
     || die "the app does not verify after its build record was written"
 say "the app now carries BUILD-RECORD.txt (About page: about.html)"
 
-rm -f "$dmg"
+discard_image
 hdiutil create -volname VoxAtl -srcfolder dist/stage -ov -format UDZO "$dmg" >/dev/null
 
 if [ "$identity" != "-" ]; then

@@ -49,6 +49,10 @@
 # when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
+# An image built with --no-checks carries CHECKS-NOT-RUN.txt in place of a record.
+# There is nothing to hold it to, so that is reported once and the run stops, rather
+# than failing a check for every field of a record that is not there.
+#
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
 set -euo pipefail
 
@@ -205,11 +209,37 @@ team() {
 
 # ---- what the image carries -------------------------------------------------
 
+# missing_in <root> <expected path, relative to root>...
+# The expected paths that are not there, in the order given, comma-separated.
+# The packaging run asks its stage this before it writes an image, and the image is
+# asked it here: a payload that is empty or half-staged has nothing for the checks
+# below to verify, and verifying what is left of one is not a pass. The same rule as
+# tools/build-dmg.sh, kept here rather than shared, because an image can be checked
+# on a Mac with no checkout at all; tools/bundle_rule_test.sh holds the two copies
+# to the same answer on the same trees.
+missing_in() {
+    local root="$1" expected missing=""
+    shift
+    for expected in "$@"; do
+        [ -e "$root/$expected" ] || missing="${missing}${missing:+, }$expected"
+    done
+    printf '%s' "$missing"
+}
+
 # The app, the AU and the VST3, plus the Intel pair in Plug-Ins-10.11 when that
 # payload is there: one list, walked by the presence, signature, team and
 # Gatekeeper checks alike, so a bundle cannot be verified by one and forgotten by
 # another.
 record="$vol/CHECKS.txt"
+# An image built with --no-checks carries CHECKS-NOT-RUN.txt in place of a record,
+# and every expectation below is read out of that file. There is nothing to hold
+# this image to, so it is said once and the run stops: reading a record that is not
+# there turned one answer — this image was never checked — into a FAIL for a
+# missing CHECKS.txt, a sed error, and a failure for every field of the file.
+if [ ! -e "$record" ] && [ -e "$vol/CHECKS-NOT-RUN.txt" ]; then
+    printf 'error: the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt: it was built with --no-checks, so there is nothing to verify it against\n' >&2
+    exit 1
+fi
 signed_paths=("$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3")
 if [ -d "$vol/Plug-Ins-10.11" ]; then
     # the pair by name rather than whatever the folder holds, so an empty folder is
@@ -219,9 +249,20 @@ fi
 
 present "$record" "CHECKS.txt"
 present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
-for path in "${signed_paths[@]}"; do
-    present "$path" "${path#"$vol"/}"
-done
+present "$vol/VoxAtl.app" "VoxAtl.app"
+# The app is one path; the payload is the bundles, and it gets the packaging run's
+# own rule rather than a per-bundle copy of it: one line either way, so an image
+# missing a bundle does not also fail a signature and a header check on a bundle
+# that is not there, and the line names what is missing the way the run that wrote
+# the image would have.
+payload_allowed=()
+for path in "${signed_paths[@]:1}"; do payload_allowed+=("${path#"$vol"/}"); done
+payload_missing="$(missing_in "$vol" "${payload_allowed[@]}")"
+if [ -z "$payload_missing" ]; then
+    ok "the image payload carries every bundle it names"
+else
+    fail "the image payload is missing $payload_missing: nothing was there to check, so nothing was checked"
+fi
 
 # ---- signatures -------------------------------------------------------------
 

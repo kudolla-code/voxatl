@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Proves the bundle rule the packaging gates carry — strays_in in
-# tools/build-dmg.sh and its deliberate copy in tools/verify-image.sh — on
-# synthetic trees rather than through a disk image: what it calls a stray beside
-# the AU, at a volume root, nested inside the app, under a name it already
-# allows, and at the two ends of its extension list.
+# Proves the two rules the packaging gates carry in two copies — strays_in, which
+# says what should not be in a payload, and missing_in, which says what should be
+# and is not — on synthetic trees rather than through a disk image: what it calls a
+# stray beside the AU, at a volume root, nested inside the app, under a name it
+# already allows, and at the two ends of its extension list, and which bundles a
+# whole, half-staged and empty payload is missing.
 #
-# The rule exists twice because an image can be checked on a Mac with no
-# checkout. That is only safe while the two copies are the same function, so the
-# first check is that they are identical text, and every tree is then run through
-# both and must produce the same list.
+# Each rule exists twice — in tools/build-dmg.sh and in tools/verify-image.sh —
+# because an image can be checked on a Mac with no checkout. That is only safe while
+# the two copies are the same function, so the first check for each is that they are
+# identical text, and every tree is then run through both and must produce the same
+# answer.
 #
-# What it proves is the rule's decisions, not the gates' plumbing: an image, a
+# What it proves is the rules' decisions, not the gates' plumbing: an image, a
 # signed bundle and a mounted volume are tools/packaging_gates_test.sh's job.
 #
 # Usage: bash tools/bundle_rule_test.sh        (exit 0 = every check passed)
@@ -32,26 +34,36 @@ expect() { # expect <what> <expected> <actual>
 }
 
 # ---- the two copies are one rule -------------------------------------------
-# Only the function is compared: each file's comment above it explains why that
+# Only the functions are compared: each file's comment above them explains why that
 # copy exists, and differs on purpose.
-extract() { awk '/^strays_in\(\) \{/ { inside = 1 } inside { print } inside && /^\}$/ { exit }' "$1"; }
-extract "$root/tools/build-dmg.sh" > "$work/build.fn"
-extract "$root/tools/verify-image.sh" > "$work/verify.fn"
-for copy in build verify; do
-    if [ -s "$work/$copy.fn" ]; then ok "the $copy copy of strays_in was found"
-    else fail "the $copy copy of strays_in was found (no \"strays_in() {\" function)"; fi
+extract() { # extract <file> <function>: a definition whose body is indented
+    awk -v start="$2() {" '
+        index($0, start) == 1 { inside = 1 }
+        inside { print }
+        inside && /^\}$/ { exit }' "$1"
+}
+for rule in strays_in missing_in; do
+    extract "$root/tools/build-dmg.sh" "$rule" > "$work/build-$rule.fn"
+    extract "$root/tools/verify-image.sh" "$rule" > "$work/verify-$rule.fn"
+    for copy in build verify; do
+        if [ -s "$work/$copy-$rule.fn" ]; then ok "the $copy copy of $rule was found"
+        else fail "the $copy copy of $rule was found (no \"$rule() {\" function)"; fi
+    done
+    if diff -u "$work/build-$rule.fn" "$work/verify-$rule.fn" > "$work/$rule.diff" 2>&1; then
+        ok "the two copies of $rule are identical"
+    else
+        fail "the two copies of $rule are identical"; sed -n '1,12p' "$work/$rule.diff"
+    fi
 done
-if diff -u "$work/build.fn" "$work/verify.fn" > "$work/rule.diff" 2>&1; then
-    ok "the two copies of strays_in are identical"
-else
-    fail "the two copies of strays_in are identical"; sed -n '1,12p' "$work/rule.diff"
-fi
 
-# Source both: the build copy under its own name, so every tree below can be
-# put to each of them and the answers compared.
-. "$work/verify.fn"
-sed 's/^strays_in() {/strays_in_build() {/' "$work/build.fn" > "$work/build-copy.fn"
-. "$work/build-copy.fn"
+# Source all four: the verifier's copies under their own names, the packaging run's
+# under names of their own, so every tree below can be put to each of them and the
+# answers compared.
+for rule in strays_in missing_in; do
+    . "$work/verify-$rule.fn"
+    sed "s/^$rule() {/${rule}_build() {/" "$work/build-$rule.fn" > "$work/build-copy-$rule.fn"
+    . "$work/build-copy-$rule.fn"
+done
 
 allowed=("Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3")
 
@@ -125,6 +137,37 @@ d="$(tree same-name-bundle)"
 mkdir -p "$d/Plug-Ins/VoxAtl.component.copy/Contents"
 rule "a folder whose name begins with an allowed bundle's" "$d" ""
 
+# ---- what a payload must carry ---------------------------------------------
+# missing_in is the other half of the payload rule: strays_in says what should not
+# be there, and this says what should be and is not. Both gates call it with the
+# same list, so the same half-staged payload has to produce the same answer in each
+# — the packaging run stopping before it writes an image, the verifier failing an
+# image that is missing a bundle it names — rather than one of them passing a tree
+# that is empty and calling it clean.
+presence() { # presence <name> <tree> <expected missing, comma-separated>
+    local name="$1" dir="$2" want="$3" got_verify got_build
+    got_verify="$(missing_in "$dir" "${allowed[@]}")"
+    got_build="$(missing_in_build "$dir" "${allowed[@]}")"
+    expect "$name (verify-image.sh's copy)" "$want" "$got_verify"
+    expect "$name (build-dmg.sh's copy)" "$want" "$got_build"
+    if [ "$got_verify" = "$got_build" ]; then
+        ok "$name: both copies agree"
+    else
+        fail "$name: both copies agree (build said '$got_build', verify said '$got_verify')"
+    fi
+}
+
+d="$(tree presence-whole)"
+presence "a payload holding both bundles" "$d" ""
+
+d="$(tree presence-half)"
+rm -rf "$d/Plug-Ins/VoxAtl.vst3"
+presence "a half-staged payload" "$d" "Plug-Ins/VoxAtl.vst3"
+
+d="$(tree presence-empty)"
+rm -rf "$d/Plug-Ins/VoxAtl.component" "$d/Plug-Ins/VoxAtl.vst3"
+presence "an empty payload" "$d" "Plug-Ins/VoxAtl.component, Plug-Ins/VoxAtl.vst3"
+
 # ---- the gate the rule sits inside ------------------------------------------
 # strays_in says what is there that should not be. bundles_only is what the
 # packaging run calls, and a tree that is empty or half-staged has no strays to
@@ -154,9 +197,10 @@ PY
 }
 {
     extract_fn "$root/tools/build-dmg.sh" die
+    extract_fn "$root/tools/build-dmg.sh" missing_in
     extract_fn "$root/tools/build-dmg.sh" bundles_only
 } > "$work/gate.fn"
-for fn in die bundles_only; do
+for fn in die missing_in bundles_only; do
     if grep -q "^$fn()" "$work/gate.fn"; then ok "the gate's $fn was found"
     else fail "the gate's $fn was found"; fi
 done
