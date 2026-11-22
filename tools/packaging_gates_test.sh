@@ -1,31 +1,33 @@
 #!/bin/bash
-# Prove the packaging gates refuse what they say they refuse, on a machine with no
-# certificate.
+# Prove the verifier decides what it says it decides, on fixture images and a
+# machine with no certificate.
 #
 #   bash tools/packaging_gates_test.sh
 #
-# Each case gets its own copy of a small disk image built from the real bundles
+# Each image case gets its own copy of a small disk image built from the real bundles
 # this tree produced, and a record in the shape the verifier reads, with stubs for
 # codesign, spctl and xcrun first on PATH. The stubs answer the questions the
-# verifier asks —
-# codesign --verify, codesign -dv (the TeamIdentifier and the leaf Authority),
-# spctl --status, spctl --assess and xcrun stapler validate — from the case's
-# environment, so every branch can be reached deliberately.
+# verifier asks — codesign --verify, codesign -dv (the TeamIdentifier and the leaf
+# Authority), spctl --status, spctl --assess and xcrun stapler validate — from the
+# case's environment, so every branch can be reached deliberately.
 #
 # What that proves is the script's own reasoning: which team it compares, what it
 # does with an image that reports no TeamIdentifier, that Gatekeeper's switch
 # changes a verdict into a skip, that a rejection is a failure with its source
-# quoted, that a bundle or bundle-named file the checks never saw is caught, and
-# that the 10.11 payload is optional only when its line is absent too.
+# quoted, that a bundle or bundle-named file the checks never saw is caught, that
+# the 10.11 payload is optional only when its line is absent too, and that a
+# machine with no checkout may skip the stage hash and the tool fingerprints and
+# nothing else. A checkout that has lost tools/tree_hash.sh is still a checkout:
+# its budget stays zero, so the stage gate fails the run instead of passing as a
+# skip. An image built with --no-checks is said once and stops, rather than
+# failing every field of a record it does not carry.
 #
-# Then the refusals that were only ever shown by hand: an AAX bundle planted in the
-# image, an installer whose bytes are not the ones the record fingerprints, a
-# packaging/stage that has moved since the record was written (run from a copy of
-# the checkout with one file edited), and a machine with no checkout at all — where
-# the stage hash and the tool fingerprints have to be skips, not failures. The last
-# case runs the real tools/build-dmg.sh with an AAX left in dist/plugins and takes
-# its exact refusal, so that gate is exercised by the script that owns it rather
-# than by a copy of its rule.
+# Two facts belong to the packaging run rather than to the verifier, and are read
+# from the script instead of run: that build-dmg.sh asks dist/plugins the payload
+# rule, and that discard_image runs before a new image is written. The rules'
+# decisions and wording are tools/bundle_rule_test.sh's, and the pair's behaviour
+# is tools/publish_hash_test.sh's; what neither can see is whether the run still
+# calls them.
 #
 # What it does not prove is anything about Apple's tools: no certificate is used,
 # no image is notarised, and codesign and spctl never see these files. A run here
@@ -34,9 +36,8 @@
 # spctl to a real image.
 #
 # Needs a tree that has built the AU and VST3 (dist/plugins, or the Release
-# artefacts under native/build), and for the build-dmg case a warm native/build:
-# that refusal comes after the build, as it does for a person. Nothing is
-# installed; the last case plants a bundle in dist/plugins and removes it again.
+# artefacts under native/build). Nothing is installed and nothing outside the
+# work directory is written.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -74,8 +75,6 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-vtest.XXXXXX")"
 # directory that holds it is removed — including on an interrupt
 _tidy() {
     hdiutil detach "${mnt:-}" -force >/dev/null 2>&1 || true
-    # a planted AAX belongs to the test, not to the tree
-    [ -d "${root:-}/dist/plugins/VoxAtl.aaxplugin" ] && rm -rf "$root/dist/plugins/VoxAtl.aaxplugin"
     rm -rf "$work"
 }
 trap _tidy EXIT
@@ -391,17 +390,7 @@ finish
 expect_rc 0
 want_not "10.11"
 
-# 12. an AAX bundle in the image: nothing signed for Pro Tools rides along
-begin aax-in-image
-volume
-mkdir -p "$vol/Plug-Ins/VoxAtl.aaxplugin/Contents"
-record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
-cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-finish
-expect_rc 1
-want "FAIL  the image carries Plug-Ins/VoxAtl.aaxplugin, which is not the AU or the VST3"
-
-# 13. an installer changed after the record was written: its bytes are held to the
+# 12. an installer changed after the record was written: its bytes are held to the
 #     fingerprint the record names
 begin tampered-installer
 volume
@@ -413,7 +402,7 @@ finish
 expect_rc 1
 want "FAIL  the image's installer hashes to $tampered_hash; the record names tools/install-plugins.sh@$installer_hash"
 
-# 14. packaging/stage moved since the record was written: run from a copy of the
+# 13. packaging/stage moved since the record was written: run from a copy of the
 #     checkout with one file edited, so the real tree is not touched
 begin stage-mutated
 volume
@@ -431,23 +420,40 @@ finish
 expect_rc 1
 want "FAIL  the record's stage hash is $stage_hash ($stage_entries entries); this checkout's packaging/stage hashes to $moved_hash ($moved_entries entries)"
 
-# 15. no checkout: the verifier can run alone, and the two things it cannot ask
-#     without a tree are skips rather than failures
+# 14. no checkout: the script copied out of its tools directory can still read
+#     an image, and the two things it cannot ask without a tree are skips rather
+#     than failures
 begin no-checkout
 volume
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 printf '  tools/tree_hash.sh                   %s\n' \
     "$(shasum -a 256 tools/tree_hash.sh | cut -c1-12)" >> "$vol/CHECKS.txt"
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-mkdir -p "$case_dir/bare/tools"
-cp tools/verify-image.sh "$case_dir/bare/tools/"
-script="$case_dir/bare/tools/verify-image.sh"
+mkdir -p "$case_dir/bare"
+cp tools/verify-image.sh "$case_dir/bare/"
+script="$case_dir/bare/verify-image.sh"
 finish
 expect_rc 0
 expect_zero_failures
-want "skip  the record's stage hash (this copy of the script has no tools/tree_hash.sh to recompute it with)"
-want "skip  the record's fingerprints for 1 tools (this checkout has no copy of them)"
+want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
+want "skip  the record's fingerprints for 1 tools (there is no copy of them here)"
 want "budget  2 skipped, 2 explained by a run with no checkout beside it"
+
+# 15. a checkout that has lost tools/tree_hash.sh: the tools directory is still
+#     beside the script, so the stage gate it owes cannot drop to a skip and be
+#     explained away with the two a copy outside a checkout is allowed. The
+#     budget is what says so, and the stage hash is not passed unchecked.
+begin checkout-without-tree-hash
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+mkdir -p "$case_dir/tree/tools"
+cp tools/verify-image.sh "$case_dir/tree/tools/"
+script="$case_dir/tree/tools/verify-image.sh"
+finish
+expect_rc 1
+want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
+want "FAIL  the run skipped 1 check, more than the 0 this machine explains (skipped: the record's stage hash): a check that used to run now says skipped"
 
 # 16. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
 #     image explains, and the third is a gate this run could not ask
@@ -460,35 +466,14 @@ record "$vol/CHECKS.txt" "$dev_id" ""
 printf '  tools/tree_hash.sh                   %s\n' \
     "$(shasum -a 256 tools/tree_hash.sh | cut -c1-12)" >> "$vol/CHECKS.txt"
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-mkdir -p "$case_dir/bare/tools"
-cp tools/verify-image.sh "$case_dir/bare/tools/"
-script="$case_dir/bare/tools/verify-image.sh"
+mkdir -p "$case_dir/bare"
+cp tools/verify-image.sh "$case_dir/bare/"
+script="$case_dir/bare/verify-image.sh"
 finish
 expect_rc 1
 want "FAIL  the run skipped 3 checks, more than the 2 this machine explains (skipped: the record's stage hash, the record's fingerprints for 1 tools, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 
-# 17. build-dmg's own refusal of bundles left in dist/plugins, run through the
-#     script rather than through a copy of its rule. Two strays, because the rule
-#     has to name everything it found, not the first thing: the AAX bundle a
-#     release would otherwise ship, and a CLAP bundle this build never makes.
-name=build-dmg-strays
-log="$work/build-dmg-strays.log"
-cases=$((cases + 1))
-printf '\n== %s\n' "$name"
-if [ -e dist/plugins/VoxAtl.aaxplugin ] || [ -e dist/plugins/VoxAtl.clap ]; then
-    printf 'skip  %s (dist/plugins already carries a planted name this test did not add)\n' "$name"
-    skipped=$((skipped + 1))
-else
-    mkdir -p dist/plugins/VoxAtl.aaxplugin/Contents dist/plugins/VoxAtl.clap/Contents
-    rc=0
-    bash tools/build-dmg.sh > "$log" 2>&1 || rc=$?
-    rm -rf dist/plugins/VoxAtl.aaxplugin dist/plugins/VoxAtl.clap
-    printf '  exit %d\n' "$rc"
-    expect_rc 1
-    want "error: dist/plugins carries a bundle that is not the AU or the VST3: VoxAtl.aaxplugin VoxAtl.clap"
-fi
-
-# 18. an AAX in the three places a release could hide one: at the volume root,
+# 17. an AAX in the three places a release could hide one: at the volume root,
 #     beside the AU the installer copies, and nested inside the app, which is a
 #     directory a person opens and a host never scans. The volume walk is the one
 #     rule that has to find all three, whatever folder they sit in.
@@ -505,9 +490,67 @@ want "FAIL  the image carries VoxAtl.aaxplugin, which is not the AU or the VST3"
 want "FAIL  the image carries Plug-Ins/VoxAtl.aaxplugin, which is not the AU or the VST3"
 want "FAIL  the image carries VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin, which is not the AU or the VST3"
 
+# 18. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
+#     place of a record, so every expectation this script holds an image to has
+#     nothing to be read from. That is one line and a stop — not a FAIL for a
+#     missing CHECKS.txt, a sed error from reading fields out of a file that is
+#     not there, and a failure for every field after it.
+begin unchecked-image
+volume
+printf 'checks          NOT RUN: built with --no-checks --allow-unchecked\n' \
+    > "$vol/CHECKS-NOT-RUN.txt"
+finish
+expect_rc 1
+want "error: the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt: it was built with --no-checks, so there is nothing to verify it against"
+want_not "CHECKS.txt is missing or unreadable"
+want_not "sed:"
+want_not "FAIL"
+want_not "verify  "
+said="$(grep -c 'the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt' "$log" || true)"
+if [ "$said" -eq 1 ]; then
+    printf '  ok    one line says it, and nothing follows it\n'
+else
+    printf 'FAIL  %s: %s lines about the missing record, expected 1\n' "$name" "$said"
+    problems=$((problems + 1))
+fi
+
+# 19. the packaging run asks dist/plugins the payload rule. The rule's decisions
+#     and its wording are tools/bundle_rule_test.sh's subject; what that test
+#     cannot see is whether the run still calls it on the folder that becomes the
+#     image. Reaching the refusal in a real run costs the whole build, so the call
+#     is read here instead.
+name=build-dmg-payload-call
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+payload_call='bundles_only dist/plugins dist/plugins "VoxAtl.component" "VoxAtl.vst3"'
+if grep -Fxq -- "$payload_call" tools/build-dmg.sh; then
+    printf '  ok    build-dmg.sh asks dist/plugins the payload rule\n'
+else
+    printf 'FAIL  %s: build-dmg.sh does not carry: %s\n' "$name" "$payload_call"
+    problems=$((problems + 1))
+fi
+
+# 20. the image step discards the previous image and its checksum first. What
+#     discard_image does is tools/publish_hash_test.sh's subject; this is the line
+#     that puts it in front of a new image, because a step nothing calls would
+#     prove only that rm works.
+name=image-discard-first
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+before_create="$(awk '/hdiutil create -volname VoxAtl/ { print previous; exit } { previous = $0 }' \
+    tools/build-dmg.sh)"
+if [ "$before_create" = discard_image ]; then
+    printf '  ok    the image step runs discard_image, then hdiutil create\n'
+else
+    printf 'FAIL  %s: the line before hdiutil create is "%s", not discard_image\n' \
+        "$name" "$before_create"
+    problems=$((problems + 1))
+fi
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'
-printf 'stubbed codesign, spctl and xcrun in the image cases; the build-dmg case ran the real script.\n'
-printf 'this proves the gates'"'"' refusals, not Apple'"'"'s tools.\n'
+printf 'stubbed codesign, spctl and xcrun in the image cases; the two run cases read\n'
+printf 'build-dmg.sh'"'"'s calls instead of running it.\n'
+printf 'this proves the verifier'"'"'s decisions and the run'"'"'s calls, not Apple'"'"'s tools.\n'
 [ "$problems" -eq 0 ]
