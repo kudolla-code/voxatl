@@ -124,6 +124,12 @@ jobs:
           test -s dist/VoxAtl.dmg
           ls -l dist/VoxAtl.dmg
           shasum -a 256 dist/VoxAtl.dmg
+          # The sidecar is a claim about the image beside it, and nothing read
+          # it back: a hash written before the image's last byte would ship
+          # beside these bytes. Read it the way a downloader does, the two
+          # files together in one folder.
+          test -s dist/VoxAtl.dmg.sha256
+          ( cd dist && shasum -a 256 -c VoxAtl.dmg.sha256 )
 
       # The image the run just wrote, read back by the verifier that run ends
       # with, rather than a check that a file is there: every expected value
