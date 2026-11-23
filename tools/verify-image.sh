@@ -371,6 +371,21 @@ done
 
 # ---- what the record claims about the machines it opens on ------------------
 
+# floors_in <binary>: the minimum macOS the Mach-O headers claim, trimmed and
+# deduplicated into the one line the record's payload lines are written in.
+# vtool names the floor "minos" under LC_BUILD_VERSION and "version" under the
+# older LC_VERSION_MIN_MACOSX, which a 10.11 deployment target still writes.
+# That command is printed as `cmd LC_VERSION_MIN_MACOSX`, its name on the next
+# line, so the marker is the line of its own and the `version` after it is the
+# floor rather than the tool that linked the slice. tools/floor_rule_test.sh
+# holds this and tools/aax_validate.py's block parser to one answer on the same
+# binaries, since the two read these headers with different code.
+floors_in() {
+    vtool -show-build "$1" 2>/dev/null \
+        | awk '$1 == "minos" { print $2 } /LC_VERSION_MIN_MACOSX/ { legacy = 1; next } legacy && $1 == "version" { print $2; legacy = 0 }' \
+        | sed -E 's/(\.0)+$//' | LC_ALL=C sort -u | paste -sd' ' -
+}
+
 # headers <bundle> <archs the record claims> <minimum it claims>
 # Only the Mach-O headers are read, and what they must say comes from the record;
 # what they are reported against is the bundle's path in the image.
@@ -389,12 +404,7 @@ headers() {
     else
         fail "$what carries '${archs}', the record says '$want_archs'"
     fi
-    # vtool reads every slice in one call, and names the floor "minos" under
-    # LC_BUILD_VERSION and "version" under the older LC_VERSION_MIN_MACOSX, which
-    # is what a 10.11 deployment target still writes.
-    mins="$(vtool -show-build "$binary" 2>/dev/null \
-            | awk '$1 == "minos" { print $2 } /LC_VERSION_MIN_MACOSX/ { legacy = 1; next } legacy && $1 == "version" { print $2; legacy = 0 }' \
-            | sed -E 's/(\.0)+$//' | LC_ALL=C sort -u | paste -sd' ' - || true)"
+    mins="$(floors_in "$binary" || true)"
     if [ "$mins" = "$want_rule" ]; then
         ok "$what needs macOS $want_min on every slice"
     else

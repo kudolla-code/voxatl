@@ -1089,6 +1089,22 @@ the tool takes the logs only:
   compare equal and fail where it is called. The packaging run executes it before
   it reads the payload, so a divergence fails the run that would have carried it
   into an image.
+- `tools/floor_rule_test.sh`: the minimum-macOS rule, which
+  `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
+  an awk one-liner over `vtool`'s text, and a block parser over the same text.
+  The fixtures are compiled here and put to both, and the two answers have to be
+  the same line; each fixture also has a known answer, because two copies agreeing
+  on a wrong one is not a pass either. A universal binary at 12.0, one link at
+  10.11 — where ld writes the older `LC_VERSION_MIN_MACOSX` for x86_64 and `minos`
+  at 11.0 for arm64, so one file carries both load commands — a single x86_64
+  slice on the older command, a single arm64 slice, and a file with no headers,
+  which both must call nothing. The mixed bundle is asked per slice as well, so
+  the fixture is shown to be two claims rather than one repeated. It is the check
+  the AAX parser's `cmd` bug would have failed: the floor's `version` line follows
+  `cmd LC_VERSION_MIN_MACOSX` rather than carrying that name, and reading it by
+  the first word lost the x86_64 floor while every fixture above 11.0 hid it.
+  `.github/workflows/clean-package.yml` runs it before the build, beside the
+  bundle-rule test that holds the other two copies together.
 - `tools/publish_hash_test.sh`: the checksum `publish_hash` writes beside the
   image, from the function itself rather than from a copy of it. It runs the step
   on a file standing in for the image and requires a `VoxAtl.dmg.sha256` beside it
