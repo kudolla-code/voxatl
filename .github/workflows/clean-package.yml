@@ -133,10 +133,16 @@ jobs:
           set -euo pipefail
           bash tools/build-dmg.sh --no-install | tee "$RUNNER_TEMP/package.log"
 
+      # One `ls -l`, not a test that the file is there and non-empty as well:
+      # the step below counts a passing verdict from the verifier this run
+      # ended with, and that line exists only if verify-image.sh mounted
+      # dist/VoxAtl.dmg and read its payload, so a missing or empty image
+      # fails there whether or not this prints one. What is left here is the
+      # size and time of what was built, in the job's log, for whoever reads
+      # it when a release looks wrong.
       - name: the run made an image
         run: |
           set -euo pipefail
-          test -s dist/VoxAtl.dmg
           ls -l dist/VoxAtl.dmg
 
       # The image the run just wrote, read back by the verifier that run ends
