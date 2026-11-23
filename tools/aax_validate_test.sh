@@ -113,28 +113,16 @@ compile() { # compile <binary> <deployment target> [extra cc arguments…]
         -o "$1" "$work/plugin.c" "${@:3}" \
         2>"$work/cc.log" || { fail "the fixture binary compiles ($1): $(tail -2 "$work/cc.log")"; return 1; }
 }
-# A deployment target below 10.12 is recorded as LC_VERSION_MIN_MACOSX instead of
-# LC_BUILD_VERSION, and arm64 has no such target to link for, so the old load
-# command appears on an x86_64 slice linked at 10.11, joined here to an arm64
-# slice at its own first macOS. The bundle then carries both load commands, which
-# is what the two branches of floors_of are for.
-compile_legacy() { # compile_legacy <binary>
-    cc -arch x86_64 -mmacosx-version-min=10.11 -dynamiclib \
-        -o "$work/legacy-x86_64" "$work/plugin.c" 2>"$work/cc.log" \
-        || { fail "the 10.11 fixture slice compiles: $(tail -2 "$work/cc.log")"; return 1; }
-    cc -arch arm64 -mmacosx-version-min=11.0 -dynamiclib \
-        -o "$work/legacy-arm64" "$work/plugin.c" 2>"$work/cc.log" \
-        || { fail "the arm64 fixture slice compiles: $(tail -2 "$work/cc.log")"; return 1; }
-    lipo -create "$work/legacy-x86_64" "$work/legacy-arm64" -output "$1" 2>"$work/cc.log" \
-        || { fail "the fixture slices lipo together: $(tail -2 "$work/cc.log")"; return 1; }
-}
 # The floor the tree promises, so the fixture is a bundle this build could make;
 # one binary above it is what a cache-raised deployment target leaves behind.
 compile "$work/full.dylib" 12.0 || exit 1
 compile "$work/no-unload.dylib" 12.0 -DNO_UNLOAD || exit 1
 compile "$work/no-identifier.dylib" 12.0 -DNO_IDENTIFIER || exit 1
 compile "$work/newer-floor.dylib" 14.0 || exit 1
-compile_legacy "$work/legacy-floor.dylib" || exit 1
+# A deployment target below 10.12 is recorded as LC_VERSION_MIN_MACOSX rather than
+# LC_BUILD_VERSION, and ld will not put arm64 below its first macOS, so one 10.11
+# link carries both load commands in one bundle.
+compile "$work/legacy-floor.dylib" 10.11 || exit 1
 
 # The template every case copies: the plist, icon and ad-hoc signature the build
 # gives the real bundle, and the defines above it the way JuceLibraryCode sits
@@ -244,10 +232,9 @@ codesign --force --sign - "$bundle" >/dev/null 2>&1
 run "a bundle linked against a newer macOS" 1 --allow-adhoc "$bundle"
 contains "the floor its headers need is named" "FAIL  VoxAtl needs macOS 14.0 on x86_64 arm64, and this tree's deployment target is macOS 12.0"
 
-# The x86_64 slice was linked before 10.12, so its floor is the older load command
-# vtool prints as `version`; the arm64 slice beside it is at 11.0, a `minos`. Both
-# have to be read, and both have to be named: each slice prints its own claim.
-# This is the only case that reaches floors_of's LC_VERSION_MIN_MACOSX branch,
+# The x86_64 slice is on the older load command and the arm64 one is at 11.0, and
+# the failure has to name both floors, so neither branch of floors_of can be
+# skipped. This is the only case that reaches the LC_VERSION_MIN_MACOSX one,
 # whose marker vtool writes on a line beginning `cmd`.
 bundle="$(case_dir legacy-floor)"
 cp "$work/legacy-floor.dylib" "$bundle/Contents/MacOS/VoxAtl"
