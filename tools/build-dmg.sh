@@ -1445,29 +1445,8 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # tools/verify-image.sh reads these hashes back and has to recompute them the same
 # way.
 
-changes_hash() { # changes_hash: this repository's diff against HEAD and its untracked files
-    ( cd "$root" || exit 1
-      { git diff --binary HEAD
-        git ls-files --others --exclude-standard | LC_ALL=C sort | hash_entries
-      } | shasum -a 256 | cut -d' ' -f1 )
-}
-
-record_changes="not a git repository: nothing to diff"
-if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-    record_head="$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null)"
-    if [ -z "$record_head" ]; then
-        record_commit="a repository with no commits yet"
-        record_changes="a repository with no commits: nothing to diff"
-    elif [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then
-        record_commit="$record_head, with changes since that commit"
-        record_changes="sha256 $(changes_hash) over git diff HEAD and untracked files"
-    else
-        record_commit="$record_head"
-        record_changes="none: the tree matches the commit"
-    fi
-else
-    record_commit="not a git repository: no commit to name"
-fi
+record_commit="$(source_state "$root" | sed -n 's/^commit[[:space:]]*//p')"
+record_changes="$(source_state "$root" | sed -n 's/^changes[[:space:]]*//p')"
 
 record_juce="native/third_party/JUCE is not a git checkout"
 if git -C "$root/native/third_party/JUCE" rev-parse --git-dir >/dev/null 2>&1; then

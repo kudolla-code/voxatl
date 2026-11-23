@@ -189,6 +189,12 @@ esac
 # wraptool just wrote makes it a different one.
 record="$bundle_path.signed.txt"
 bundle_hash="$(tree_hash "$bundle_path")"
+source_commit="$(sed -n 's/^commit  *//p' "$passed" | head -1)"
+source_changes="$(sed -n 's/^changes  *//p' "$passed" | head -1)"
+[ -n "$source_commit" ] \
+    || source_commit="the guard's record named no commit"
+[ -n "$source_changes" ] \
+    || source_changes="the guard's record named no changes state"
 signed_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 signer_tool="$(shasum -a 256 "$root/tools/sign-aax.sh" | cut -c1-12)"
 tmp="${record}.tmp.$$"
@@ -196,6 +202,10 @@ tmp="${record}.tmp.$$"
     printf '%s, signed for Pro Tools\n\n' "$bundle_name"
     printf 'sha256          %s\n' "$bundle_hash"
     printf 'guard sha256     %s\n' "$validated_hash"
+    # The source state the guard's record named, carried through so the signed
+    # bundle can still be compared with an image built from the same commit.
+    printf 'commit          %s\n' "$source_commit"
+    printf 'changes         %s\n' "$source_changes"
     printf 'signature       %s\n' "$authority"
     printf 'wrap guid       %s\n' "$PACE_WCGUID"
     printf 'signed          %s\n' "$signed_at"

@@ -20,3 +20,32 @@ hash_entries() {
 tree_hash() { # tree_hash <dir>
     ( cd "$1" && find . \( -type f -o -type l \) | LC_ALL=C sort | hash_entries )
 }
+
+# The source state a build records, in the two lines every record carries: the
+# commit, and whether the tree still matched it. build-dmg.sh writes them for the
+# disk image, aax_validate.py for a bundle, and tools/same_source.sh compares
+# them, so the rule is here rather than in two writers that could drift — the
+# same reason tree_hash is. A dirty tree says so with the hash of its diff, not
+# with a bare "modified": the diff is what the build actually read.
+source_state() { # source_state <repository root>
+    if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+        head="$(git -C "$1" rev-parse --short=12 HEAD 2>/dev/null)"
+        if [ -z "$head" ]; then
+            printf 'commit   a repository with no commits yet\n'
+            printf 'changes  a repository with no commits: nothing to diff\n'
+        elif [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; then
+            printf 'commit   %s, with changes since that commit\n' "$head"
+            printf 'changes  sha256 %s over git diff HEAD and untracked files\n' \
+                "$( ( cd "$1" && { git diff --binary HEAD
+                    git ls-files --others --exclude-standard \
+                        | LC_ALL=C sort | hash_entries
+                  } | shasum -a 256 | cut -d' ' -f1 ) )"
+        else
+            printf 'commit   %s\n' "$head"
+            printf 'changes  none: the tree matches the commit\n'
+        fi
+    else
+        printf 'commit   not a git repository: no commit to name\n'
+        printf 'changes  not a git repository: nothing to diff\n'
+    fi
+}

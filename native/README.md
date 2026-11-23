@@ -1275,6 +1275,23 @@ exists", or a summary
   one built elsewhere, a VST3 that will not load, a registrar that could not
   answer, no evidence at all. It runs on a hosted runner, so a change to what the
   proof records or excuses is caught while no headless Mac is online.
+- `tools/same_source.sh`: the release check that refuses an image and an AAX
+  bundle built from different source states. "Same source" means the same commit
+  with both records saying the tree matched it — not a shared hash, since the
+  image's hashes cover what it staged and the bundle's cover the bundle, and not
+  a date either. A record saying "with changes since that commit" is refused
+  rather than compared: two dirty trees are not one source even at one commit.
+  It reads the image's `CHECKS.txt` and `<bundle>.validated.txt`, both written
+  from `tools/tree_hash.sh`'s `source_state`, and its `--commit <12 hex>`
+  `<bundle>` form holds one artefact to the checkout that built it — which is
+  how `aax.yml` refuses a bundle built from another commit. The cross-artefact
+  form runs where both are in hand; nothing in CI holds both today.
+- `tools/same_source_test.sh`: that check's refusals, on records written the way
+  the two builders write them — one commit and two clean records pass, two
+  clean records naming different commits are refused by name, a changed tree on
+  either side is refused with the diff hash it names, a record with no commit
+  line is refused as predating the source state, and no arguments is a usage
+  error, not a pass.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against

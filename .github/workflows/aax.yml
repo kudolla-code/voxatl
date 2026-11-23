@@ -43,7 +43,9 @@ on:
       - "tools/sign_aax_test.sh"
       - "tools/release_gate_test.sh"
       - "tools/guard_pin_test.sh"
-      - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh
+      - "tools/same_source.sh"
+      - "tools/same_source_test.sh"
+      - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh and the records
       # The drawing the validator checks is made by this tool during bootstrap.
       - "tools/icon.py"
   workflow_dispatch:
@@ -104,6 +106,11 @@ jobs:
       - name: the guard step refuses what it must
         run: bash tools/guard_pin_test.sh
 
+      # The source-state check's own refusals, on records written the way the two
+      # builders write them: a second, and no bundle of this run needed.
+      - name: the source state check refuses what it must
+        run: bash tools/same_source_test.sh
+
       # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
       # icon and the app skeleton; without the icon the configure stops with its
       # own message.
@@ -146,6 +153,18 @@ jobs:
             exit 1
           fi
           echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"
+
+      # The other half of the image's claim. The bundle's record carries the commit
+      # it was built from and whether the tree still matched it, written by the same
+      # tools/tree_hash.sh function the image's record uses; this step holds it to
+      # the commit this job checked out, so a release holding both artefacts can see
+      # they came from one checkout (tools/same_source.sh). It runs before the
+      # signing step, since a bundle from another commit is not worth signing.
+      - name: the bundle's record names this commit
+        run: |
+          set -euo pipefail
+          bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+          bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle"
 
       # The verdict above says the guard passed; this says it left the hash it
       # passed on. tools/sign-aax.sh signs no bundle whose hash differs from that

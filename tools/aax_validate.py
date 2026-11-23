@@ -328,6 +328,42 @@ def tree_hash(bundle):
     return digest if finished.returncode == 0 and digest else None
 
 
+def source_state(bundle):
+    """The commit and dirty state a record carries, from tools/tree_hash.sh.
+
+    The bundle sits under a build directory inside whatever tree compiled it, so
+    the root is found by walking up to the repository rather than assumed. A
+    bundle outside one says so: a record claiming a commit it could not see would
+    be worse than one that admits it has none. This is the same function
+    tools/build-dmg.sh writes the image's record from, so the two records can be
+    compared line for line by tools/same_source.sh.
+    """
+    nothing = ["commit          not a git repository: no commit to name",
+               "changes         not a git repository: nothing to diff"]
+    tool = pathlib.Path(__file__).resolve().parent / "tree_hash.sh"
+    root = None
+    for parent in [bundle, *bundle.parents]:
+        if (parent / ".git").exists():
+            root = parent
+            break
+    if root is None:
+        return nothing
+    try:
+        finished = subprocess.run(
+            ["bash", "-c", '. "$1" && source_state "$2"', "_",
+             str(tool), str(root)],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return nothing
+    if finished.returncode != 0:
+        return nothing
+    lines = []
+    for line in finished.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        lines.append("%-15s %s" % (key, value.strip()))
+    return lines
+
+
 def record_beside(bundle, checks, allow_adhoc):
     """Write the hash this run passed beside the bundle; its path, or None.
 
@@ -351,6 +387,7 @@ def record_beside(bundle, checks, allow_adhoc):
         "%s, read by tools/aax_validate.py" % bundle.name,
         "",
         "sha256          %s" % digest,
+        *source_state(bundle),
         "checks          %d, no failures%s"
         % (checks, ", --allow-adhoc" if allow_adhoc else ""),
         "validated       %s" % when,
