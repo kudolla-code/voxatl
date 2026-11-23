@@ -118,6 +118,31 @@ jobs:
           fi
           echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"
 
+      # The build gate accepts the ad-hoc signature because that is what a build
+      # leaves, and says so in its own line. The release gate is the same validator
+      # without the flag, and it has to refuse that same bundle: a bundle that is
+      # still ad-hoc when somebody calls it a release would otherwise pass exactly
+      # as a PACE-signed one does. Asked here on the bundle this job built, so the
+      # two gates are known to differ rather than assumed to.
+      - name: the release gate refuses the bundle the build leaves
+        run: |
+          set -euo pipefail
+          bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
+          rc=0
+          python3 tools/aax_validate.py "$bundle" > "$RUNNER_TEMP/aax-strict.log" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::the release gate answered $rc, not 1: an ad-hoc bundle would pass it"
+            cat "$RUNNER_TEMP/aax-strict.log"
+            exit 1
+          fi
+          if ! grep -qF "carries only the ad-hoc signature this build makes" "$RUNNER_TEMP/aax-strict.log"; then
+            echo "::error::the release gate refused for something other than the ad-hoc signature"
+            cat "$RUNNER_TEMP/aax-strict.log"
+            exit 1
+          fi
+          echo "aax   build gate: the shape of what was linked, not a bundle Pro Tools loads"
+          echo "aax   release gate: refused the same bundle for its ad-hoc signature, as it must"
+
       # A green build says the guard ran; this says it can fail. Each case copies
       # the bundle this job built, breaks the one thing the validator is meant to
       # read, and requires exit 1 — not any non-zero, because 2 is the code for a

@@ -175,7 +175,13 @@ or carries no signature at all. `.github/workflows/aax.yml` is what configures w
 the option in CI, because a guard nothing enables is a paragraph again — it builds
 `VoxAtl_AAX` from a clean checkout, so the link is what runs the check there, and
 counts the validator's own verdict in the build log: one passing line is the
-hook, none means it was lost, two mean a second check joined in.
+hook, none means it was lost, two mean a second check joined in. The job then
+asks the release gate — the same validator, without `--allow-adhoc` — about
+the bundle it just linked, and requires it to refuse that ad-hoc signature
+and name it. So the two gates are compared on every run rather than assumed
+to differ: the build gate's line says what it proves (the shape of what was
+linked), and a bundle still ad-hoc when somebody calls it a release fails the
+strict one.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
