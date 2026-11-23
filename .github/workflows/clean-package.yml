@@ -4,9 +4,10 @@ name: clean-checkout packaging
 # dist/stage someone had seeded by hand and packaging/icon next to it, so a
 # fresh clone could not package at all — and the counts gate sat behind a
 # build that never ran. This job starts from a checkout with no dist/, no
-# build tree and no fetched JUCE, runs the gates' own tests first — the README
-# counts, the bundle rule, the floor rule, the checksum, the verdict step, the
-# stamp name and the installer's pair — then packages, and afterwards builds
+# build tree and no fetched JUCE, runs the gates' own tests first — the wiring
+# test, the README counts, the bundle rule, the floor rule, the checksum, the
+# verdict step, the stamp name, the cancelled install's restore and the
+# installer's pair — then packages, and afterwards builds
 # one format to show a configure keeps the icon, reads the run's own verifier
 # verdict out of its log rather than mounting the image again, and prints the
 # record the gates' suites are held to. A change that weakens a gate, or
@@ -24,7 +25,7 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - ".github/workflows/clean-package.yml"
+      - ".github/workflows/**"
       - "packaging/**"
       - "native/**"
       - "tools/**"
@@ -84,6 +85,12 @@ jobs:
       - name: the README counts gate
         run: python3 native/Tools/test_readme_counts.py
 
+      # Every suite in tools/ is run by a step somewhere and named in the
+      # README, so a new one cannot land the way the swap test did: written,
+      # passing locally, and executed by no job.
+      - name: every suite is wired and written down
+        run: bash tools/gate_wiring_test.sh
+
       # The bundle rule the two gates carry in two copies, on synthetic trees:
       # it costs a second, and a divergence between the copies is the kind of
       # thing only a test notices.
@@ -123,6 +130,12 @@ jobs:
       # machine running it.
       - name: which pair the installer copies
         run: bash tools/install_choice_test.sh
+
+      # The restore a cancelled packaging run owes this Mac: the sandbox drives
+      # the real installer with TERM and INT, so it needs no image and no build,
+      # and about twenty seconds.
+      - name: the cancelled install's restore
+        run: bash tools/legacy_swap_test.sh
 
       # One command, as the README says. It fetches the pinned JUCE, draws the
       # icon, materialises the app skeleton, builds, checks and writes the image,

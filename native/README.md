@@ -1095,6 +1095,13 @@ the tool takes the logs only:
   compare equal and fail where it is called. The packaging run executes it before
   it reads the payload, so a divergence fails the run that would have carried it
   into an image.
+- `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step in a
+  workflow and named in one of these bullets. A suite nothing runs is a
+  file, not a gate — `tools/legacy_swap_test.sh` sat in the tree unwired until
+  this test was written — and a suite nothing names is one the next person
+  cannot find. It looks for `bash tools/<name>` in the workflows, not the plain
+  name, so a `pull_request.paths` entry cannot stand in for a step, and it
+  requires a name that is not in the tree to come back uncovered.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.
@@ -1246,6 +1253,22 @@ exists", or a summary
   validator's spelling and the step's reader are held together here. It needs
   ruby for the YAML, no bundle and no link; aax.yml runs it before anything is
   built.
+- `tools/legacy_swap_test.sh`: the way back from the Intel build, when a
+  packaging run is cancelled between installing `dist/legacy` and putting the
+  shipped bundles back. It drives the real `tools/install-plugins.sh` in a
+  sandbox `HOME` over a marked Intel bundle, sends TERM and then INT, and
+  requires the shipped AU and VST3 to be back with 143 or 130; one control run
+  takes the traps away and requires the same signal to leave the Intel build
+  installed, so the assertion is known to be able to fail. `auval` and `killall`
+  are stood in for and none of it reaches this Mac's plug-ins. It needs
+  `codesign` for an ad-hoc signature and about twenty seconds, and
+  `clean-package.yml` runs it before the package.
+- `tools/headless_proof_test.sh`: `tools/headless_proof.sh`'s recording, diff and
+  restore paths, with `/etc/ssh`, `launchctl`, `netstat`, the console owner and
+  `build-dmg.sh` stood in for, plus synthetic packaging logs — a missing bundle,
+  one built elsewhere, a VST3 that will not load, a registrar that could not
+  answer, no evidence at all. It runs on a hosted runner, so a change to what the
+  proof records or excuses is caught while no headless Mac is online.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
