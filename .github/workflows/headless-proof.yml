@@ -79,6 +79,13 @@ jobs:
       # tag exercises the validator even when that commit never met the AAX job.
       - name: the AAX validator's refusals
         run: bash tools/aax_validate_test.sh
+      # The restore a cancelled packaging run owes this Mac, on the one job that
+      # runs when a release tag is cut: clean-package runs the same suite on pull
+      # requests but has no push trigger, so a tag was the run with no coverage.
+      # The sandbox sends TERM and INT to the real installer, needs no console and
+      # no build, and takes about twenty seconds.
+      - name: the restore a cancelled install owes the Mac
+        run: bash tools/legacy_swap_test.sh
 
   proof:
     runs-on: [self-hosted, macOS, headless]
