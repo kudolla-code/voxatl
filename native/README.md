@@ -1285,7 +1285,12 @@ exists", or a summary
   from `tools/tree_hash.sh`'s `source_state`, and its `--commit <12 hex>`
   `<bundle>` form holds one artefact to the checkout that built it — which is
   how `aax.yml` refuses a bundle built from another commit. The cross-artefact
-  form runs where both are in hand; nothing in CI holds both today.
+  form runs where both are in hand, which is
+  `.github/workflows/release-check.yml`: it takes the ids of a headless proof
+  run and an AAX run, downloads the image's `CHECKS.txt` and the bundle's guard
+  record, and runs the comparison on a dispatch — the step a release waits on.
+  A record path may be passed instead of the bundle it sits beside, since that
+  text file is what a run uploads.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on

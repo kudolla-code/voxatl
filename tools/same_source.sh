@@ -42,7 +42,12 @@ fi
 
 first="$1"
 bundle="$2"
-bundle_record="$bundle.validated.txt"
+# A release check holds the record, not the bundle it was written beside: the
+# artifact a job uploads is a text file, so the path itself may be the record.
+case "$bundle" in
+    *.validated.txt|*.signed.txt) bundle_record="$bundle" ;;
+    *) bundle_record="$bundle.validated.txt" ;;
+esac
 
 [ -f "$bundle_record" ] \
     || refuse "$bundle_record is not there: nothing says which sources the bundle was built from"

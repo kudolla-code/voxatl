@@ -166,6 +166,16 @@ jobs:
           bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
           bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle"
 
+      # The record, not the bundle: it is the claim a release compares an image
+      # against, it is a few hundred bytes, and this job does not sign for release.
+      # `release-check.yml` downloads it from here.
+      - name: the record a release compares an image against
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: aax-record
+          path: native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin.validated.txt
+          if-no-files-found: error
+
       # The verdict above says the guard passed; this says it left the hash it
       # passed on. tools/sign-aax.sh signs no bundle whose hash differs from that
       # record, so a guard that ran without --record would leave every release

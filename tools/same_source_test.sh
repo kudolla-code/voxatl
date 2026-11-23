@@ -99,6 +99,18 @@ run --commit 0123456789abfedcba987654 "$work/same/VoxAtl.aaxplugin"
 [ "$code" -eq 0 ] && ok "a full hex commit is compared by its first twelve" \
     || fail "a full hex commit is compared by its first twelve (exit $code: $out)"
 
+# A release check downloads the record, not the bundle it was written beside.
+run "$work/same-image.txt" "$work/same/VoxAtl.aaxplugin.validated.txt"
+[ "$code" -eq 0 ] && ok "a record path is read as the bundle's record" \
+    || fail "a record path is read as the bundle's record (exit $code: $out)"
+{ printf 'sha256          fedcba\n'
+  printf 'commit          fedcba987654\n'
+  printf 'changes         %s\n' "$clean_line"
+} > "$work/signed.signed.txt"
+run "$work/same-image.txt" "$work/signed.signed.txt"
+[ "$code" -eq 1 ] && ok "a signed record from another commit exits 1" \
+    || fail "a signed record from another commit exits 1 (got $code)"
+
 run
 [ "$code" -eq 2 ] && ok "no arguments is a usage error, not a pass" \
     || fail "no arguments is a usage error, not a pass (got $code)"

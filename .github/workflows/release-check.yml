@@ -1,0 +1,59 @@
+name: release check
+
+permissions:
+  contents: read
+  actions: read
+
+# The one place both artefacts are in hand. Give it the packaging run that wrote
+# the image and the AAX run that built the bundle, and it refuses a pair built
+# from different commits, or from a tree that had changed when either was built.
+# tools/same_source.sh says what "same source" means and does the comparing; this
+# job is the plumbing that gets the two records to it, because nothing else in the
+# tree has both — the image comes from one workflow and the bundle from another.
+#
+# The image's record needs no mount: the headless proof uploads
+# dist/stage/CHECKS.txt beside the image, and that file is the one the image
+# carries (clean-package ships no image on a green run, so a run of that job
+# cannot feed this one). The AAX run uploads the record its guard wrote. Both name
+# a commit and a changes state, written by tools/tree_hash.sh's source_state, so
+# they are comparable line for line.
+on:
+  workflow_dispatch:
+    inputs:
+      image-run:
+        description: "run id of the headless proof that wrote dist/VoxAtl.dmg"
+        required: true
+      aax-run:
+        description: "run id of the AAX run that built the bundle"
+        required: true
+
+jobs:
+  same-source:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      # gh is on the runner and the token is scoped to reading this repository's
+      # runs: nothing in this job writes anywhere.
+      - name: the packaging run's record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.image-run }}" -n voxatl-dmg -D image
+          test -f image/dist/stage/CHECKS.txt
+
+      - name: the AAX run's record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.aax-run }}" -n aax-record -D aax
+          test -f aax/VoxAtl.aaxplugin.validated.txt
+
+      - name: the image and the bundle came from one commit
+        run: |
+          set -euo pipefail
+          bash tools/same_source.sh image/dist/stage/CHECKS.txt \
+            aax/VoxAtl.aaxplugin.validated.txt
