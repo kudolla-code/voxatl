@@ -152,17 +152,12 @@ jobs:
           set -euo pipefail
           bash tools/build-dmg.sh --no-install | tee "$RUNNER_TEMP/package.log"
 
-      # One `ls -l`, not a test that the file is there and non-empty as well:
-      # the step below counts a passing verdict from the verifier this run
-      # ended with, and that line exists only if verify-image.sh mounted
-      # dist/VoxAtl.dmg and read its payload, so a missing or empty image
-      # fails there whether or not this prints one. What is left here is the
-      # size and time of what was built, in the job's log, for whoever reads
-      # it when a release looks wrong.
+      # The size and time of what was built, in the log for whoever reads it
+      # when a release looks wrong — not a check that the image is there: the
+      # step below counts a verdict the verifier could only print by mounting
+      # and reading it, so a missing or empty image fails there either way.
       - name: the run made an image
-        run: |
-          set -euo pipefail
-          ls -l dist/VoxAtl.dmg
+        run: ls -l dist/VoxAtl.dmg
 
       # The image the run just wrote, read back by the verifier that run ends
       # with, rather than a check that a file is there: every expected value
@@ -178,13 +173,10 @@ jobs:
       # summary names the image it read, and this step asks for the name the job
       # means: a run that opened some other path leaves no line counted here, so
       # the file a release uploads cannot pass on a verdict about another one.
-      # The pattern is the line whole (`-x`) rather than anchored by hand, and
-      # the two spaces are the ones verify-image.sh prints around the path:
-      # literal spacing means a change in either script's spelling fails here
-      # rather than matching loosely. There is no skip tail: a run with this
-      # checkout beside it explains no skips, so the verifier's budget refuses
-      # a skip before it prints a summary, and a line carrying one is not a
-      # pass this job saw.
+      # The pattern is the line whole (`-x`) with the two spaces verify-image.sh
+      # prints around the path, so a change in either script's spelling fails
+      # here rather than matching loosely. No skip tail: a run with this
+      # checkout beside it explains no skips, so the budget refuses one first.
       - name: the run's own verifier said dist/VoxAtl.dmg matches its record
         run: |
           set -euo pipefail
