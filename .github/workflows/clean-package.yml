@@ -114,9 +114,14 @@ jobs:
 
       # One command, as the README says. It fetches the pinned JUCE, draws the
       # icon, materialises the app skeleton, builds, checks and writes the image,
-      # and stops with its own message on the first thing it cannot do.
+      # and stops with its own message on the first thing it cannot do. Its output
+      # is kept because the step after the next one reads this run's verifier
+      # verdict out of it instead of mounting the image a second time; pipefail is
+      # what keeps tee from turning a run that died into one that finished.
       - name: package from the clean checkout
-        run: bash tools/build-dmg.sh --no-install
+        run: |
+          set -euo pipefail
+          bash tools/build-dmg.sh --no-install | tee "$RUNNER_TEMP/package.log"
 
       - name: the run made an image
         run: |
@@ -129,8 +134,24 @@ jobs:
       # comes from the record the image carries, so a record or payload that
       # does not match it fails this job rather than a release tag. Cheapest
       # here, before the builds below, since none of them can repair it.
-      - name: the image, read back by verify-image.sh
-        run: bash tools/verify-image.sh dist/VoxAtl.dmg
+      #
+      # It reads the run's own verdict rather than calling the verifier again: a
+      # second mount passes on its own while the run's gate is gone, which is
+      # the failure the claim is here to catch. So one passing line in the log
+      # can only be the verifier this run ended with, and it is that script's
+      # own summary rather than a message build-dmg.sh is free to reword. The
+      # skip count is allowed through because the verifier's budget already
+      # refuses a skip this machine does not explain.
+      - name: the run's own verifier said the image matches its record
+        run: |
+          set -euo pipefail
+          verdicts="$(grep -cE '^verify +[0-9]+ checks, 0 failures(, [0-9]+ skipped)?$' \
+              "$RUNNER_TEMP/package.log" || true)"
+          if [ "${verdicts:-0}" -ne 1 ]; then
+            echo "::error::the packaging log carries ${verdicts:-0} passing verdict(s) from verify-image.sh, not one: the run's own gate is missing or doubled"
+            exit 1
+          fi
+          echo "verify  the run's verifier passed the image once; its checks are above"
 
       # The packaging run builds both formats through VoxAtl_All; a person builds
       # one target, and a configure has just rewritten the plist it dresses. This
