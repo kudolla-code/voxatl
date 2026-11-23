@@ -1059,9 +1059,12 @@ the tool takes the logs only:
   which is where the paths it must report are asserted. It first requires each pair
   of copies to be one function, defined once, then compares the two as text and
   puts every tree to one copy: identical text is the stronger claim, since a branch
-  no tree reaches cannot differ either. The packaging run executes it before it
-  reads the payload, so a divergence fails the run that would have carried it into
-  an image.
+  no tree reaches cannot differ either. The presence half is the exception and is
+  run from both files on the same half-staged and whole trees, which must answer
+  alike — a copy leaning on a helper only the packaging script defines would
+  compare equal and fail where it is called. The packaging run executes it before
+  it reads the payload, so a divergence fails the run that would have carried it
+  into an image.
 - `tools/publish_hash_test.sh`: the checksum `publish_hash` writes beside the
   image, from the function itself rather than from a copy of it. It runs the step
   on a file standing in for the image and requires a `VoxAtl.dmg.sha256` beside it

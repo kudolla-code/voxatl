@@ -12,7 +12,10 @@
 # the same function, so the first checks are that each file defines the rule once
 # and that the two definitions are identical text. Every tree below is then put to
 # one copy: identical text is the stronger claim, because one copy cannot answer
-# differently in a branch no tree reaches, while running both would only repeat it.
+# differently in a branch no tree reaches. The presence half is the exception and
+# is run from both files, because equal text does not prove the verifier's copy can
+# be called where it lives: a body leaning on a helper only the packaging script
+# defines would read the same and die at its first use.
 #
 # What it proves is the rules' decisions, not the gates' plumbing: an image, a
 # signed bundle and a mounted volume are tools/packaging_gates_test.sh's job.
@@ -152,10 +155,9 @@ rule "a folder whose name begins with an allowed bundle's" "$d" ""
 # strays_in says what is there that should not be. bundles_only is what the
 # packaging run calls, and it also asks what must be there: a tree that is empty or
 # half-staged has no strays to find, so without that half the gate would pass as a
-# payload that carries nothing else. Its cases below are the presence half's only
-# test, which is why they assert the joined message, not the exit status alone.
-# The functions and die are taken from the script itself, so this is the gate's own
-# wording that is required.
+# payload that carries nothing else. Its cases below assert the joined message, not
+# the exit status alone, because the gate's own wording is what is required here;
+# the presence half's decisions are put to both copies after them.
 {
     extract "$root/tools/build-dmg.sh" die
     extract "$root/tools/build-dmg.sh" missing_in
@@ -196,6 +198,31 @@ mkdir -p "$d/Plug-Ins/VoxAtl.aaxplugin/Contents"
 gate "a payload that also carries a stray" 1 \
     "error: the image payload carries a bundle that is not the AU or the VST3: Plug-Ins/VoxAtl.aaxplugin" \
     "$d" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"
+
+# ---- the presence half, from both files -------------------------------------
+# The gate above runs the packaging run's copy. The verifier keeps its own because
+# it answers on a Mac with no checkout, and the text comparison cannot see whether
+# that copy stands on its own. Each copy is called from its own file on the same
+# trees, so a helper only build-dmg.sh defines shows up as a failure here rather
+# than as a missing line in an image that has no checkout to fall back on.
+missing_from() { # missing_from <extracted function file> <tree>
+    ( . "$1"; missing_in "$2" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" ) 2>&1
+}
+
+d="$(tree presence-half)"
+rm -rf "$d/Plug-Ins/VoxAtl.vst3"
+build_said="$(missing_from "$work/build-missing_in.fn" "$d")"
+verify_said="$(missing_from "$work/verify-missing_in.fn" "$d")"
+expect "build-dmg's missing_in names the bundle a half-staged payload lacks" \
+    "Plug-Ins/VoxAtl.vst3" "$build_said"
+expect "verify-image's missing_in answers the same on the same tree" \
+    "$build_said" "$verify_said"
+
+d="$(tree presence-whole)"
+expect "a whole payload has nothing missing, by build-dmg's copy" "" \
+    "$(missing_from "$work/build-missing_in.fn" "$d")"
+expect "and the verifier's copy agrees on the whole payload" "" \
+    "$(missing_from "$work/verify-missing_in.fn" "$d")"
 
 printf '\nbundle rule  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]
