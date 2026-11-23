@@ -161,15 +161,17 @@ jobs:
       # summary names the image it read, and this step asks for the name the job
       # means: a run that opened some other path leaves no line counted here, so
       # the file a release uploads cannot pass on a verdict about another one.
-      # The pattern is the line whole (`-x`) rather than anchored by hand, and the
-      # two spaces are the ones verify-image.sh prints around the path: literal
-      # spacing means a change in either script's spelling fails here rather than
-      # matching loosely. The skip count is allowed through because the verifier's
-      # budget already refuses a skip this machine does not explain.
+      # The pattern is the line whole (`-x`) rather than anchored by hand, and
+      # the two spaces are the ones verify-image.sh prints around the path:
+      # literal spacing means a change in either script's spelling fails here
+      # rather than matching loosely. There is no skip tail: a run with this
+      # checkout beside it explains no skips, so the verifier's budget refuses
+      # a skip before it prints a summary, and a line carrying one is not a
+      # pass this job saw.
       - name: the run's own verifier said dist/VoxAtl.dmg matches its record
         run: |
           set -euo pipefail
-          verdicts="$(grep -cxE 'verify  dist/VoxAtl\.dmg  [0-9]+ checks, 0 failures(, [0-9]+ skipped)?' \
+          verdicts="$(grep -cxE 'verify  dist/VoxAtl\.dmg  [0-9]+ checks, 0 failures' \
               "$RUNNER_TEMP/package.log" || true)"
           if [ "${verdicts:-0}" -ne 1 ]; then
             echo "::error::the packaging log carries ${verdicts:-0} passing verdict(s) from verify-image.sh naming dist/VoxAtl.dmg, not one: the run's own gate is missing, doubled, or read another file"
