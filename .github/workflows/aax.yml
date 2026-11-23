@@ -12,9 +12,10 @@ name: AAX build
 #
 # The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
 # that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
-# signature a build leaves is the ad-hoc one — so --allow-adhoc is what both the
-# build guard and the steps below pass, and the bundle this job checks is exactly
-# the one a release would hand to tools/sign-aax.sh.
+# signature a build leaves is the ad-hoc one — so the build guard and the damaged
+# copies below pass --allow-adhoc, and one step asks the same validator without it
+# to show the release gate refuses that signature. The bundle this job checks is
+# exactly the one a release would hand to tools/sign-aax.sh.
 #
 # A pass on a sound bundle only says the validator agrees with it, so the job ends
 # by proving it can say no: it copies the bundle it built, strips the icon key
@@ -119,11 +120,10 @@ jobs:
           echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"
 
       # The build gate accepts the ad-hoc signature because that is what a build
-      # leaves, and says so in its own line. The release gate is the same validator
-      # without the flag, and it has to refuse that same bundle: a bundle that is
-      # still ad-hoc when somebody calls it a release would otherwise pass exactly
-      # as a PACE-signed one does. Asked here on the bundle this job built, so the
-      # two gates are known to differ rather than assumed to.
+      # leaves. The release gate — the same validator without the flag — has to
+      # refuse that same bundle, or a bundle still ad-hoc when somebody calls it a
+      # release passes as a PACE-signed one does. Asked on the bundle this job
+      # built, so the two gates are known to differ rather than assumed to.
       - name: the release gate refuses the bundle the build leaves
         run: |
           set -euo pipefail
@@ -131,7 +131,7 @@ jobs:
           rc=0
           python3 tools/aax_validate.py "$bundle" > "$RUNNER_TEMP/aax-strict.log" 2>&1 || rc=$?
           if [ "$rc" -ne 1 ]; then
-            echo "::error::the release gate answered $rc, not 1: an ad-hoc bundle would pass it"
+            echo "::error::the release gate answered $rc, not 1: it did not refuse the ad-hoc bundle"
             cat "$RUNNER_TEMP/aax-strict.log"
             exit 1
           fi
@@ -140,7 +140,6 @@ jobs:
             cat "$RUNNER_TEMP/aax-strict.log"
             exit 1
           fi
-          echo "aax   build gate: the shape of what was linked, not a bundle Pro Tools loads"
           echo "aax   release gate: refused the same bundle for its ad-hoc signature, as it must"
 
       # A green build says the guard ran; this says it can fail. Each case copies
