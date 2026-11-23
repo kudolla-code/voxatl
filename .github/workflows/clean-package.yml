@@ -116,6 +116,14 @@ jobs:
           ls -l dist/VoxAtl.dmg
           shasum -a 256 dist/VoxAtl.dmg
 
+      # The image the run just wrote, read back by the verifier that run ends
+      # with, rather than a check that a file is there: every expected value
+      # comes from the record the image carries, so a record or payload that
+      # does not match it fails this job rather than a release tag. Cheapest
+      # here, before the builds below, since none of them can repair it.
+      - name: the image, read back by verify-image.sh
+        run: bash tools/verify-image.sh dist/VoxAtl.dmg
+
       # The packaging run builds both formats through VoxAtl_All; a person builds
       # one target, and a configure has just rewritten the plist it dresses. This
       # is that build: configure, VoxAtl_AU, icon named and carried.
