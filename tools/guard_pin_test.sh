@@ -5,8 +5,9 @@
 #
 # The step after the AAX build counts one passing line out of the build log, and
 # every branch of it fires only when the log is not what it should be: the guard
-# never ran, its verdict was about another bundle, it passed twice, or the line
-# carries failures. A regex loosened to "a passing line exists", or a summary
+# never ran, its verdict was about another bundle or named none, it passed
+# twice, or the line carries failures. A regex loosened to "a passing line
+# exists", or a summary
 # reworded until it stops naming the bundle, leaves the job green over a claim
 # nothing checks — and the link that would exercise it takes minutes and a
 # machine with the AAX SDK, so the hole is found by a release rather than by CI.
@@ -132,6 +133,13 @@ if grep -qF -- "$bundle" "$work/out"; then
 else
     fail "the refusal names the bundle the step wanted (it does not)"
 fi
+
+# A summary that names no bundle cannot say which one passed: it is the line
+# every guard before this change printed, and the one a reverted validator would
+# print again. Written out rather than rendered, because the tool in this tree
+# no longer prints it.
+write_log "aax   10 checks, 0 failures"
+run_step "a passing verdict that names no bundle" 1 "carries 0 passing verdict(s)"
 
 # Twice is not one: a second line is a second guard run, which is the failure
 # the step reads the build's own log instead of asking the validator again for.

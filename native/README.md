@@ -1235,8 +1235,9 @@ the tool takes the logs only:
   `.github/workflows/aax.yml`, held to its own refusals. That step counts one
   passing `aax` summary in the
   build log, and every branch of it fires only when the log is wrong: the guard
-  never ran, its verdict was about another bundle, it passed twice, or the line
-  carries failures. A regex loosened to "a passing line exists", or a summary
+  never ran, its verdict was about another bundle or named none, it passed
+  twice, or the line carries failures. A regex loosened to "a passing line
+exists", or a summary
   reworded until it stops naming the bundle, leaves the job green over a claim
   nothing checks — and the link that would exercise it needs the AAX SDK and
   minutes, so a release would find it rather than CI. The body is read out of
