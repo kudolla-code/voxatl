@@ -41,37 +41,19 @@ expect() { # expect <what> <expected> <actual>
 # ---- the two copies are one rule -------------------------------------------
 # Only the functions are compared: each file's comment above them explains why that
 # copy exists, and differs on purpose.
-# The function is taken from its first line to its closing brace, which both files
-# put at column 0. Counting braces instead would read a brace inside a string as
-# structure, and an over-read here is worse than a missed definition: the text is
-# sourced below, so it would run the rest of the verifier in this shell. A
-# definition written on one line, like die, ends there.
-extract() { # extract <file> <name>: one definition, first line to its closing brace
-    python3 - "$1" "$2" <<'PY'
-import re, sys
-lines = open(sys.argv[1]).read().splitlines()
-head = re.compile(re.escape(sys.argv[2]) + r"\s*\(\)\s*\{")
-for start, line in enumerate(lines):
-    if not head.match(line):
-        continue
-    if line.rstrip().endswith("}"):
-        print(line)
-        sys.exit(0)
-    for end in range(start + 1, len(lines)):
-        if lines[end] == "}":
-            print("\n".join(lines[start:end + 1]))
-            sys.exit(0)
-    sys.exit(1)   # no closing brace: not a definition, not half of one
-PY
-}
+# The extraction rule is tools/extract_fn.sh's, shared with the checksum harness:
+# one copy, so the two cannot read different text out of the same script.
+. "$root/tools/extract_fn.sh"
 
 for rule in strays_in missing_in; do
     for copy in build verify; do
         file="$root/tools/verify-image.sh"
         [ "$copy" = build ] && file="$root/tools/build-dmg.sh"
-        extract "$file" "$rule" > "$work/$copy-$rule.fn"
-        if [ -s "$work/$copy-$rule.fn" ]; then ok "the $copy copy of $rule was found"
-        else fail "the $copy copy of $rule was found (no \"$rule() {\" function)"; fi
+        if extract_fn "$file" "$rule" > "$work/$copy-$rule.fn"; then
+            ok "the $copy copy of $rule was found"
+        else
+            fail "the $copy copy of $rule was found (no \"$rule() {\" function)"
+        fi
         # A second definition would make the one compared here a decoy: the file
         # would run its last copy, while the extraction read the first.
         defs="$(grep -cE "^$rule[[:space:]]*\(\)[[:space:]]*\{" "$file" || true)"
@@ -158,14 +140,13 @@ rule "a folder whose name begins with an allowed bundle's" "$d" ""
 # payload that carries nothing else. Its cases below assert the joined message, not
 # the exit status alone, because the gate's own wording is what is required here;
 # the presence half's decisions are put to both copies after them.
-{
-    extract "$root/tools/build-dmg.sh" die
-    extract "$root/tools/build-dmg.sh" missing_in
-    extract "$root/tools/build-dmg.sh" bundles_only
-} > "$work/gate.fn"
+: > "$work/gate.fn"
 for fn in die missing_in bundles_only; do
-    if grep -q "^$fn()" "$work/gate.fn"; then ok "the gate's $fn was found"
-    else fail "the gate's $fn was found"; fi
+    if extract_fn "$root/tools/build-dmg.sh" "$fn" >> "$work/gate.fn"; then
+        ok "the gate's $fn was found"
+    else
+        fail "the gate's $fn was found"
+    fi
 done
 
 gate() { # gate <name> <expected exit> <expected text> <tree> [allowed…]
