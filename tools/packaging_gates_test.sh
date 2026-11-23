@@ -391,6 +391,20 @@ want "FAIL  the image payload is missing Plug-Ins/VoxAtl.vst3: nothing was there
 want_not "FAIL  Plug-Ins/VoxAtl.vst3"
 want_not "verify  "
 
+# 11. the app is gone: it is one path, and the signature, the team, the header
+#     read and the BUILD-RECORD.txt it carries would each fail on the same
+#     absence. One line and a stop, as the payload answers.
+begin app-gone
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+rm -rf "$vol/VoxAtl.app"
+finish
+expect_rc 1
+want "FAIL  VoxAtl.app is missing or unreadable ("
+want_not "VoxAtl.app does not verify"
+want_not "the app carries no BUILD-RECORD.txt"
+want_not "verify  "
+
 # 12. the optional 10.11 payload, present with its line: it gets its own checks
 begin legacy-present
 volume --legacy
@@ -402,7 +416,7 @@ expect_zero_failures
 want "ok    the record claims macOS $minos+, $archs for Plug-Ins-10.11"
 want "ok    Plug-Ins-10.11/VoxAtl.component carries $archs"
 
-# 12. the payload without its line: an unchecked payload is a failure, not a pass
+# 13. the payload without its line: an unchecked payload is a failure, not a pass
 begin legacy-line-missing
 volume --legacy
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
@@ -411,7 +425,7 @@ finish
 expect_rc 1
 want "FAIL  the record states no 'plug-ins 10.11 macOS X+, Y, both bundles' line"
 
-# 13. no payload, no line: nothing about 10.11 is asked or claimed
+# 14. no payload, no line: nothing about 10.11 is asked or claimed
 begin legacy-absent
 volume
 record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
@@ -420,7 +434,7 @@ finish
 expect_rc 0
 want_not "10.11"
 
-# 14. an installer changed after the record was written: its bytes are held to the
+# 15. an installer changed after the record was written: its bytes are held to the
 #     fingerprint the record names
 begin tampered-installer
 volume
@@ -432,7 +446,7 @@ finish
 expect_rc 1
 want "FAIL  the image's installer hashes to $tampered_hash; the record names tools/install-plugins.sh@$installer_hash"
 
-# 15. packaging/stage moved since the record was written: run from a copy of the
+# 16. packaging/stage moved since the record was written: run from a copy of the
 #     checkout with one file edited, so the real tree is not touched
 begin stage-mutated
 volume
@@ -450,7 +464,7 @@ finish
 expect_rc 1
 want "FAIL  the record's stage hash is $stage_hash ($stage_entries entries); this checkout's packaging/stage hashes to $moved_hash ($moved_entries entries)"
 
-# 16. no checkout: the script copied out of its tools directory can still read
+# 17. no checkout: the script copied out of its tools directory can still read
 #     an image, and the two things it cannot ask without a tree are skips rather
 #     than failures
 begin no-checkout
@@ -469,7 +483,7 @@ want "skip  the record's stage hash (there is no tools/tree_hash.sh here to reco
 want "skip  the record's fingerprints (there is no copy of them here)"
 want "budget  2 skipped, 2 explained by a run with no checkout beside it"
 
-# 17. a checkout that has lost tools/tree_hash.sh: the tools directory is still
+# 18. a checkout that has lost tools/tree_hash.sh: the tools directory is still
 #     beside the script, so the stage gate it owes cannot drop to a skip and be
 #     explained away with the two a copy outside a checkout is allowed. The
 #    names are what say so, and the stage hash is not passed unchecked.
@@ -485,7 +499,7 @@ expect_rc 1
 want "skip  the record's stage hash (there is no tools/tree_hash.sh here to recompute it from)"
 want "FAIL  the run skipped the record's stage hash, which this machine does not explain (it explains none; skipped: the record's stage hash): a check that used to run now says skipped"
 
-# 18. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
+# 19. the same copy on a Mac with Gatekeeper off: two skips are what a downloaded
 #     image explains, and the third is a gate this run could not ask
 begin downloaded-over-budget
 volume
@@ -503,7 +517,7 @@ finish
 expect_rc 1
 want "FAIL  the run skipped Gatekeeper's verdict on the image and on every bundle, which this machine does not explain (it explains the record's stage hash and the record's fingerprints; skipped: the record's stage hash, the record's fingerprints, Gatekeeper's verdict on the image and on every bundle): a check that used to run now says skipped"
 
-# 19. the two places case 7's Plug-Ins stray does not reach: the volume root,
+# 20. the two places case 7's Plug-Ins stray does not reach: the volume root,
 #     beside the app, and inside the app, which is a directory a person opens and
 #     a host never scans. Same walk, two folders it has to descend into.
 begin strays-nested-aax
@@ -517,7 +531,7 @@ expect_rc 1
 want "FAIL  the image carries VoxAtl.aaxplugin, which is not the AU or the VST3"
 want "FAIL  the image carries VoxAtl.app/Contents/Resources/VoxAtl.aaxplugin, which is not the AU or the VST3"
 
-# 20. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
+# 21. an image built with --no-checks: the volume carries CHECKS-NOT-RUN.txt in
 #     place of a record, so every expectation this script holds an image to has
 #     nothing to be read from. That is one line and a stop — not a FAIL for a
 #     missing CHECKS.txt, a sed error from reading fields out of a file that is
@@ -540,9 +554,9 @@ else
     problems=$((problems + 1))
 fi
 
-# 21. an image carrying no record at all: neither CHECKS.txt nor the --no-checks
+# 22. an image carrying no record at all: neither CHECKS.txt nor the --no-checks
 #     marker, which is what a volume made before that marker existed looks like.
-#     The answer is case 20's — one line and a stop — rather than a FAIL for every
+#     The answer is case 21's — one line and a stop — rather than a FAIL for every
 #     field of a file that was never there.
 begin no-record
 volume
@@ -553,7 +567,7 @@ want_not "sed:"
 want_not "FAIL"
 want_not "verify  "
 
-# 22. the packaging run asks dist/plugins the payload rule. The rule's decisions
+# 23. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
 #     cannot see is whether the run still calls it on the folder that becomes the
 #     image. Reaching the refusal in a real run costs the whole build, so the call
@@ -569,7 +583,7 @@ else
     problems=$((problems + 1))
 fi
 
-# 23. the packaging run calls discard_image, so a run that stops early does not
+# 24. the packaging run calls discard_image, so a run that stops early does not
 #     leave the previous image's hash beside the new one. What the function
 #     removes is tools/publish_hash_test.sh's subject, which runs it; what
 #     nothing else can see is whether the run still calls it, and the call is

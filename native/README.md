@@ -1293,10 +1293,10 @@ The headless proof, and why this Mac cannot show it:
     image from the real bundles and puts stubbed `codesign`, `spctl` and `xcrun`
     first on PATH, reaching each branch deliberately — a wrong team, an image
     that reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray
-    bundle and a stray bundle-named file, a payload whose bundles are gone and one
-    missing a single bundle, the optional 10.11 payload with and without its
-    record line, an AAX planted at the volume root, beside the AU and nested
-    inside the app, an installer whose bytes
+    bundle and a stray bundle-named file, a payload whose bundles are gone, one
+    missing a single bundle and one missing its app, the optional 10.11 payload
+    with and without its record line, an AAX planted at the volume root, beside
+    the AU and nested inside the app, an installer whose bytes
     are not the ones the record fingerprints, a `packaging/stage` that moved since
     the record was written, a machine with no checkout, where the stage hash and
     the tool fingerprints are skips, and a checkout that has lost

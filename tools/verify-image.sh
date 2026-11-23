@@ -267,8 +267,18 @@ fi
 
 present "$record" "CHECKS.txt"
 present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
-present "$vol/VoxAtl.app" "VoxAtl.app"
-# The app is one path; the payload is the bundles, and it gets the packaging run's
+# The app is one path, and everything behind it reads it: a signature, a team and
+# a header check for an app that is not there would each fail on the same absence,
+# and so would the BUILD-RECORD.txt it carries. One line and a stop, as the
+# payload answers below. It is not `present` followed by an exit, because that
+# line is also what a missing installer answers, and there the payload is still
+# worth checking.
+if [ ! -e "$vol/VoxAtl.app" ] || [ ! -r "$vol/VoxAtl.app" ]; then
+    fail "VoxAtl.app is missing or unreadable ($vol/VoxAtl.app)"
+    exit 1
+fi
+ok "VoxAtl.app is present and readable"
+# The payload is the bundles, and it gets the packaging run's
 # own rule rather than a per-bundle copy of it: one line and a stop, so an image
 # missing a bundle does not also fail a signature and a header check on a bundle
 # that is not there, and the line names what is missing the way the run that wrote
