@@ -739,7 +739,11 @@ budget_where="this checkout"
 [ "$explained_count" -eq 0 ] || budget_where="a run with no checkout beside it"
 printf 'budget  %d skipped, %d explained by %s\n' "$skipped" "$explained_count" "$budget_where"
 
-printf '\nverify  %d checks, %d failures' "$checks" "$failures"
+# The image is named in the summary, not only in the usage line at the top: a
+# job that reads this line to decide a packaging run passed can then hold the
+# verdict to the file it means rather than to whichever image the run opened.
+# It is the path this script was given, so it is the caller's name for the file.
+printf '\nverify  %s  %d checks, %d failures' "$image" "$checks" "$failures"
 [ "$skipped" -eq 0 ] || printf ', %d skipped' "$skipped"
 printf '\n'
 [ "$failures" -eq 0 ]

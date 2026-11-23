@@ -1397,7 +1397,10 @@ The headless proof, and why this Mac cannot show it:
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's
-    two plists are held to it when `dist/legacy` is there.
+    two plists are held to it when `dist/legacy` is there. A passing case also
+    requires the verifier's summary to name the image it read, since
+    `clean-package.yml` now reads that line to decide a packaging run passed:
+    without the name, a verdict about another file would look the same.
     That proves the reasoning, not Apple's tools: no certificate is used and no
     image is notarised, so a pass here says the reasoning holds, and the
     packaging run's own verify step is still what puts Apple's tools to a real

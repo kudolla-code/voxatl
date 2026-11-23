@@ -278,8 +278,13 @@ expect_rc() {
     [ "$rc" -eq "$1" ] || { printf 'FAIL  %s: exit %d, expected %d\n' "$name" "$rc" "$1"; problems=$((problems + 1)); }
 }
 expect_zero_failures() {
-    grep -Eq '^verify  [0-9]+ checks, 0 failures' "$log" \
-        || { printf 'FAIL  %s: expected no failures, got %s\n' "$name" "$(grep -E '^verify  ' "$log" | tail -1)"; problems=$((problems + 1)); }
+    # The summary names the image it read, so a passing case has to carry this
+    # case's own file: a verifier that stopped naming it would let a verdict
+    # about another image stand in for this one, which is what
+    # clean-package.yml's log step reads the line for.
+    grep -Fq -- "verify  $img  " "$log" \
+        && grep -Eq '^verify  .*  [0-9]+ checks, 0 failures' "$log" \
+        || { printf 'FAIL  %s: expected no failures naming %s, got %s\n' "$name" "$img" "$(grep -E '^verify  ' "$log" | tail -1)"; problems=$((problems + 1)); }
 }
 
 # 1. the ordinary image: ad-hoc, every check that can run passes

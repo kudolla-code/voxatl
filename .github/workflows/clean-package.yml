@@ -139,19 +139,22 @@ jobs:
       # second mount passes on its own while the run's gate is gone, which is
       # the failure the claim is here to catch. So one passing line in the log
       # can only be the verifier this run ended with, and it is that script's
-      # own summary rather than a message build-dmg.sh is free to reword. The
-      # skip count is allowed through because the verifier's budget already
+      # own summary rather than a message build-dmg.sh is free to reword. That
+      # summary names the image it read, and this step asks for the name the job
+      # means: a run that opened some other path leaves no line counted here, so
+      # the file a release uploads cannot pass on a verdict about another one.
+      # The skip count is allowed through because the verifier's budget already
       # refuses a skip this machine does not explain.
-      - name: the run's own verifier said the image matches its record
+      - name: the run's own verifier said dist/VoxAtl.dmg matches its record
         run: |
           set -euo pipefail
-          verdicts="$(grep -cE '^verify +[0-9]+ checks, 0 failures(, [0-9]+ skipped)?$' \
+          verdicts="$(grep -cE '^verify +dist/VoxAtl\.dmg +[0-9]+ checks, 0 failures(, [0-9]+ skipped)?$' \
               "$RUNNER_TEMP/package.log" || true)"
           if [ "${verdicts:-0}" -ne 1 ]; then
-            echo "::error::the packaging log carries ${verdicts:-0} passing verdict(s) from verify-image.sh, not one: the run's own gate is missing or doubled"
+            echo "::error::the packaging log carries ${verdicts:-0} passing verdict(s) from verify-image.sh naming dist/VoxAtl.dmg, not one: the run's own gate is missing, doubled, or read another file"
             exit 1
           fi
-          echo "verify  the run's verifier passed the image once; its checks are above"
+          echo "verify  the run's verifier passed dist/VoxAtl.dmg once; its checks are above"
 
       # The packaging run builds both formats through VoxAtl_All; a person builds
       # one target, and a configure has just rewritten the plist it dresses. This
