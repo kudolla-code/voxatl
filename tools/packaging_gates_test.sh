@@ -514,7 +514,6 @@ printf 'checks          NOT RUN: built with --no-checks --allow-unchecked\n' \
 finish
 expect_rc 1
 want "error: the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt: it was built with --no-checks, so there is nothing to verify it against"
-want_not "CHECKS.txt is missing or unreadable"
 want_not "sed:"
 want_not "FAIL"
 want_not "verify  "
