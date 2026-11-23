@@ -1167,6 +1167,17 @@ the tool takes the logs only:
   PACE's wraptool making a real signature: that still needs the iLok account the
   script documents. It runs in CI beside the proof's own test, which needs no
   more than this one does.
+- `tools/release_gate_test.sh`: the release-gate step in `.github/workflows/aax.yml`,
+  held to its own refusals. That step aims at the one situation it exists for —
+  the validator refusing the ad-hoc bundle this job built — so an exit test
+  loosened to "anything non-zero", or the message grep dropped, would keep CI
+  green: the real validator refuses correctly and the step's passing line is all a
+  run ever prints. The body is read out of the workflow rather than copied into
+  the test, and run against a stub validator that answers 0, 2 and a refusal that
+  does not name the ad-hoc signature; each has to fail the step in its own words,
+  while a refusal that does name it passes. The stub records what it was asked, so
+  the test also holds the step to running the validator with no flag and about the
+  bundle this job built. It builds nothing and signs nothing.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against

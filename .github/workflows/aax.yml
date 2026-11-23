@@ -37,6 +37,7 @@ on:
       - "tools/aax_validate_test.sh"
       - "tools/sign-aax.sh"
       - "tools/sign_aax_test.sh"
+      - "tools/release_gate_test.sh"
       - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh
       # The drawing the validator checks is made by this tool during bootstrap.
       - "tools/icon.py"
@@ -81,6 +82,14 @@ jobs:
       # rather than printing a FAIL line into a green run.
       - name: the signing script's refusals
         run: bash tools/sign_aax_test.sh
+
+      # The release gate's own refusals, before anything is built: the step body is
+      # read out of this file and run against a validator stub that answers 0, 2 and
+      # a refusal for another reason. Its branches only fire when the situation it
+      # exists for occurs, so a weakened one would keep every run green; this costs
+      # a second and needs no bundle.
+      - name: the release-gate step's own refusals
+        run: bash tools/release_gate_test.sh
 
       # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
       # icon and the app skeleton; without the icon the configure stops with its
