@@ -99,6 +99,13 @@ jobs:
       - name: the checksum beside the image
         run: bash tools/publish_hash_test.sh
 
+      # The step this job reads the verdict with, on logs a run could leave: it
+      # is taken out of this file and run, so a regex loosened until any passing
+      # line counts, or a verifier summary reworded until none does, fails here
+      # rather than in a run that guards nothing. Ruby, and a second.
+      - name: the verdict step refuses what it must
+        run: bash tools/verdict_pin_test.sh
+
       # The file a --no-checks run leaves: its name is read out of build-dmg.sh,
       # an image is made holding it, and the verifier has to refuse that image by
       # that name. A rename on either side has no other test behind it.

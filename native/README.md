@@ -1217,6 +1217,20 @@ the tool takes the logs only:
   while a refusal that does name it passes. The stub records what it was asked, so
   the test also holds the step to running the validator with no flag and about the
   bundle this job built. It builds nothing and signs nothing.
+- `tools/verdict_pin_test.sh`: the verdict step in
+  `.github/workflows/clean-package.yml`, held to its own refusals. That step
+  counts one passing `verify` summary in the packaging log and fails the job on
+  anything else, and every branch of it fires only when the log is wrong: the
+  verifier never ran, its verdict was about another image, it passed twice, or
+  the line carries failures. A regex loosened to "a passing line exists", or a
+  summary reworded until nothing matches, leaves the job green over a claim
+  nothing checks — and the packaging run that would exercise it takes an hour,
+  so only a release would find it. The body is read out of the workflow rather
+  than copied into the test, and the log lines it is given are rendered from
+  `tools/verify-image.sh`'s own summary format, so the verifier's spelling and
+  the step's reader are held together here. It needs ruby for the YAML, no image
+  and no mount; `.github/workflows/clean-package.yml` runs it before the
+  package.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
