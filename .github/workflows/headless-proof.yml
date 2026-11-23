@@ -1,5 +1,8 @@
 name: headless packaging proof
 
+permissions:
+  contents: read
+
 # tools/headless_proof.sh is the CI entry point, and it only means something on a
 # machine with nobody logged in at the console: it refuses to start anywhere else
 # (exit 2), because VOXATL_HEADLESS=1 forces the display-less branch, so a desk
@@ -64,7 +67,7 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: the proof's recording, restore and refusals
         run: bash tools/headless_proof_test.sh
       # Needs no wraptool, no iLok account and no certificate: the signing
@@ -91,7 +94,7 @@ jobs:
     runs-on: [self-hosted, macOS, headless]
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       # The script's own gate, stated before it runs so a refusal is explained
       # rather than read as a build failure.
@@ -278,7 +281,7 @@ jobs:
       # warning rather than a second failure stacked on the first.
       - name: image and packaging log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: voxatl-dmg
           path: |
@@ -317,7 +320,7 @@ jobs:
 
       - name: the snapshots and the restore script
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: headless-diagnostics
           path: dist/headless-record

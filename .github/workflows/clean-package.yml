@@ -1,5 +1,8 @@
 name: clean-checkout packaging
 
+permissions:
+  contents: read
+
 # HEAD must be packageable from a bare checkout. build-dmg.sh once required a
 # dist/stage someone had seeded by hand and packaging/icon next to it, so a
 # fresh clone could not package at all — and the counts gate sat behind a
@@ -43,7 +46,7 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       # "Clean" is the claim this job exists to check, so it is stated first: no
       # seeded stage, no build tree, no fetched JUCE, nothing modified. A checkout
@@ -87,8 +90,9 @@ jobs:
 
       # Every suite in tools/ is run by a step somewhere and named in the
       # README, so a new one cannot land the way the swap test did: written,
-      # passing locally, and executed by no job.
-      - name: every suite is wired and written down
+      # passing locally, and executed by no job. The same step holds each
+      # workflow's actions to a commit and its token to `contents: read`.
+      - name: every suite is wired, and no action rides a tag
         run: bash tools/gate_wiring_test.sh
 
       # The bundle rule the two gates carry in two copies, on synthetic trees:
@@ -224,7 +228,7 @@ jobs:
       # the record.
       - name: the record and the run's log, when it failed
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: clean-package-record
           path: |

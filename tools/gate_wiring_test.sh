@@ -76,6 +76,41 @@ for wf in "$root"/.github/workflows/*.yml; do
     done <<< "$(paths_of "$wf")"
 done
 
+# An action named by a tag can change under a commit that was reviewed, so every
+# `uses:` names a commit. The token is the other half of the same question: with
+# no `permissions:` block a job takes the repository default, and these jobs only
+# read what they checked out.
+pinned() { # pinned <owner/repo@ref> -> 0 when the ref is a commit
+    printf '%s\n' "$1" | grep -qE \
+        '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$'
+}
+action_of() { # action_of <uses line>
+    printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/^- //' \
+        -e 's/^uses:[[:space:]]*//' -e 's/[[:space:]]*#.*$//'
+}
+for wf in "$root"/.github/workflows/*.yml; do
+    w="$(basename "$wf")"
+    while IFS= read -r found; do
+        [ -n "$found" ] || continue
+        text="$(action_of "${found#*:}")"
+        if pinned "$text"; then
+            ok "$w pins $text by commit"
+        else
+            fail "$w takes $text by tag, so what runs can change under this commit"
+        fi
+    done <<< "$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' "$wf")"
+    if awk '
+        /^permissions:[[:space:]]*$/ { inside = 1; next }
+        /^[^[:space:]#]/           { inside = 0 }
+        inside && /^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$/ { found = 1 }
+        END { exit !found }
+    ' "$wf"; then
+        ok "$w asks for contents: read and no more"
+    else
+        fail "$w has no top-level permissions: contents: read, so its job takes the default token"
+    fi
+done
+
 # Two controls, so the lookups above are known to be able to answer "no" and to
 # have looked somewhere.
 if [ -z "$(step_in no_such_suite_test.sh)" ] && ! named_in no_such_suite_test.sh
@@ -88,6 +123,12 @@ if [ "$entries" -gt 0 ]; then
     ok "read $entries pull_request path entries out of the workflows"
 else
     fail "no pull_request path entries were read: the scan is not looking where the paths are"
+fi
+if ! pinned "actions/checkout@v4" \
+   && pinned "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"; then
+    ok "a tag is not taken for a commit, and a commit is not taken for a tag"
+else
+    fail "the pin check cannot tell a tag from a commit"
 fi
 
 summary

@@ -1,5 +1,8 @@
 name: AAX build
 
+permissions:
+  contents: read
+
 # tools/aax_validate.py is the only thing that reads an AAX bundle: Pro Tools
 # loads no copy that PACE has not signed, so no run here can open one. The check
 # rides the format's own link — VoxAtl_AAX runs it on the bundle it just wrote —
@@ -54,7 +57,7 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       # The same venv the packaging job uses: the scripts run CMake as
       # `python3 -m cmake`, so the module has to be in the interpreter they call.

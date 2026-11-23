@@ -1103,7 +1103,11 @@ the tool takes the logs only:
   name, so a `pull_request.paths` entry cannot stand in for a step, and it
   requires a name that is not in the tree to come back uncovered. It also reads
   every `pull_request.paths` list and fails a `tools/` entry whose file is gone:
-  a renamed suite leaves a path that wakes nothing and says nothing.
+  a renamed suite leaves a path that wakes nothing and says nothing. And it
+  holds both halves of what a workflow may be: every `uses:` names a commit
+  rather than a tag, since a tag can move under a reviewed PR, and every
+  workflow opens with `permissions: contents: read`, so no job takes the
+  repository default token.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.
