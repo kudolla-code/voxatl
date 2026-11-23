@@ -1101,7 +1101,9 @@ the tool takes the logs only:
   this test was written — and a suite nothing names is one the next person
   cannot find. It looks for `bash tools/<name>` in the workflows, not the plain
   name, so a `pull_request.paths` entry cannot stand in for a step, and it
-  requires a name that is not in the tree to come back uncovered.
+  requires a name that is not in the tree to come back uncovered. It also reads
+  every `pull_request.paths` list and fails a `tools/` entry whose file is gone:
+  a renamed suite leaves a path that wakes nothing and says nothing.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.
