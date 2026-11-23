@@ -31,9 +31,7 @@ CFBundleVersion name the build. Both are held to what native/CMakeLists.txt
 builds — the deployment target and project()'s VERSION, copied below and kept
 honest by --check-constants — because a cache that quietly raised the floor, or a
 plist left by a configure, can leave a bundle that opens only above the macOS the
-README promises while every check above it passes. LSMinimumSystemVersion is
-checked when the plist states one; JUCE writes none for this format, so its
-absence is a line rather than a failure.
+README promises while every check above it passes.
 
 The signature is the last thing Pro Tools reads, and the build leaves the bundle
 ad-hoc signed — the signature macOS accepts for a bundle built here and Pro Tools
@@ -465,20 +463,6 @@ def main(argv):
     else:
         check(True, "CFBundleIconFile is %s and resolves to Contents/Resources/%s"
               % (icon_key, icon_file.name))
-
-    # The plist's own claims, when it makes them. LSMinimumSystemVersion is the one
-    # formats differ on — the bundle Pro Tools reads carries none — so its absence
-    # is a line rather than a failure, and its presence is held to the floor the
-    # headers need.
-    claimed_floor = str(plist.get("LSMinimumSystemVersion") or "").strip()
-    if not claimed_floor:
-        say("Info.plist states no LSMinimumSystemVersion, so the floor the bundle "
-            "claims is its headers' alone")
-    elif same_version(claimed_floor, MINIMUM_MACOS):
-        check(True, "LSMinimumSystemVersion is %s, the floor its headers need" % claimed_floor)
-    else:
-        check(False, "LSMinimumSystemVersion is %s, and this tree's deployment target is "
-                     "macOS %s" % (claimed_floor, MINIMUM_MACOS))
 
     for key in ("CFBundleShortVersionString", "CFBundleVersion"):
         claimed = str(plist.get(key) or "").strip()

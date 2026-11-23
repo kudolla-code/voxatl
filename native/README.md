@@ -1157,22 +1157,20 @@ the tool takes the logs only:
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
   ACF entry points, carrying the identifier, linked against the tree's floor) and
   ad-hoc signs: a bundle not named `.aaxplugin`, one slice, a header floor above
-  the tree's, a floor written the old way beside one written as minos, a plist
-  floor that disagrees with its headers, no icon key, an icon key pointing at
-  nothing, no identifier in the executable, an export missing, the
-  wrong category in the defines, no defines at all (exit 2, unasked), a short
-  version and a build number the tree does not build, a missing short version, no
-  signature with and without `--allow-adhoc`, an ad-hoc one without it, a wrapped
-  one, one codesign will not name, no Info.plist, no executable, and a path that is
-  not a bundle — each required to print its exact line and exit 1 or 2. One more
-  bundle simply loses `LSMinimumSystemVersion`, which is a line rather than a
-  failure because the AAX plist carries none. `--record`, which the build's
-  guard passes, writes the hash a passing run read beside the bundle and leaves
+  the tree's, a floor written the old way beside one written as minos, no icon
+  key, an icon key pointing at nothing, no identifier in the executable, an
+  export missing, the wrong category in the defines, no defines at all (exit 2,
+  unasked), a short version and a build number the tree does not build, a
+  missing short version, no signature with and without `--allow-adhoc`, an
+  ad-hoc one without it, a wrapped one, one codesign will not name, no
+  Info.plist, no executable, and a path that is not a bundle — each required
+  to print its exact line and exit 1 or 2. `--record`, which the build's guard
+  passes, writes the hash a passing run read beside the bundle and leaves
   nothing for a run that failed or could not ask every value: a record beside a
   bundle is what `tools/sign-aax.sh` reads as "this one was checked", so it has
-  to mean that. The validator also asks its own
-  question about the build: `--check-constants` reads `AAX_IDENTIFIER`,
-  `AAX_CATEGORY`, `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and
+  to mean that. The validator also asks its own question about the build:
+  `--check-constants` reads `AAX_IDENTIFIER`, `AAX_CATEGORY`,
+  `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and
   `project()`'s `VERSION` out of `native/CMakeLists.txt` and fails when its own
   copies of them have drifted, because a validator that agrees with a stale copy of
   the build would pass a bundle the build cannot make. The test asks that against

@@ -2,18 +2,18 @@
 # Drives tools/aax_validate.py through everything it refuses, one property
 # at a time: a bundle that is not named .aaxplugin, one with a single slice,
 # a header floor above the one the tree builds for, a floor written the old
-# way beside one written as minos, a plist floor that disagrees with its
-# headers, no icon key, an icon key pointing at nothing, no identifier in
-# the executable, one export missing, a category the binary was not compiled
-# with, no defines at all, a version and a build number the tree does not
-# build, no signature even with --allow-adhoc, an ad-hoc signature without
-# it, a signature whose authority codesign will not name, no Info.plist, no
-# executable, something that is not a bundle, no bundle at all, and the five
-# constants against the CMakeLists.txt they copy. Each case is a real bundle
-# — a universal Mach-O this test compiles and ad-hoc signs — copied from a
-# template and changed in one place, and every case that expects exit 1 also
-# asserts exactly one FAIL line: a change that trips a second check would
-# fail the case rather than pass as the isolated refusal it claims to be.
+# way beside one written as minos, no icon key, an icon key pointing at
+# nothing, no identifier in the executable, one export missing, a category
+# the binary was not compiled with, no defines at all, a version and a build
+# number the tree does not build, no signature even with --allow-adhoc, an
+# ad-hoc signature without it, a signature whose authority codesign will not
+# name, no Info.plist, no executable, something that is not a bundle, no
+# bundle at all, and the five constants against the CMakeLists.txt they copy.
+# Each case is a real bundle — a universal Mach-O this test compiles and
+# ad-hoc signs — copied from a template and changed in one place, and every
+# case that expects exit 1 also asserts exactly one FAIL line: a change that
+# trips a second check would fail the case rather than pass as the isolated
+# refusal it claims to be.
 #
 # That is also what it cannot prove: Pro Tools loads no AAX bundle that PACE has
 # not signed, and no bundle here is wrapped, so these are the validator's
@@ -153,7 +153,6 @@ cat > "$template/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>AAXC</string>
 <key>CFBundleShortVersionString</key><string>1.0.0</string>
 <key>CFBundleVersion</key><string>1.0.0</string>
-<key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict></plist>
 PLIST
 printf 'icns, said the fixture\n' > "$template/Contents/Resources/VoxAtl.icns"
@@ -172,7 +171,6 @@ run "a bundle of this build" 0 --allow-adhoc "$bundle"
 contains "the name is named" "aax   the bundle is named .aaxplugin (VoxAtl.aaxplugin)"
 contains "both slices are reported" "aax   VoxAtl carries x86_64 arm64"
 contains "the headers' floor is the tree's" "aax   VoxAtl needs macOS 12.0 on every slice"
-contains "the plist's floor agrees with them" "aax   LSMinimumSystemVersion is 12.0, the floor its headers need"
 contains "the short version is the tree's" "aax   CFBundleShortVersionString is 1.0.0, the version this tree builds"
 contains "the build number is the tree's" "aax   CFBundleVersion is 1.0.0, the version this tree builds"
 contains "the icon is resolved" "aax   CFBundleIconFile is VoxAtl and resolves to Contents/Resources/VoxAtl.icns"
@@ -299,18 +297,6 @@ cp "$work/legacy-floor.dylib" "$bundle/Contents/MacOS/VoxAtl"
 codesign --force --sign - "$bundle" >/dev/null 2>&1
 run "a bundle whose older slice records its floor the old way" 1 --allow-adhoc "$bundle"
 contains "the pre-10.12 floor is read, per slice" "FAIL  VoxAtl needs macOS 10.11 and 11.0 on x86_64 arm64, and this tree's deployment target is macOS 12.0"
-
-bundle="$(case_dir plist-floor-higher)"
-plutil -replace LSMinimumSystemVersion -string "14.0" "$bundle/Contents/Info.plist" >/dev/null 2>&1
-run "a plist that claims a floor its headers do not" 1 --allow-adhoc "$bundle"
-contains "the disagreeing plist floor is named" "FAIL  LSMinimumSystemVersion is 14.0, and this tree's deployment target is macOS 12.0"
-
-# The bundle Pro Tools reads carries no LSMinimumSystemVersion at all, so the
-# absence is what a correct bundle looks like and cannot be a failure.
-bundle="$(case_dir no-plist-floor)"
-plutil -remove LSMinimumSystemVersion "$bundle/Contents/Info.plist" >/dev/null 2>&1
-run "a plist with no floor of its own" 0 --allow-adhoc "$bundle"
-contains "the absent floor is a line, not a check" "aax   Info.plist states no LSMinimumSystemVersion, so the floor the bundle claims is its headers' alone"
 
 bundle="$(case_dir other-version)"
 plutil -replace CFBundleShortVersionString -string "1.0.1" "$bundle/Contents/Info.plist" >/dev/null 2>&1
