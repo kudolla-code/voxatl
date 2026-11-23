@@ -190,7 +190,11 @@ Info.plist, and writes those and the time it finished in
 `dist/legacy/BUILD.txt`: that file, not a constant in `tools/build-dmg.sh`, is
 what the image's record claims about the payload. A BUILD.txt that does
 not say all four stops the packaging run, so an Intel pair left over from
-an older build cannot sit beside this run's universal one unnamed.
+an older build cannot sit beside this run's universal one unnamed. It also
+has to carry the editor hash the panel's notice compares against, since a
+Mac on 10.11–11 is now the one that installs this pair: an Intel build
+from older editor sources would make that notice fire on a correct
+install.
 
 Install them where the host looks:
 

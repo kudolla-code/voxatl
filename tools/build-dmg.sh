@@ -578,6 +578,23 @@ if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
     mkdir -p dist/stage/Plug-Ins-10.11
     ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
     ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
+    # The panel's notice compares an installed bundle against the editor hash this
+    # app carries, and a Mac on 10.11 through 11 is now the one that installs this
+    # pair: an Intel build from older editor sources would show "not the ones this
+    # build was made with" on every one of them, for plug-ins that are the image's
+    # own. The same bytes test the app's stamp makes for the shipped pair is made
+    # here, so a stale dist/legacy stops the run instead of the panel.
+    for legacy_bundle in dist/stage/Plug-Ins-10.11/*; do
+        [ -d "$legacy_bundle" ] || continue
+        carried=0
+        for file in "$legacy_bundle/Contents/MacOS"/*; do
+            if [ -f "$file" ] && grep -qF -- "$editor_sha" "$file"; then
+                carried=1
+            fi
+        done
+        [ "$carried" = "1" ] \
+            || die "$(basename "$legacy_bundle") does not carry the editor hash this app carries, so the panel would report the 10.11 Mac's own plug-ins as another build's: rebuild it with bash tools/build-legacy.sh"
+    done
 fi
 # The double-clickable installer in the image is this repository's installer,
 # byte for byte. It is also what the packaging run executes below, so the route a
