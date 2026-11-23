@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Drives tools/aax_validate.py through everything it refuses, one property at a
-# time: a bundle that is not named .aaxplugin, one with a single slice, a header
-# floor above the one the tree builds for, a plist floor that disagrees with its
-# headers, no icon key, an icon key pointing at nothing, no identifier in the
-# executable, one export missing, a category the binary was not compiled with, no
-# defines at all, a version and a build number the tree does not build, no
-# signature even with --allow-adhoc, an ad-hoc signature without it, a signature
-# whose authority codesign will not name, no Info.plist, no executable, something
-# that is not a bundle, no bundle at all, and the five constants against the
-# CMakeLists.txt they copy. Each case is a real bundle — a universal
-# Mach-O this test compiles and ad-hoc signs — copied from a template and changed
-# in one place, and every case that expects exit 1 also asserts exactly one FAIL
-# line: a change that trips a second check would fail the case rather than pass as
-# the isolated refusal it claims to be.
+# Drives tools/aax_validate.py through everything it refuses, one property
+# at a time: a bundle that is not named .aaxplugin, one with a single slice,
+# a header floor above the one the tree builds for, a floor written the old
+# way beside one written as minos, a plist floor that disagrees with its
+# headers, no icon key, an icon key pointing at nothing, no identifier in
+# the executable, one export missing, a category the binary was not compiled
+# with, no defines at all, a version and a build number the tree does not
+# build, no signature even with --allow-adhoc, an ad-hoc signature without
+# it, a signature whose authority codesign will not name, no Info.plist, no
+# executable, something that is not a bundle, no bundle at all, and the five
+# constants against the CMakeLists.txt they copy. Each case is a real bundle
+# — a universal Mach-O this test compiles and ad-hoc signs — copied from a
+# template and changed in one place, and every case that expects exit 1 also
+# asserts exactly one FAIL line: a change that trips a second check would
+# fail the case rather than pass as the isolated refusal it claims to be.
 #
 # That is also what it cannot prove: Pro Tools loads no AAX bundle that PACE has
 # not signed, and no bundle here is wrapped, so these are the validator's
@@ -112,12 +113,28 @@ compile() { # compile <binary> <deployment target> [extra cc arguments…]
         -o "$1" "$work/plugin.c" "${@:3}" \
         2>"$work/cc.log" || { fail "the fixture binary compiles ($1): $(tail -2 "$work/cc.log")"; return 1; }
 }
+# A deployment target below 10.12 is recorded as LC_VERSION_MIN_MACOSX instead of
+# LC_BUILD_VERSION, and arm64 has no such target to link for, so the old load
+# command appears on an x86_64 slice linked at 10.11, joined here to an arm64
+# slice at its own first macOS. The bundle then carries both load commands, which
+# is what the two branches of floors_of are for.
+compile_legacy() { # compile_legacy <binary>
+    cc -arch x86_64 -mmacosx-version-min=10.11 -dynamiclib \
+        -o "$work/legacy-x86_64" "$work/plugin.c" 2>"$work/cc.log" \
+        || { fail "the 10.11 fixture slice compiles: $(tail -2 "$work/cc.log")"; return 1; }
+    cc -arch arm64 -mmacosx-version-min=11.0 -dynamiclib \
+        -o "$work/legacy-arm64" "$work/plugin.c" 2>"$work/cc.log" \
+        || { fail "the arm64 fixture slice compiles: $(tail -2 "$work/cc.log")"; return 1; }
+    lipo -create "$work/legacy-x86_64" "$work/legacy-arm64" -output "$1" 2>"$work/cc.log" \
+        || { fail "the fixture slices lipo together: $(tail -2 "$work/cc.log")"; return 1; }
+}
 # The floor the tree promises, so the fixture is a bundle this build could make;
 # one binary above it is what a cache-raised deployment target leaves behind.
 compile "$work/full.dylib" 12.0 || exit 1
 compile "$work/no-unload.dylib" 12.0 -DNO_UNLOAD || exit 1
 compile "$work/no-identifier.dylib" 12.0 -DNO_IDENTIFIER || exit 1
 compile "$work/newer-floor.dylib" 14.0 || exit 1
+compile_legacy "$work/legacy-floor.dylib" || exit 1
 
 # The template every case copies: the plist, icon and ad-hoc signature the build
 # gives the real bundle, and the defines above it the way JuceLibraryCode sits
@@ -226,6 +243,17 @@ cp "$work/newer-floor.dylib" "$bundle/Contents/MacOS/VoxAtl"
 codesign --force --sign - "$bundle" >/dev/null 2>&1
 run "a bundle linked against a newer macOS" 1 --allow-adhoc "$bundle"
 contains "the floor its headers need is named" "FAIL  VoxAtl needs macOS 14.0 on x86_64 arm64, and this tree's deployment target is macOS 12.0"
+
+# The x86_64 slice was linked before 10.12, so its floor is the older load command
+# vtool prints as `version`; the arm64 slice beside it is at 11.0, a `minos`. Both
+# have to be read, and both have to be named: each slice prints its own claim.
+# This is the only case that reaches floors_of's LC_VERSION_MIN_MACOSX branch,
+# whose marker vtool writes on a line beginning `cmd`.
+bundle="$(case_dir legacy-floor)"
+cp "$work/legacy-floor.dylib" "$bundle/Contents/MacOS/VoxAtl"
+codesign --force --sign - "$bundle" >/dev/null 2>&1
+run "a bundle whose older slice records its floor the old way" 1 --allow-adhoc "$bundle"
+contains "the pre-10.12 floor is read, per slice" "FAIL  VoxAtl needs macOS 10.11 and 11.0 on x86_64 arm64, and this tree's deployment target is macOS 12.0"
 
 bundle="$(case_dir plist-floor-higher)"
 plutil -replace LSMinimumSystemVersion -string "14.0" "$bundle/Contents/Info.plist" >/dev/null 2>&1

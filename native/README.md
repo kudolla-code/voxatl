@@ -1125,8 +1125,9 @@ the tool takes the logs only:
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
   ACF entry points, carrying the identifier, linked against the tree's floor) and
   ad-hoc signs: a bundle not named `.aaxplugin`, one slice, a header floor above
-  the tree's, a plist floor that disagrees with its headers, no icon key, an icon
-  key pointing at nothing, no identifier in the executable, an export missing, the
+  the tree's, a floor written the old way beside one written as minos, a plist
+  floor that disagrees with its headers, no icon key, an icon key pointing at
+  nothing, no identifier in the executable, an export missing, the
   wrong category in the defines, no defines at all (exit 2, unasked), a short
   version and a build number the tree does not build, a missing short version, no
   signature with and without `--allow-adhoc`, an ad-hoc one without it, a wrapped

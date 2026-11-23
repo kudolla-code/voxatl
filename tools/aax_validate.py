@@ -152,7 +152,7 @@ def exports_of(binary):
 def same_version(left, right):
     """12, 12.0 and 12.0.0 are the same claim: trailing zeros are not a version."""
     def parts(text):
-        words = [word for word in str(text).split(".") if word]
+        words = str(text).split(".")
         while len(words) > 1 and words[-1] == "0":
             words.pop()
         return words
@@ -160,12 +160,14 @@ def same_version(left, right):
 
 
 def floors_of(binary, slices):
-    """Each slice's minimum macOS, as vtool names it, or None when it cannot be asked.
+    """Each slice's minimum macOS, as vtool names it; None when it cannot be asked.
 
-    One block per architecture: `minos` under LC_BUILD_VERSION, and `version` under
-    the older LC_VERSION_MIN_MACOSX, which a pre-10.12 deployment target still
-    writes. vtool prints no architecture header for a single-slice file, so its one
-    floor is given to the slices lipo read.
+    One block per architecture: `minos` under LC_BUILD_VERSION, and the `version`
+    under LC_VERSION_MIN_MACOSX, which a pre-10.12 deployment target still writes.
+    That load command comes after `cmd` on its own line, and `version` also names
+    the tool that linked the slice, so the marker is what tells the two apart. vtool
+    prints no architecture header for a single-slice file, so its one floor is
+    given to the slices lipo read.
     """
     tool = shutil.which("vtool")
     if tool is None:
@@ -177,33 +179,26 @@ def floors_of(binary, slices):
         return None
     if finished.returncode != 0:
         return None
+
+    def floor_in(block):
+        found = re.search(r"^\s*minos +(\S+)$", block, re.M)
+        if found:
+            return found.group(1)
+        if re.search(r"^\s*cmd +LC_VERSION_MIN_MACOSX$", block, re.M):
+            found = re.search(r"^\s*version +(\S+)$", block, re.M)
+            if found:
+                return found.group(1)
+        return None
+
+    blocks = re.split(r"^.*\(architecture ([^)]+)\):\s*$", finished.stdout, flags=re.M)
+    if len(blocks) == 1:
+        floor = floor_in(blocks[0])
+        return {} if floor is None else dict.fromkeys(slices, floor)
     floors = {}
-    unnamed = []
-    arch = None
-    legacy = False
-    for line in finished.stdout.splitlines():
-        header = re.search(r"\(architecture ([^)]+)\):", line)
-        if header:
-            arch, legacy = header.group(1), False
-            continue
-        words = line.split()
-        if not words:
-            continue
-        found = None
-        if words[0] == "minos" and len(words) > 1:
-            found = words[1]
-        elif words[0] == "LC_VERSION_MIN_MACOSX":
-            legacy = True
-        elif legacy and words[0] == "version" and len(words) > 1:
-            found, legacy = words[1], False
-        if found is None:
-            continue
-        if arch is None:
-            unnamed.append(found)
-        else:
-            floors[arch] = found
-    if not floors and unnamed:
-        return {name: unnamed[0] for name in slices}
+    for arch, block in zip(blocks[1::2], blocks[2::2]):
+        floor = floor_in(block)
+        if floor is not None:
+            floors[arch] = floor
     return floors
 
 
