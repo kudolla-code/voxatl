@@ -1290,10 +1290,10 @@ The headless proof, and why this Mac cannot show it:
     the record was written, a machine with no checkout, where the stage hash and
     the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
-    in is what decides
-    whether a checkout is there, so a lost helper buys no allowance. Two further cases read the
-    packaging run's script rather than run it: that it asks `dist/plugins` the
-    payload rule, and that `discard_image` comes before a new image is written.
+    in is what decides whether a checkout is there, so a lost helper buys no
+    allowance. Two further cases read the packaging run's script rather than run
+    it: that it asks `dist/plugins` the payload rule, and that it still calls
+    `discard_image`.
     That proves the reasoning, not Apple's tools: no certificate is used and no
     image is notarised, so a pass here says the reasoning holds, and the
     packaging run's own verify step is still what puts Apple's tools to a real

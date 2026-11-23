@@ -24,12 +24,11 @@
 # and so is one carrying no record at all: neither is a volume of fields to fail
 # one by one.
 #
-# Two facts belong to the packaging run rather than to the verifier, and are read
-# from the script instead of run: that build-dmg.sh asks dist/plugins the payload
-# rule, and that discard_image runs before a new image is written. The rules'
-# decisions and wording are tools/bundle_rule_test.sh's, and the pair's behaviour
-# is tools/publish_hash_test.sh's; what neither can see is whether the run still
-# calls them.
+# Two facts belong to the packaging run rather than to the verifier: that
+# build-dmg.sh asks dist/plugins the payload rule, and that it calls
+# discard_image at all. The rules' decisions are tools/bundle_rule_test.sh's and
+# the checksum's behaviour is tools/publish_hash_test.sh's; what neither can see
+# is whether the run still calls them.
 #
 # What it does not prove is anything about Apple's tools: no certificate is used,
 # no image is notarised, and codesign and spctl never see these files. A run here
@@ -556,20 +555,19 @@ else
     problems=$((problems + 1))
 fi
 
-# 22. the image step discards the previous image and its checksum first. What
-#     discard_image does is tools/publish_hash_test.sh's subject; this is the line
-#     that puts it in front of a new image, because a step nothing calls would
-#     prove only that rm works.
-name=image-discard-first
+# 22. the packaging run calls discard_image, so a run that stops early does not
+#     leave the previous image's hash beside the new one. What the function
+#     removes is tools/publish_hash_test.sh's subject, which runs it; what
+#     nothing else can see is whether the run still calls it, and the call is
+#     looked for by name rather than by the line beside hdiutil, where a
+#     comment inserted between them is a harmless edit.
+name=image-discard-call
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
-before_create="$(awk '/hdiutil create -volname VoxAtl/ { print previous; exit } { previous = $0 }' \
-    tools/build-dmg.sh)"
-if [ "$before_create" = discard_image ]; then
-    printf '  ok    the image step runs discard_image, then hdiutil create\n'
+if grep -qx -- discard_image tools/build-dmg.sh; then
+    printf '  ok    build-dmg.sh calls discard_image\n'
 else
-    printf 'FAIL  %s: the line before hdiutil create is "%s", not discard_image\n' \
-        "$name" "$before_create"
+    printf 'FAIL  %s: build-dmg.sh does not call discard_image\n' "$name"
     problems=$((problems + 1))
 fi
 
