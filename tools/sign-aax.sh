@@ -177,8 +177,12 @@ esac
 # hash as it now stands, the identity wraptool was given, the wrap configuration
 # by GUID, the time and the script that wrote it. The pair of hashes is the
 # point — the signature is part of the bundle, so the signed hash cannot be the
-# validated one, and a record naming only the second says a bundle was signed
-# without saying it was a bundle a guard had read. Both stay useful afterwards:
+# read one, and a record naming only the second says a bundle was signed without
+# saying it was a bundle a guard had read. The two keys are `guard sha256` and
+# `sha256` rather than one word twice, because the guard's own .validated.txt
+# already gives `validated` to the time it ran: a reader taking the first
+# `validated` line of both files would get a clock and call it a hash.
+# Both stay useful afterwards:
 # a bundle rebuilt since hashes to something else, so a record beside it either
 # names the signature it carries or does not match it. The signed hash is taken
 # here rather than reused from the guard's record above, because the signature
@@ -191,14 +195,14 @@ tmp="${record}.tmp.$$"
 {
     printf '%s, signed for Pro Tools\n\n' "$bundle_name"
     printf 'sha256          %s\n' "$bundle_hash"
-    printf 'validated       %s\n' "$validated_hash"
+    printf 'guard sha256     %s\n' "$validated_hash"
     printf 'signature       %s\n' "$authority"
     printf 'wrap guid       %s\n' "$PACE_WCGUID"
     printf 'signed          %s\n' "$signed_at"
     printf 'signed by       tools/sign-aax.sh %s\n' "$signer_tool"
-    printf '\n# validated is the bundle the guard read and this signature was made\n'
-    printf '# on; sha256 is the signed bundle. A bundle that no longer hashes to\n'
-    printf '# that is not the one this record was written for.\n'
+    printf '\n# guard sha256 is the bundle the guard read and this signature was\n'
+    printf '# made on; sha256 is the signed bundle. A bundle that no longer hashes\n'
+    printf '# to that is not the one this record was written for.\n'
 } > "$tmp" 2>/dev/null && mv "$tmp" "$record" 2>/dev/null || {
     rm -f "$tmp"
     failed "the bundle is signed, but its record could not be written at $record: without it nothing says which bundle carries this signature"

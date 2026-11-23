@@ -404,7 +404,7 @@ validated_hash="$(sed -n 's/^sha256  *//p' "$signed.validated.txt" | head -1)"
 PATH="$work/codesign-ok:$PATH" STUB_WRAP=rewrite bash "$subject" "$signed" > "$work/out" 2>&1; rc=$?
 expect "a signature that changes the bundle still exits 0" 0 "$rc"
 record="$signed.signed.txt"
-record_has "the record names the hash the guard validated" "validated       $validated_hash"
+record_has "the record names the hash the guard validated" "guard sha256     $validated_hash"
 record_has "and the hash the bundle has with the signature in it" "sha256          $(tree_hash "$signed")"
 if [ -n "$validated_hash" ] && [ "$validated_hash" != "$(tree_hash "$signed")" ]; then
     ok "the signature changed the bundle, so the two hashes differ"

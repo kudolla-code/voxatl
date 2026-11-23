@@ -162,17 +162,19 @@ needs `iloktool cloud --open` around the run; a plugged-in one does not. Pro
 Tools reads the bundle from `/Library/Application Support/Avid/Audio/Plug-Ins`,
 and the next `VoxAtl_AAX` build replaces the signature with the ad-hoc one.
 
-Because that replacement is silent, a signed bundle leaves its own record beside
-it, in `VoxAtl.aaxplugin.signed.txt`: the hash the guard read and the signature
-was made on, the bundle's hash as it stands with the signature in it, the
-identity wraptool was given, the wrap configuration's GUID, the time in UTC, and
-the script that wrote it. Both hashes are there because a signature is part of
-the bundle: the second cannot be the first, and a record naming only one would
-show that a bundle was signed without showing it was the bundle a guard had
-passed. The record sits outside the bundle so it cannot change what was signed,
-and the pair is what a release points at — a bundle rebuilt since hashes to
-something else, so a record beside it either names the signature it carries or
-does not match it.
+Because that replacement is silent, a signed bundle leaves its own record
+beside it, in `VoxAtl.aaxplugin.signed.txt`: `guard sha256`, the hash the guard
+read and the signature was made on, and `sha256`, the bundle's hash as it
+stands with the signature in it — then the identity wraptool was given, the
+wrap configuration's GUID, the time in UTC, and the script that wrote it. The
+keys are named apart because the guard's own record gives `validated` to the
+time it ran. Both hashes are there because a signature is part of the bundle:
+the second cannot be the first, and a record naming only one would show that a
+bundle was signed without showing it was the bundle a guard had passed. The
+record sits outside the bundle so it cannot change what was signed, and the
+pair is what a release points at — a bundle rebuilt since hashes to something
+else, so a record beside it either names the signature it carries or does not
+match it.
 
 This is the native AAX target over the same DSP code as the other two formats;
 AAX DSP is not built.
