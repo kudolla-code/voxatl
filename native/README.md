@@ -1221,30 +1221,30 @@ the tool takes the logs only:
   bundle this job built. It builds nothing and signs nothing.
 - `tools/verdict_pin_test.sh`: the verdict step in
   `.github/workflows/clean-package.yml`, held to its own refusals. That step
-  counts one passing `verify` summary in the packaging log and fails the job on
-  anything else, and every branch of it fires only when the log is wrong: the
-  verifier never ran, its verdict was about another image, it passed twice, or
-  the line carries failures. A regex loosened to "a passing line exists", or a
-  summary reworded until nothing matches, leaves the job green over a claim
-  nothing checks — and the packaging run that would exercise it takes an hour,
-  so only a release would find it. The body is read out of the workflow rather
-  than copied into the test, and the log lines it is given are rendered from
-  `tools/verify-image.sh`'s own summary format, so the verifier's spelling and
-  the step's reader are held together here. It needs ruby for the YAML, no image
-  and no mount; `.github/workflows/clean-package.yml` runs it before the
-  package.
-- `tools/guard_pin_test.sh`: the guard-verdict step in `.github/workflows/aax.yml`,
-  held to its own refusals. That step counts one passing `aax` summary in the
+  counts one passing `verify` summary in the packaging log, and three weakenings
+  would leave the job green with the claim unchecked: a regex that stops naming
+  the image, a count loosened until any pass does, and a pattern that reads a
+  failing line as a pass. Each is one case here and fails the suite on the
+  change that makes it, where the packaging run that would expose it takes an
+  hour. The body is read out of the workflow rather than copied into the test,
+  and the line it must accept is rendered from `tools/verify-image.sh`'s own
+  summary text, so the verifier's spelling and the step's reader are held
+  together. It needs ruby for the YAML, no image and no mount;
+  `.github/workflows/clean-package.yml` runs it before the package.
+- `tools/guard_pin_test.sh`: the guard-verdict step in
+  `.github/workflows/aax.yml`, held to its own refusals. That step counts one
+  passing `aax` summary in the
   build log, and every branch of it fires only when the log is wrong: the guard
   never ran, its verdict was about another bundle, it passed twice, or the line
   carries failures. A regex loosened to "a passing line exists", or a summary
   reworded until it stops naming the bundle, leaves the job green over a claim
   nothing checks — and the link that would exercise it needs the AAX SDK and
-  minutes, so a release would find it rather than CI. The body is read out of the
-  workflow rather than copied into the test, and the log lines it is given are
-  rendered from `tools/aax_validate.py`'s own summary format, so the validator's
-  spelling and the step's reader are held together here. It needs ruby for the
-  YAML, no bundle and no link; aax.yml runs it before anything is built.
+  minutes, so a release would find it rather than CI. The body is read out of
+  the workflow rather than copied into the test, and the log lines it is given
+  are rendered from `tools/aax_validate.py`'s own summary format, so the
+  validator's spelling and the step's reader are held together here. It needs
+  ruby for the YAML, no bundle and no link; aax.yml runs it before anything is
+  built.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Run it by hand after a packaging run, ideally on a Mac that has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
