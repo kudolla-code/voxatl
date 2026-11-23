@@ -49,10 +49,6 @@
 # when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
-# An image built with --no-checks carries CHECKS-NOT-RUN.txt in place of a record.
-# There is nothing to hold it to, so that is reported once and the run stops, rather
-# than failing a check for every field of a record that is not there.
-#
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
 set -euo pipefail
 
