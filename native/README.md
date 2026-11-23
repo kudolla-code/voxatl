@@ -1338,10 +1338,15 @@ The headless proof, and why this Mac cannot show it:
     bundle signed by a second Developer ID still verifies on its own, and a signed
     image does not always report a team of its own to compare against; the
     architectures and minimum macOS in their Mach-O headers the ones the record
-    claims; each plist the version and floor the record states — both version
-    keys, and the floor only where a plist states one, because JUCE writes none
-    for the AU and the VST3 — which is what stops an image shipping the version a
-    configure last wrote rather than the one this tree builds; `Editor-SHA.txt`
+    claims; every plist the image carries the version and floor the record
+    states — the app, the AU and the VST3, and the Intel pair when the run
+    staged one, whose floor is the one its own line states; both version keys,
+    and the floor only where a plist states one, because JUCE writes none for
+    the AU and the VST3 — which is what stops an image shipping the version a
+    configure last wrote rather than the one this tree builds. Which plists
+    those are is the image's answer, not the script's list: one it does not
+    read is a failure, so a helper's or a framework's plist cannot arrive
+    unchecked; `Editor-SHA.txt`
     the hash it names; `CHECKS.txt` byte-identical to the
     record sealed inside the app; the hashes the record states for its stage and
     its tools — the installer held to `tools/install-plugins.sh`'s line out of the
@@ -1376,7 +1381,8 @@ The headless proof, and why this Mac cannot show it:
     that reports no TeamIdentifier, Gatekeeper off, a rejected image, a stray
     bundle and a stray bundle-named file, a payload whose bundles are gone, one
     missing a single bundle and one missing its app, the optional 10.11 payload
-    with and without its record line, an AAX planted at the volume root, beside
+    with and without its record line and with a plist naming another version, a
+    plist the verifier does not read, an AAX planted at the volume root, beside
     the AU and nested inside the app, an app plist naming another version, one
     claiming a floor the tree does not build, a record stating no version at all,
     an installer whose bytes are not the ones the record fingerprints, a
@@ -1388,7 +1394,8 @@ The headless proof, and why this Mac cannot show it:
     allowance. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
-    that a plist naming another version stops the run.
+    that a plist naming another version stops the run, and that the Intel pair's
+    two plists are held to it when `dist/legacy` is there.
     That proves the reasoning, not Apple's tools: no certificate is used and no
     image is notarised, so a pass here says the reasoning holds, and the
     packaging run's own verify step is still what puts Apple's tools to a real

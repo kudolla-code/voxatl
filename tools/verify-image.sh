@@ -460,7 +460,6 @@ if [ -z "$floor_line" ]; then
     fail "the record states no 'deployment macOS X' floor, so no plist's floor is checked"
 fi
 version_rule="$(printf '%s' "$version_line" | sed -E 's/(\.0)+$//')"
-floor_rule="$(printf '%s' "$floor_line" | sed -E 's/(\.0)+$//')"
 
 # claim_of <plist> <key>: the value the plist states, or empty when it states none.
 # plutil writes its "Could not extract value" answer to stdout and exits non-zero,
@@ -473,11 +472,13 @@ claim_of() {
     fi
 }
 
-# claims <bundle> <what>: each plist held to the record's two answers. A value the
-# record does not state is a failure said once above, so it is not asked again here
-# and reported as one per bundle.
+# claims <bundle> <what> [the floor to hold it to]: each plist held to the
+# record's two answers. A value the record does not state is a failure said once
+# above, so it is not asked again here and reported as one per bundle. The floor
+# is the caller's when it names one — the Intel pair is built for an older macOS
+# than the image's own `deployment` line says — and that line otherwise.
 claims() {
-    local bundle="$1" what="$2" plist claimed stated rule
+    local bundle="$1" what="$2" floor="${3-$floor_line}" plist claimed stated
     plist="$bundle/Contents/Info.plist"
     if [ ! -f "$plist" ] || [ ! -r "$plist" ]; then
         fail "$what carries no readable Contents/Info.plist"
@@ -497,20 +498,47 @@ claims() {
     stated="$(claim_of "$plist" LSMinimumSystemVersion)"
     if [ -z "$stated" ]; then
         ok "$what states no LSMinimumSystemVersion, so the floor it claims is its headers' alone"
-    elif [ -z "$floor_line" ]; then
-        : # the missing line above is the failure; a second one per bundle is noise
-    elif [ "$(printf '%s' "$stated" | sed -E 's/(\.0)+$//')" = "$floor_rule" ]; then
+    elif [ -z "$floor" ]; then
+        : # the record's missing line is the failure; a second one per bundle is noise
+    elif [ "$(printf '%s' "$stated" | sed -E 's/(\.0)+$//')" \
+             = "$(printf '%s' "$floor" | sed -E 's/(\.0)+$//')" ]; then
         ok "$what needs macOS $stated, the floor the record names"
     else
-        fail "$what needs macOS $stated, the record names macOS $floor_line"
+        fail "$what needs macOS $stated, the record names macOS $floor"
     fi
 }
 
-# The three the image's own About page and the hosts' registrars read. The Intel
-# pair is not among them: its floor is 10.11 and its own line states it.
-for plist_path in "$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3"; do
-    claims "$plist_path" "${plist_path#"$vol"/}"
+# Every plist the image carries: the three its About page and the hosts'
+# registrars read, and the Intel pair when the run staged one. The pair's floor
+# is the floor its own line states, because that payload is built for 10.11
+# while the rest is not; its version is the record's like the others', since the
+# packaging run writes one version into every plist it stages.
+legacy_floor=""
+if [ -d "$vol/Plug-Ins-10.11" ]; then
+    legacy_floor="$(sed -n 's/^  plug-ins 10\.11 macOS \([0-9.]*\)+, .*/\1/p' \
+        "$record" 2>/dev/null | head -1)"
+fi
+plist_bundles=(VoxAtl.app Plug-Ins/VoxAtl.component Plug-Ins/VoxAtl.vst3)
+[ ! -d "$vol/Plug-Ins-10.11" ] \
+    || plist_bundles+=(Plug-Ins-10.11/VoxAtl.component Plug-Ins-10.11/VoxAtl.vst3)
+held=" "
+for plist_bundle in "${plist_bundles[@]}"; do
+    plist_floor="$floor_line"
+    case "$plist_bundle" in Plug-Ins-10.11/*) plist_floor="$legacy_floor" ;; esac
+    held="$held$plist_bundle/Contents/Info.plist "
+    claims "$vol/$plist_bundle" "$plist_bundle" "$plist_floor"
 done
+
+# A plist this script did not read is one nothing holds to the record, and the
+# claim above is about every plist in the image rather than about the list: a
+# helper's, a framework's or a resource bundle's plist would otherwise arrive
+# unread while every line before this still passed.
+while IFS= read -r found; do
+    case "$held" in
+        *" $found "*) ;;
+        *) fail "$found is a plist in the image that this script does not read, so nothing holds its version and floor to the record" ;;
+    esac
+done < <(cd "$vol" && find . -name '*.plist' -type f | sed 's|^\./||' | LC_ALL=C sort)
 
 # ---- the editor hash the app and its plug-ins share ------------------------
 

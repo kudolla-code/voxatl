@@ -444,6 +444,7 @@ expect_rc 0
 expect_zero_failures
 want "ok    the record claims macOS $minos+, $archs for Plug-Ins-10.11"
 want "ok    Plug-Ins-10.11/VoxAtl.component carries $archs"
+want "ok    Plug-Ins-10.11/VoxAtl.component reports CFBundleShortVersionString $plist_version, the version the record names"
 
 # 13. the payload without its line: an unchecked payload is a failure, not a pass
 begin legacy-line-missing
@@ -701,11 +702,46 @@ plutil -replace CFBundleShortVersionString -string "9.9.9" \
 step_status=0
 bash "$step_tree/run.sh" "$step_tree" > "$step_tree/out" 2>&1 || step_status=$?
 if [ "$step_status" -eq 1 ] \
-    && grep -q "VoxAtl.vst3 reports CFBundleShortVersionString 9.9.9, and this tree builds $plist_version" \
+    && grep -q "plugins/VoxAtl.vst3 reports CFBundleShortVersionString 9.9.9, and this tree builds $plist_version" \
         "$step_tree/out"; then
     printf '  ok    a plist naming another version stops the run, and says which\n'
 else
     printf 'FAIL  %s: a plist naming 9.9.9 did not stop the step (exit %d)\n' "$name" "$step_status"
+    sed 's/^/  /' "$step_tree/out"
+    problems=$((problems + 1))
+fi
+# The Intel pair, when dist/legacy is there: the run holds its plists to the
+# same version before staging them, so a legacy build left behind is what stops
+# it here rather than two versions in one image with nothing saying which is
+# which.
+plutil -replace CFBundleShortVersionString -string "$plist_version" \
+    "$step_tree/dist/plugins/VoxAtl.vst3/Contents/Info.plist"
+mkdir -p "$step_tree/dist/legacy/VoxAtl.component/Contents" \
+         "$step_tree/dist/legacy/VoxAtl.vst3/Contents"
+cp "$au_src/Contents/Info.plist" \
+    "$step_tree/dist/legacy/VoxAtl.component/Contents/Info.plist"
+cp "$vst_src/Contents/Info.plist" \
+    "$step_tree/dist/legacy/VoxAtl.vst3/Contents/Info.plist"
+step_status=0
+bash "$step_tree/run.sh" "$step_tree" > "$step_tree/out" 2>&1 || step_status=$?
+if [ "$step_status" -eq 0 ] \
+    && [ "$(grep -c "version $plist_version" "$step_tree/out" || true)" -eq 5 ]; then
+    printf '  ok    with dist/legacy present it holds five plists to the version\n'
+else
+    printf 'FAIL  %s: the step did not hold the Intel pair (exit %d)\n' "$name" "$step_status"
+    sed 's/^/  /' "$step_tree/out"
+    problems=$((problems + 1))
+fi
+plutil -replace CFBundleVersion -string "0.9" \
+    "$step_tree/dist/legacy/VoxAtl.vst3/Contents/Info.plist"
+step_status=0
+bash "$step_tree/run.sh" "$step_tree" > "$step_tree/out" 2>&1 || step_status=$?
+if [ "$step_status" -eq 1 ] \
+    && grep -q "legacy/VoxAtl.vst3 reports CFBundleVersion 0.9, and this tree builds $plist_version" \
+        "$step_tree/out"; then
+    printf '  ok    a legacy plist naming another version stops the run too\n'
+else
+    printf 'FAIL  %s: a legacy plist naming 0.9 did not stop the step (exit %d)\n' "$name" "$step_status"
     sed 's/^/  /' "$step_tree/out"
     problems=$((problems + 1))
 fi
@@ -725,6 +761,34 @@ else
     printf 'FAIL  %s: build-dmg.sh does not call discard_image\n' "$name"
     problems=$((problems + 1))
 fi
+
+# 29. the Intel pair's plists are held to the record too: its floor comes from
+#     its own line, and a legacy build left at another version stops the image
+#     rather than shipping panels that report a number the plug-ins beside them
+#     do not
+begin legacy-plist-other-version
+volume --legacy
+plutil -replace CFBundleVersion -string "0.9" \
+    "$vol/Plug-Ins-10.11/VoxAtl.vst3/Contents/Info.plist"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" "yes"
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  Plug-Ins-10.11/VoxAtl.vst3 reports CFBundleVersion 0.9, the record names $plist_version"
+
+# 30. a plist the verifier does not read: "every plist" is a claim about the
+#     image, not about the list in the script, so a fourth one arrives as a
+#     failure rather than sitting in the image unread
+begin plist-not-read
+volume
+mkdir -p "$vol/VoxAtl.app/Contents/Frameworks/Updater.framework/Resources"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n' \
+    > "$vol/VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plist"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plist is a plist in the image that this script does not read, so nothing holds its version and floor to the record"
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"

@@ -518,18 +518,28 @@ plist_claim() {
         printf '%s' "$value"
     fi
 }
-for bundle in "$app" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
+# The Intel pair is copied into the image when dist/legacy exists, so its plists
+# are asked the same question here: a legacy build left at another version would
+# put panels in the image that report a number the plug-ins beside them do not,
+# and nothing else in the run would say so.
+plist_bundles=("$app" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3)
+if [ -d dist/legacy ]; then
+    for legacy_bundle in dist/legacy/VoxAtl.component dist/legacy/VoxAtl.vst3; do
+        [ -d "$legacy_bundle" ] && plist_bundles+=("$legacy_bundle")
+    done
+fi
+for bundle in "${plist_bundles[@]}"; do
     plist="$bundle/Contents/Info.plist"
     for key in CFBundleShortVersionString CFBundleVersion; do
         claimed="$(plist_claim "$plist" "$key")"
         [ -n "$claimed" ] \
-            || die "$(basename "$bundle") has no $key in its Info.plist, so nothing says which version it reports"
+            || die "${bundle#dist/} has no $key in its Info.plist, so nothing says which version it reports"
         [ "$(printf '%s' "$claimed" | sed -E 's/(\.0)+$//')" = "$tree_version_rule" ] \
-            || die "$(basename "$bundle") reports $key $claimed, and this tree builds $tree_version: a configure or the stage left a plist naming another version"
+            || die "${bundle#dist/} reports $key $claimed, and this tree builds $tree_version: a configure or the stage left a plist naming another version"
     done
-    say "  $(basename "$bundle")  version $tree_version"
+    say "  ${bundle#dist/}  version $tree_version"
 done
-note "plists version  the app and both plug-ins name $tree_version, the one native/CMakeLists.txt builds"
+note "plists version  every plist this run stages names $tree_version, the one native/CMakeLists.txt builds"
 
 # The app checks at launch whether the plug-ins installed on this Mac were built
 # from the same editor sources as itself, and says so on the panel when they were
