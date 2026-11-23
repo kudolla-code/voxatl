@@ -55,10 +55,34 @@ fi
 [ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
 [ "$(uname -s)" = "Darwin" ] || die "these are macOS plug-ins"
 
+# A Mac on 10.11 through 11 cannot load the bundles in Plug-Ins: their floor is
+# 12.0, and the image carries the Intel pair beside them for those systems. Only
+# one set is copied, because both use the same two names in the same two folders.
+LEGACY="$(cd "$SOURCE/.." && pwd)/Plug-Ins-10.11"
+os_version="$(sw_vers -productVersion 2>/dev/null || true)"
+case "$os_version" in [0-9]*) ;; *) os_version="" ;; esac
+below_floor=0
+if [ -n "$os_version" ] && [ "${os_version%%.*}" -lt 12 ] 2>/dev/null; then
+    below_floor=1
+fi
+legacy_pair=0
+if [ -d "$LEGACY/$AU_NAME" ] || [ -d "$LEGACY/$VST_NAME" ]; then legacy_pair=1; fi
+if [ "$below_floor" -eq 1 ] && [ "$legacy_pair" -eq 1 ]; then
+    SOURCE="$LEGACY"
+fi
+
 say ""
 say "VoxAtl — installing the plug-ins from:"
 say "  $SOURCE"
 say ""
+if [ "$below_floor" -eq 1 ] && [ "$legacy_pair" -eq 1 ]; then
+    say "  macOS $os_version is below the shipped pair's floor of 12.0: copying the 10.11 build"
+    say ""
+elif [ "$below_floor" -eq 1 ]; then
+    say "  macOS $os_version is below the shipped pair's floor of 12.0, and this image"
+    say "  carries no 10.11 build: what is copied here will not load until macOS 12"
+    say ""
+fi
 
 installed=0
 for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do

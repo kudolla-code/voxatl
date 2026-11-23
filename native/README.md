@@ -206,7 +206,9 @@ package built for other people must not replace the plug-ins on the Mac that bui
 it. `--install-here` puts them in the two folders above instead, so a packaged
 build on the Mac that plays them needs no manual copy — and it is also what puts
 `Plug-Ins-10.11` in an image, since that folder is only staged after the Intel
-build was loaded from an installed copy.
+build was loaded from an installed copy. The image's installer picks one of the
+two pairs by asking the Mac its version: below macOS 12 it copies
+`Plug-Ins-10.11`, since the shipped pair's floor is 12.0, and says so.
 
 The plugin reports its own latency (`shifter grain + 1 + formant stage`), so the
 host can compensate. With the default NORMAL latency mode and formant
@@ -1075,6 +1077,14 @@ the tool takes the logs only:
   leaving an image nothing holds a hash for. It builds nothing and signs nothing,
   so it costs a second; `.github/workflows/clean-package.yml` runs it before the
   package.
+- `tools/install_choice_test.sh`: which pair the installer copies. The image
+  carries `Plug-Ins`, whose floor is 12.0, and `Plug-Ins-10.11` for the systems
+  below it, under the same two bundle names — so one of them is copied: macOS 11
+  gets the Intel pair and a line saying why, macOS 12 gets the shipped pair and
+  nothing about the other, and an image with no 10.11 folder installs the shipped
+  pair and says it will not load there. The version is a `sw_vers` on `PATH` and
+  the signature a stub, so nothing about the machine running it decides the
+  answer.
 - `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
   `CFBundleIconFile` names the icon, the `.icns` is in `Contents/Resources`, and
   it is the drawing in `dist/icon`, byte for byte. Without an argument it uses
