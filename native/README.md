@@ -1318,7 +1318,11 @@ The headless proof, and why this Mac cannot show it:
     bundle signed by a second Developer ID still verifies on its own, and a signed
     image does not always report a team of its own to compare against; the
     architectures and minimum macOS in their Mach-O headers the ones the record
-    claims; `Editor-SHA.txt` the hash it names; `CHECKS.txt` byte-identical to the
+    claims; each plist the version and floor the record states — both version
+    keys, and the floor only where a plist states one, because JUCE writes none
+    for the AU and the VST3 — which is what stops an image shipping the version a
+    configure last wrote rather than the one this tree builds; `Editor-SHA.txt`
+    the hash it names; `CHECKS.txt` byte-identical to the
     record sealed inside the app; the hashes the record states for its stage and
     its tools — the installer held to `tools/install-plugins.sh`'s line out of the
     image, the stage and the other tools held to the checkout when it is there —
@@ -1353,15 +1357,18 @@ The headless proof, and why this Mac cannot show it:
     bundle and a stray bundle-named file, a payload whose bundles are gone, one
     missing a single bundle and one missing its app, the optional 10.11 payload
     with and without its record line, an AAX planted at the volume root, beside
-    the AU and nested inside the app, an installer whose bytes
-    are not the ones the record fingerprints, a `packaging/stage` that moved since
+    the AU and nested inside the app, an app plist naming another version, one
+    claiming a floor the tree does not build, a record stating no version at all,
+    an installer whose bytes are not the ones the record fingerprints, a
+    `packaging/stage` that moved since
     the record was written, a machine with no checkout, where the stage hash and
     the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Two further cases read the packaging run's script rather than run
-    it: that it asks `dist/plugins` the payload rule, and that it still calls
-    `discard_image`.
+    allowance. Three further cases read the packaging run's script rather than
+    run it: that it asks `dist/plugins` the payload rule, that it still calls
+    `discard_image`, and — running the plist step itself in a throwaway tree —
+    that a plist naming another version stops the run.
     That proves the reasoning, not Apple's tools: no certificate is used and no
     image is notarised, so a pass here says the reasoning holds, and the
     packaging run's own verify step is still what puts Apple's tools to a real

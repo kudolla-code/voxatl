@@ -494,6 +494,43 @@ finally:
 PY
 note "panel cache     the app serves the panel's stylesheet with Cache-Control: no-store"
 
+# The version is the plist's claim, not the header's, and a configure rewrites it:
+# the app's came from the stage, the plug-ins' from juceaide, and a tree that builds
+# 1.0.1 while either still says 1.0.0 ships one version inside and another in the
+# Finder. The AAX target's guard holds its bundle to the same value; this is the
+# other three, and tools/verify-image.sh asks them again inside the image, because
+# what is downloaded is the image and not this tree.
+#
+# The value is read from the one place that states it, project()'s VERSION, which
+# is also what fills the plug-ins' CFBundleShortVersionString. Trailing zeros are
+# the same claim: 1.0 and 1.0.0 are one version.
+tree_version="$(sed -n 's/^project(VoxAtl VERSION \([^ ]*\) .*/\1/p' native/CMakeLists.txt | head -1)"
+[ -n "$tree_version" ] \
+    || die "native/CMakeLists.txt states no project() VERSION to hold the plists to"
+tree_version_rule="$(printf '%s' "$tree_version" | sed -E 's/(\.0)+$//')"
+step "checking the plists report the version this tree builds"
+# plutil writes its "Could not extract value" answer to stdout and exits non-zero,
+# so the status is what says a key is there: read as text, a plist missing one would
+# be compared as though it had claimed the error line.
+plist_claim() {
+    local value
+    if value="$(plutil -extract "$2" raw "$1" 2>/dev/null)"; then
+        printf '%s' "$value"
+    fi
+}
+for bundle in "$app" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
+    plist="$bundle/Contents/Info.plist"
+    for key in CFBundleShortVersionString CFBundleVersion; do
+        claimed="$(plist_claim "$plist" "$key")"
+        [ -n "$claimed" ] \
+            || die "$(basename "$bundle") has no $key in its Info.plist, so nothing says which version it reports"
+        [ "$(printf '%s' "$claimed" | sed -E 's/(\.0)+$//')" = "$tree_version_rule" ] \
+            || die "$(basename "$bundle") reports $key $claimed, and this tree builds $tree_version: a configure or the stage left a plist naming another version"
+    done
+    say "  $(basename "$bundle")  version $tree_version"
+done
+note "plists version  the app and both plug-ins name $tree_version, the one native/CMakeLists.txt builds"
+
 # The app checks at launch whether the plug-ins installed on this Mac were built
 # from the same editor sources as itself, and says so on the panel when they were
 # not — a host loading last week's plug-in beside this week's panel is a
@@ -1459,6 +1496,7 @@ record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
 {
     printf 'VoxAtl — build record\n\n'
     printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    printf 'version         %s\n' "$tree_version"
     printf 'signature       %s\n' "$signature"
     printf 'gatekeeper      %s\n' "$record_gatekeeper"
     printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"

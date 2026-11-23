@@ -17,7 +17,9 @@
 # quoted, that a bundle or bundle-named file the checks never saw is caught, that a
 # payload whose bundles are gone fails instead of passing as one that carries
 # nothing extra, that the 10.11 payload is optional only when its line is absent
-# too, and that a machine with no checkout may skip the stage hash and the tool
+# too, that each plist is held to the version and floor the record states and that a
+# record stating no version fails once rather than passing as a field nothing
+# reads, and that a machine with no checkout may skip the stage hash and the tool
 # fingerprints and nothing else. A checkout that has lost tools/tree_hash.sh is
 # still a checkout: its budget stays zero, so the stage gate fails the run instead
 # of passing as a skip. An image built with --no-checks is said once and stops,
@@ -47,7 +49,7 @@ cd "$root"
 bash -n "${BASH_SOURCE[0]}" 2>/dev/null \
     || { printf 'error: %s does not parse\n' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
-for tool in hdiutil lipo vtool shasum ditto awk sed; do
+for tool in hdiutil lipo vtool shasum ditto awk sed plutil; do
     command -v "$tool" >/dev/null 2>&1 \
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
@@ -70,6 +72,24 @@ minos="$(vtool -show-build "$au_bin" | awk '$1 == "minos" { print $2; exit }')"
     || { printf 'error: could not read the architecture or minimum of %s\n' "$au_bin" >&2; exit 1; }
 # the verifier strips trailing .0 components on both sides; match that shape
 minos="$(printf '%s' "$minos" | sed -E 's/(\.0)+$//')"
+# The version the real bundles report: the verifier holds the plists to the
+# record's line, so the fixture record has to state the one these bundles name.
+plist_version="$(plutil -extract CFBundleShortVersionString raw \
+    "$au_src/Contents/Info.plist" 2>/dev/null || true)"
+[ -n "$plist_version" ] \
+    || { printf 'error: %s reports no CFBundleShortVersionString\n' "$au_src" >&2; exit 1; }
+# The floor the stage's own plist states, which the verifier reports as the plist
+# writes it rather than trimmed the way the record's line is.
+app_floor="$(plutil -extract LSMinimumSystemVersion raw \
+    packaging/stage/VoxAtl.app/Contents/Info.plist 2>/dev/null || true)"
+[ -n "$app_floor" ] \
+    || { printf 'error: the stage app reports no LSMinimumSystemVersion\n' >&2; exit 1; }
+# The app's version as its own plist writes it — 1.0 against the plug-ins' 1.0.0,
+# which is the same claim and what the trailing-zero rule in the verifier is for.
+app_version="$(plutil -extract CFBundleShortVersionString raw \
+    packaging/stage/VoxAtl.app/Contents/Info.plist 2>/dev/null || true)"
+[ -n "$app_version" ] \
+    || { printf 'error: the stage app reports no CFBundleShortVersionString\n' >&2; exit 1; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-vtest.XXXXXX")"
 # the fixture volume is mounted while cases run, so it is detached before the
@@ -170,6 +190,9 @@ hdiutil create -quiet -size 96m -fs HFS+ -volname VoxAtl -ov "$base" >/dev/null 
 hdiutil attach -noverify -nobrowse -noautoopen -mountpoint "$mnt" "$base" >/dev/null \
     || { printf 'error: could not mount the fixture image\n' >&2; exit 1; }
 mkdir -p "$mnt/VoxAtl.app/Contents/Resources/app" "$mnt/Plug-Ins"
+# The app's plist as the stage writes it, so the version and floor the verifier
+# reads are the ones a real image carries; the cases that break them edit this copy.
+cp packaging/stage/VoxAtl.app/Contents/Info.plist "$mnt/VoxAtl.app/Contents/Info.plist"
 cp tools/install-plugins.sh "$mnt/Install Plug-Ins.command"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
 ditto "$au_src" "$mnt/Plug-Ins/VoxAtl.component"
@@ -183,6 +206,8 @@ record() {
         printf 'VoxAtl — build record\n\n'
         printf 'signature       %s\n' "$signature"
         printf 'gatekeeper      %s\n' "${STUB_STATUS:-assessments enabled}"
+        printf 'version         %s\n' "$plist_version"
+        printf 'deployment      macOS %s\n' "$minos"
         printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$stage_hash" "$stage_entries"
         printf '  plug-ins macOS %s+, %s, both bundles\n' "$minos" "$archs"
         [ -z "$legacy" ] || printf '  plug-ins 10.11 macOS %s+, %s, both bundles\n' "$minos" "$archs"
@@ -267,6 +292,10 @@ expect_rc 0
 expect_zero_failures
 want "ok    the image carries no bundle but the AU and the VST3"
 want "ok    the record says ad-hoc and the image names no signer"
+want "ok    Plug-Ins/VoxAtl.component reports CFBundleShortVersionString $plist_version, the version the record names"
+want "ok    VoxAtl.app reports CFBundleShortVersionString $app_version, the version the record names"
+want "ok    VoxAtl.app needs macOS $app_floor, the floor the record names"
+want "ok    Plug-Ins/VoxAtl.vst3 states no LSMinimumSystemVersion, so the floor it claims is its headers' alone"
 want_not "Gatekeeper"
 
 # 2. a Developer ID image with its ticket: the signature is named, the ticket is
@@ -567,7 +596,45 @@ want_not "sed:"
 want_not "FAIL"
 want_not "verify  "
 
-# 23. the packaging run asks dist/plugins the payload rule. The rule's decisions
+# 23. the app's plist names a version the record does not: the number a Finder and
+#     the About page show is the record's, so a plist left by another stage or
+#     configure fails the image rather than shipping inside it
+begin app-version-other
+volume
+plutil -replace CFBundleShortVersionString -string "2.0" \
+    "$vol/VoxAtl.app/Contents/Info.plist"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  VoxAtl.app reports CFBundleShortVersionString 2.0, the record names $plist_version"
+
+# 24. the app's plist claims a floor this tree does not build: a Mac between the
+#     two installs and then cannot open it, which is the one thing the image
+#     cannot find out about itself
+begin app-floor-other
+volume
+plutil -replace LSMinimumSystemVersion -string "14.0" \
+    "$vol/VoxAtl.app/Contents/Info.plist"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  VoxAtl.app needs macOS 14.0, the record names macOS $minos"
+
+# 25. a record that states no version: the plists have nothing to be held to, and
+#     that is said once rather than counted as a field nothing reads
+begin record-without-version
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+grep -v '^version  ' "$vol/CHECKS.txt" > "$case_dir/record"
+cp "$case_dir/record" "$vol/CHECKS.txt"
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the record states no version this script can read, so no plist's version is checked"
+
+# 26. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
 #     cannot see is whether the run still calls it on the folder that becomes the
 #     image. Reaching the refusal in a real run costs the whole build, so the call
@@ -583,7 +650,67 @@ else
     problems=$((problems + 1))
 fi
 
-# 24. the packaging run calls discard_image, so a run that stops early does not
+# 27. the packaging run holds the three plists to the version project() builds,
+#     before an image is made of them. The step body is read out of build-dmg.sh
+#     rather than copied here, and run in a throwaway tree holding that file and
+#     the three real plists: the version it compares against is the one the run
+#     reads, and a plist left naming another one stops the run rather than only
+#     the verifier afterwards.
+name=build-plist-version-step
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+step_tree="$work/step-tree"
+mkdir -p "$step_tree/native" "$step_tree/dist/stage/VoxAtl.app/Contents" \
+         "$step_tree/dist/plugins/VoxAtl.component/Contents" \
+         "$step_tree/dist/plugins/VoxAtl.vst3/Contents"
+cp native/CMakeLists.txt "$step_tree/native/CMakeLists.txt"
+cp packaging/stage/VoxAtl.app/Contents/Info.plist \
+    "$step_tree/dist/stage/VoxAtl.app/Contents/Info.plist"
+cp "$au_src/Contents/Info.plist" "$step_tree/dist/plugins/VoxAtl.component/Contents/Info.plist"
+cp "$vst_src/Contents/Info.plist" "$step_tree/dist/plugins/VoxAtl.vst3/Contents/Info.plist"
+sed -n '/^tree_version="/,/^note "plists version/p' tools/build-dmg.sh > "$step_tree/step.sh"
+if ! grep -q 'project() VERSION' "$step_tree/step.sh"; then
+    printf 'FAIL  %s: the extracted step carries no version of its own\n' "$name"
+    problems=$((problems + 1))
+fi
+cat > "$step_tree/run.sh" <<'RUN'
+set -euo pipefail
+cd "$1"
+app="dist/stage/VoxAtl.app"
+step() { printf 'step %s\n' "$1"; }
+say()  { printf '%s\n' "$*"; }
+note() { printf 'note %s\n' "$*"; }
+die()  { printf 'died: %s\n' "$*" >&2; exit 1; }
+. ./step.sh
+RUN
+step_status=0
+bash "$step_tree/run.sh" "$step_tree" > "$step_tree/out" 2>&1 || step_status=$?
+if [ "$step_status" -ne 0 ]; then
+    printf 'FAIL  %s: the step exited %d on a tree that should pass\n' "$name" "$step_status"
+    sed 's/^/  /' "$step_tree/out"
+    problems=$((problems + 1))
+elif [ "$(grep -c "version $plist_version" "$step_tree/out" || true)" -ne 3 ]; then
+    printf 'FAIL  %s: the step did not name all three plists at version %s\n' "$name" "$plist_version"
+    sed 's/^/  /' "$step_tree/out"
+    problems=$((problems + 1))
+else
+    printf '  ok    the step reports the app and both plug-ins at %s\n' "$plist_version"
+fi
+plutil -replace CFBundleShortVersionString -string "9.9.9" \
+    "$step_tree/dist/plugins/VoxAtl.vst3/Contents/Info.plist"
+step_status=0
+bash "$step_tree/run.sh" "$step_tree" > "$step_tree/out" 2>&1 || step_status=$?
+if [ "$step_status" -eq 1 ] \
+    && grep -q "VoxAtl.vst3 reports CFBundleShortVersionString 9.9.9, and this tree builds $plist_version" \
+        "$step_tree/out"; then
+    printf '  ok    a plist naming another version stops the run, and says which\n'
+else
+    printf 'FAIL  %s: a plist naming 9.9.9 did not stop the step (exit %d)\n' "$name" "$step_status"
+    sed 's/^/  /' "$step_tree/out"
+    problems=$((problems + 1))
+fi
+
+# 28. the packaging run calls discard_image, so a run that stops early does not
 #     leave the previous image's hash beside the new one. What the function
 #     removes is tools/publish_hash_test.sh's subject, which runs it; what
 #     nothing else can see is whether the run still calls it, and the call is
@@ -602,7 +729,7 @@ fi
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'
-printf 'stubbed codesign, spctl and xcrun in the image cases; the two run cases read\n'
-printf 'build-dmg.sh'"'"'s calls instead of running it.\n'
+printf 'stubbed codesign, spctl and xcrun in the image cases; the run cases read\n'
+printf 'build-dmg.sh'"'"'s calls, and one runs its plist step out of the file.\n'
 printf 'this proves the verifier'"'"'s decisions and the run'"'"'s calls, not Apple'"'"'s tools.\n'
 [ "$problems" -eq 0 ]

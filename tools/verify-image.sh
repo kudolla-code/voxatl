@@ -8,8 +8,9 @@
 # and no bundle but the AU and the VST3 is in the volume at all;
 # the app and every bundle verify; the architecture and minimum-version claims in
 # the record match the Mach-O headers, for both universal bundles and for the
-# Intel 10.11 payload when the image carries it; Editor-SHA.txt is the hash the
-# record names; the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
+# Intel 10.11 payload when the image carries it; each plist reports the version
+# and the floor the record states; Editor-SHA.txt is the hash the record names;
+# the volume's CHECKS.txt is the app's own sealed BUILD-RECORD.txt;
 # and the image is signed by the identity the record's signature line names. The
 # app and every bundle must carry the team that line names, or none when it says
 # ad-hoc: a bundle signed by a different Developer ID still verifies on its own, so
@@ -42,11 +43,11 @@
 # That question does not depend on this Mac's Gatekeeper switch, because the
 # ticket is a property of the file and not of the machine reading it. A Mac with
 # no developer tools cannot be asked, and says so as a skip instead of answering.
-# Every expectation is read from the record — nothing here names an architecture
-# or a macOS version — and the record's own hashes are among them: the installer
-# the image carries is held to the fingerprint the record gives tools/
-# install-plugins.sh, and the stage and the other tools are held to this checkout
-# when it is here.
+# Every expectation is read from the record — nothing here names an architecture,
+# a macOS version or a project version — and the record's own hashes are among
+# them: the installer the image carries is held to the fingerprint the record
+# gives tools/install-plugins.sh, and the stage and the other tools are held to
+# this checkout when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
@@ -69,7 +70,7 @@ if [ ! -f "$image" ]; then
     exit 1
 fi
 
-for tool in hdiutil codesign lipo vtool cmp spctl shasum; do
+for tool in hdiutil codesign lipo vtool cmp spctl shasum plutil; do
     command -v "$tool" >/dev/null 2>&1 \
         || { printf 'error: %s is needed but is not on PATH\n' "$tool" >&2; exit 1; }
 done
@@ -428,6 +429,78 @@ payload Plug-Ins "plug-ins"
 if [ -d "$vol/Plug-Ins-10.11" ]; then
     payload Plug-Ins-10.11 "plug-ins 10.11"
 fi
+
+# ---- the version and the floor the plists claim ----------------------------
+
+# The headers say which Macs the binaries open on; the plists say it in the form a
+# Finder and a host read, and they are written by different things — the app's by
+# the stage, the plug-ins' by juceaide — so a configure can leave one naming a
+# version or a floor this tree does not build while every header check above
+# passes. Both are held to what the record states: `version`, which the packaging
+# run reads out of native/CMakeLists.txt's project(), and `deployment`, which the
+# run read back out of the headers. It is the same question tools/aax_validate.py
+# asks its bundle, with the same two answers: both version keys, and the floor only
+# when a plist states one, because JUCE writes none for the AU and the VST3.
+version_line="$(sed -n 's/^version  *//p' "$record" 2>/dev/null | head -1 || true)"
+floor_line="$(sed -n 's/^deployment  *macOS  *//p' "$record" 2>/dev/null | head -1 || true)"
+if [ -z "$version_line" ]; then
+    fail "the record states no version this script can read, so no plist's version is checked"
+fi
+if [ -z "$floor_line" ]; then
+    fail "the record states no 'deployment macOS X' floor, so no plist's floor is checked"
+fi
+version_rule="$(printf '%s' "$version_line" | sed -E 's/(\.0)+$//')"
+floor_rule="$(printf '%s' "$floor_line" | sed -E 's/(\.0)+$//')"
+
+# claim_of <plist> <key>: the value the plist states, or empty when it states none.
+# plutil writes its "Could not extract value" answer to stdout and exits non-zero,
+# so the status is what says there is a value: read as text, a missing key would be
+# compared as though the plist had claimed it.
+claim_of() {
+    local value
+    if value="$(plutil -extract "$2" raw "$1" 2>/dev/null)"; then
+        printf '%s' "$value"
+    fi
+}
+
+# claims <bundle> <what>: each plist held to the record's two answers. A value the
+# record does not state is a failure said once above, so it is not asked again here
+# and reported as one per bundle.
+claims() {
+    local bundle="$1" what="$2" plist claimed stated rule
+    plist="$bundle/Contents/Info.plist"
+    if [ ! -f "$plist" ] || [ ! -r "$plist" ]; then
+        fail "$what carries no readable Contents/Info.plist"
+        return 0
+    fi
+    if [ -n "$version_line" ]; then
+        for key in CFBundleShortVersionString CFBundleVersion; do
+            claimed="$(claim_of "$plist" "$key")"
+            rule="$(printf '%s' "$claimed" | sed -E 's/(\.0)+$//')"
+            if [ -n "$claimed" ] && [ "$rule" = "$version_rule" ]; then
+                ok "$what reports $key $claimed, the version the record names"
+            else
+                fail "$what reports $key ${claimed:-nothing}, the record names $version_line"
+            fi
+        done
+    fi
+    stated="$(claim_of "$plist" LSMinimumSystemVersion)"
+    if [ -z "$stated" ]; then
+        ok "$what states no LSMinimumSystemVersion, so the floor it claims is its headers' alone"
+    elif [ -z "$floor_line" ]; then
+        : # the missing line above is the failure; a second one per bundle is noise
+    elif [ "$(printf '%s' "$stated" | sed -E 's/(\.0)+$//')" = "$floor_rule" ]; then
+        ok "$what needs macOS $stated, the floor the record names"
+    else
+        fail "$what needs macOS $stated, the record names macOS $floor_line"
+    fi
+}
+
+# The three the image's own About page and the hosts' registrars read. The Intel
+# pair is not among them: its floor is 10.11 and its own line states it.
+for plist_path in "$vol/VoxAtl.app" "$vol/Plug-Ins/VoxAtl.component" "$vol/Plug-Ins/VoxAtl.vst3"; do
+    claims "$plist_path" "${plist_path#"$vol"/}"
+done
 
 # ---- the editor hash the app and its plug-ins share ------------------------
 
