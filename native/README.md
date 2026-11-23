@@ -1084,6 +1084,15 @@ the tool takes the logs only:
   leaving an image nothing holds a hash for. It builds nothing and signs nothing,
   so it costs a second; `.github/workflows/clean-package.yml` runs it before the
   package.
+- `tools/stamp_name_test.sh`: the file a `--no-checks` run leaves and the one
+  the verifier refuses, tied by name rather than by comment. The name is read out
+  of `tools/build-dmg.sh`, a small image is made holding exactly that file and
+  nothing else, and the real verifier is asked about it: while the two spellings
+  agree it answers `the image carries CHECKS-NOT-RUN.txt, not CHECKS.txt`, says
+  the image was built with `--no-checks`, and stops. A rename on either side is a
+  different answer, and since the producer is what names the fixture, a run that
+  renames its stamp fails here before it can refuse a real image with the wrong
+  sentence.
 - `tools/install_choice_test.sh`: which pair the installer copies. The image
   carries `Plug-Ins`, whose floor is 12.0, and `Plug-Ins-10.11` for the systems
   below it, under the same two bundle names — so one of them is copied: macOS 11

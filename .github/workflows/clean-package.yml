@@ -90,6 +90,12 @@ jobs:
       - name: the checksum beside the image
         run: bash tools/publish_hash_test.sh
 
+      # The file a --no-checks run leaves: its name is read out of build-dmg.sh,
+      # an image is made holding it, and the verifier has to refuse that image by
+      # that name. A rename on either side has no other test behind it.
+      - name: the stamp a --no-checks run leaves
+        run: bash tools/stamp_name_test.sh
+
       # The installer's one choice: the image carries two pairs under the same
       # two names, and a Mac below 12.0 gets the Intel one. The Mac's version is
       # a sw_vers on PATH, so this costs a second and decides nothing about the
