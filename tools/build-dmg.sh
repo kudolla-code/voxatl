@@ -565,8 +565,16 @@ if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
     # a number kept here could outlive the build it describes.
     legacy_min="$(sed -n 's/^deployment  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
     legacy_archs="$(sed -n 's/^arches  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_version="$(sed -n 's/^version  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_built="$(sed -n 's/^built  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    # The floor and the architecture are what the bundles answer for themselves;
+    # the version and the date are what ties this pair to the build it came from.
+    # Without them the record would describe a pair that could be any age, and an
+    # Intel build from a year ago would sit beside this run's universal one with
+    # nothing saying so.
     [ -n "$legacy_min" ] && [ -n "$legacy_archs" ] \
-        || die "dist/legacy carries no BUILD.txt saying what it was built for, so the record cannot claim anything about it: rebuild it with bash tools/build-legacy.sh"
+        && [ -n "$legacy_version" ] && [ -n "$legacy_built" ] \
+        || die "dist/legacy carries no BUILD.txt saying what it was built for, with which version or when, so the record cannot claim anything about it: rebuild it with bash tools/build-legacy.sh"
     mkdir -p dist/stage/Plug-Ins-10.11
     ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
     ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
@@ -1247,11 +1255,12 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         # this Mac while it reports why it stopped
         require_headless_start /tmp/voxatl-legacy-host_test.log "the 10.11 build"
         say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
-        say "  staged Plug-Ins-10.11 ($legacy_archs, macOS $legacy_min+)"
+        say "  staged Plug-Ins-10.11 ($legacy_archs, macOS $legacy_min+, version $legacy_version, built $legacy_built)"
         note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
         # A claim, not a result: verify-image.sh reads it back out of the folder's
         # Mach-O headers, which is the only place its floor is checked.
         note "plug-ins 10.11 macOS $legacy_min+, $legacy_archs, both bundles"
+        note "plug-ins 10.11 built  $legacy_built, version $legacy_version"
     fi
 else
     # Nothing to load: record that as a skip, or the summary below claims

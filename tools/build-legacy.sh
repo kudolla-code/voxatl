@@ -59,6 +59,18 @@ for bundle in "$AU" "$VST"; do
     say "  $(basename "$bundle")  $archs  macOS $got+"
 done
 
+# The version the bundles report, read out of the built Info.plist rather than
+# out of CMakeLists.txt, for the same reason the floor comes from the headers:
+# the record should state what these bytes say, not what the build asked for.
+plist="$AU/Contents/Info.plist"
+legacy_version=""
+if [ -f "$plist" ]; then
+    legacy_version="$(plutil -extract CFBundleShortVersionString raw "$plist" 2>/dev/null || true)"
+fi
+[ -n "$legacy_version" ] \
+    || die "$plist carries no CFBundleShortVersionString, so BUILD.txt cannot say which build this is"
+legacy_built="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+
 rm -rf "$OUT"
 mkdir -p "$OUT"
 ditto "$AU" "$OUT/VoxAtl.component" || die "could not copy the AU"
@@ -73,6 +85,8 @@ codesign --force --deep --sign - "$OUT/VoxAtl.vst3" >/dev/null 2>&1
     printf 'VoxAtl legacy build — what these bundles report\n\n'
     printf 'arches          %s\n' "$built_archs"
     printf 'deployment      %s\n' "$built_min"
+    printf 'version         %s\n' "$legacy_version"
+    printf 'built           %s\n' "$legacy_built"
 } > "$OUT/BUILD.txt" || die "could not write $OUT/BUILD.txt"
 
 say ""

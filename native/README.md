@@ -185,9 +185,12 @@ out of the Mach-O headers before it makes an image. For Intel Macs on 10.11–11
 `bash tools/build-legacy.sh` builds the same sources for macOS 10.11, the oldest
 JUCE 8 will compile for; nothing here can produce a Snow Leopard (10.6) build,
 because JUCE 8 refuses it outright and the tree is C++17. It reads the floor and
-the architecture back out of both bundles and writes them down in
+the architecture back out of both bundles, and the version out of their
+Info.plist, and writes those and the time it finished in
 `dist/legacy/BUILD.txt`: that file, not a constant in `tools/build-dmg.sh`, is
-what the image's record claims about the payload.
+what the image's record claims about the payload. A BUILD.txt that does
+not say all four stops the packaging run, so an Intel pair left over from
+an older build cannot sit beside this run's universal one unnamed.
 
 Install them where the host looks:
 
