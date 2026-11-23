@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Drives tools/aax_validate.py through everything it refuses, one property at a
-# time: a bundle that is not named .aaxplugin, one with a single slice, no icon
-# key, an icon key pointing at nothing, no identifier in the executable, one
-# export missing, a category the binary was not compiled with, no defines at all,
-# no signature even with --allow-adhoc, an ad-hoc signature without it, a
-# signature whose authority codesign will not name, no Info.plist, no executable,
-# something that is not a bundle, no bundle at all, and the three constants
-# against the CMakeLists.txt they copy. Each case is a real bundle — a universal
+# time: a bundle that is not named .aaxplugin, one with a single slice, a header
+# floor above the one the tree builds for, a plist floor that disagrees with its
+# headers, no icon key, an icon key pointing at nothing, no identifier in the
+# executable, one export missing, a category the binary was not compiled with, no
+# defines at all, a version and a build number the tree does not build, no
+# signature even with --allow-adhoc, an ad-hoc signature without it, a signature
+# whose authority codesign will not name, no Info.plist, no executable, something
+# that is not a bundle, no bundle at all, and the five constants against the
+# CMakeLists.txt they copy. Each case is a real bundle — a universal
 # Mach-O this test compiles and ad-hoc signs — copied from a template and changed
 # in one place, and every case that expects exit 1 also asserts exactly one FAIL
 # line: a change that trips a second check would fail the case rather than pass as
@@ -105,13 +107,17 @@ if ! command -v cc >/dev/null 2>&1; then
     exit 0
 fi
 
-compile() { # compile <binary> [extra cc arguments…]
-    cc -arch x86_64 -arch arm64 -dynamiclib -o "$1" "$work/plugin.c" "${@:2}" \
+compile() { # compile <binary> <deployment target> [extra cc arguments…]
+    cc -arch x86_64 -arch arm64 -mmacosx-version-min="$2" -dynamiclib \
+        -o "$1" "$work/plugin.c" "${@:3}" \
         2>"$work/cc.log" || { fail "the fixture binary compiles ($1): $(tail -2 "$work/cc.log")"; return 1; }
 }
-compile "$work/full.dylib" || exit 1
-compile "$work/no-unload.dylib" -DNO_UNLOAD || exit 1
-compile "$work/no-identifier.dylib" -DNO_IDENTIFIER || exit 1
+# The floor the tree promises, so the fixture is a bundle this build could make;
+# one binary above it is what a cache-raised deployment target leaves behind.
+compile "$work/full.dylib" 12.0 || exit 1
+compile "$work/no-unload.dylib" 12.0 -DNO_UNLOAD || exit 1
+compile "$work/no-identifier.dylib" 12.0 -DNO_IDENTIFIER || exit 1
+compile "$work/newer-floor.dylib" 14.0 || exit 1
 
 # The template every case copies: the plist, icon and ad-hoc signature the build
 # gives the real bundle, and the defines above it the way JuceLibraryCode sits
@@ -128,6 +134,9 @@ cat > "$template/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>VoxAtl</string>
 <key>CFBundleIdentifier</key><string>test.voxatl.fixture</string>
 <key>CFBundlePackageType</key><string>AAXC</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>1.0.0</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict></plist>
 PLIST
 printf 'icns, said the fixture\n' > "$template/Contents/Resources/VoxAtl.icns"
@@ -145,6 +154,10 @@ bundle="$(case_dir good)"
 run "a bundle of this build" 0 --allow-adhoc "$bundle"
 contains "the name is named" "aax   the bundle is named .aaxplugin (VoxAtl.aaxplugin)"
 contains "both slices are reported" "aax   VoxAtl carries x86_64 arm64"
+contains "the headers' floor is the tree's" "aax   VoxAtl needs macOS 12.0 on every slice"
+contains "the plist's floor agrees with them" "aax   LSMinimumSystemVersion is 12.0, the floor its headers need"
+contains "the short version is the tree's" "aax   CFBundleShortVersionString is 1.0.0, the version this tree builds"
+contains "the build number is the tree's" "aax   CFBundleVersion is 1.0.0, the version this tree builds"
 contains "the icon is resolved" "aax   CFBundleIconFile is VoxAtl and resolves to Contents/Resources/VoxAtl.icns"
 matches "the identifier is found" \
     "aax   the executable carries the AAX identifier local\.voxatl\.aax \([0-9]+ occurrences?\)"
@@ -203,6 +216,44 @@ plutil -replace CFBundleIconFile -string "Absent" "$bundle/Contents/Info.plist" 
 run "a bundle whose icon key names nothing" 1 --allow-adhoc "$bundle"
 contains "the missing drawing is named" "FAIL  CFBundleIconFile is Absent but Contents/Resources/Absent.icns is missing"
 
+# ---- the floor and the version ---------------------------------------------
+# A cache that quietly raised the deployment target builds a bundle that opens
+# only above the macOS the README promises, and a plist left by a configure can
+# name a version this tree never built. Both are read from the bundle, and both are
+# held to the values native/CMakeLists.txt builds with.
+bundle="$(case_dir newer-floor)"
+cp "$work/newer-floor.dylib" "$bundle/Contents/MacOS/VoxAtl"
+codesign --force --sign - "$bundle" >/dev/null 2>&1
+run "a bundle linked against a newer macOS" 1 --allow-adhoc "$bundle"
+contains "the floor its headers need is named" "FAIL  VoxAtl needs macOS 14.0 on x86_64 arm64, and this tree's deployment target is macOS 12.0"
+
+bundle="$(case_dir plist-floor-higher)"
+plutil -replace LSMinimumSystemVersion -string "14.0" "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a plist that claims a floor its headers do not" 1 --allow-adhoc "$bundle"
+contains "the disagreeing plist floor is named" "FAIL  LSMinimumSystemVersion is 14.0, and this tree's deployment target is macOS 12.0"
+
+# The bundle Pro Tools reads carries no LSMinimumSystemVersion at all, so the
+# absence is what a correct bundle looks like and cannot be a failure.
+bundle="$(case_dir no-plist-floor)"
+plutil -remove LSMinimumSystemVersion "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a plist with no floor of its own" 0 --allow-adhoc "$bundle"
+contains "the absent floor is a line, not a check" "aax   Info.plist states no LSMinimumSystemVersion, so the floor the bundle claims is its headers' alone"
+
+bundle="$(case_dir other-version)"
+plutil -replace CFBundleShortVersionString -string "1.0.1" "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a bundle reporting a version the tree does not build" 1 --allow-adhoc "$bundle"
+contains "the disagreeing short version is named" "FAIL  CFBundleShortVersionString is 1.0.1, and this tree builds 1.0.0"
+
+bundle="$(case_dir other-build-version)"
+plutil -replace CFBundleVersion -string "2" "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a bundle whose build number is another" 1 --allow-adhoc "$bundle"
+contains "the disagreeing build number is named" "FAIL  CFBundleVersion is 2, and this tree builds 1.0.0"
+
+bundle="$(case_dir no-version)"
+plutil -remove CFBundleShortVersionString "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a plist with no short version" 1 --allow-adhoc "$bundle"
+contains "the missing short version is named" "FAIL  CFBundleShortVersionString is empty, and this tree builds 1.0.0"
+
 # ---- the identifier and the exports ---------------------------------------
 bundle="$(case_dir no-identifier)"
 cp "$work/no-identifier.dylib" "$bundle/Contents/MacOS/VoxAtl"
@@ -254,8 +305,8 @@ run "no bundle at all" 2 --allow-adhoc
 contains "the usage asks for the bundle" "give the .aaxplugin bundle to check"
 
 # ---- the constants against the build they describe ------------------------
-# IDENTIFIER, CATEGORY and ARCHS are hand-copies of what native/CMakeLists.txt
-# hands the wrapper. The validator has one way to ask about that (--check-constants),
+# IDENTIFIER, CATEGORY, ARCHS, MINIMUM_MACOS and VERSION are hand-copies of what
+# native/CMakeLists.txt builds with. The validator has one way to ask about that (--check-constants),
 # native/CMakeLists.txt turns the answer into a build guard, and this asks it twice:
 # once against the real file, and once against a copy edited to disagree, so the
 # mechanism is proven to fail rather than only to pass.
@@ -266,6 +317,10 @@ contains "the category is the one value" \
     "aax   the category CMakeLists.txt gives the wrapper is the one this file checks"
 contains "the architectures are the one value" \
     "aax   the architectures CMakeLists.txt gives the wrapper is the one this file checks"
+contains "the deployment target is the one value" \
+    "aax   the deployment target CMakeLists.txt gives the wrapper is the one this file checks"
+contains "the project version is the one value" \
+    "aax   the project version CMakeLists.txt gives the wrapper is the one this file checks"
 
 sed 's/^    AAX_CATEGORY Effect$/    AAX_CATEGORY EQ/' \
     "$root/native/CMakeLists.txt" > "$work/CMakeLists.txt"
@@ -279,6 +334,30 @@ contains "the changed category is named" \
     "FAIL  the category CMakeLists.txt gives the wrapper is EQ, and this file checks Effect"
 contains "the values that did not change are still reported" \
     "aax   the identifier CMakeLists.txt gives the wrapper is the one this file checks"
+
+mkdir -p "$work/version-copy" "$work/floor-copy"
+sed 's/^project(VoxAtl VERSION 1.0.0 /project(VoxAtl VERSION 1.0.1 /' \
+    "$root/native/CMakeLists.txt" > "$work/version-copy/CMakeLists.txt"
+if grep -qx 'project(VoxAtl VERSION 1.0.1 LANGUAGES C CXX)' "$work/version-copy/CMakeLists.txt"; then
+    ok "the edited copy changed the version"
+else
+    fail "the edited copy changed the version (no project() VERSION line to change)"
+fi
+run "a CMakeLists.txt that builds another version" 1 --check-constants --cmake "$work/version-copy/CMakeLists.txt"
+contains "the changed version is named" \
+    "FAIL  the project version CMakeLists.txt gives the wrapper is 1.0.1, and this file checks 1.0.0"
+
+sed 's/^    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0"/    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0"/' \
+    "$root/native/CMakeLists.txt" > "$work/floor-copy/CMakeLists.txt"
+if grep -qx '    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")' \
+    "$work/floor-copy/CMakeLists.txt"; then
+    ok "the edited copy raised the floor"
+else
+    fail "the edited copy raised the floor (no deployment target line to change)"
+fi
+run "a CMakeLists.txt that raises the deployment target" 1 --check-constants --cmake "$work/floor-copy/CMakeLists.txt"
+contains "the changed floor is named" \
+    "FAIL  the deployment target CMakeLists.txt gives the wrapper is 13.0, and this file checks 12.0"
 
 summary
 [ "$failures" -eq 0 ]

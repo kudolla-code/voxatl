@@ -90,14 +90,15 @@ contains. Neither value may move once a session has saved the plug-in, which is
 why both are written in `CMakeLists.txt` instead of being derived.
 
 Before signing, `tools/aax_validate.py` examines what Pro Tools reads rather than
-loads: the `.aaxplugin` name, both slices in the executable, the
-`CFBundleIconFile` key and the `.icns` it resolves to, the identifier written into
-the binary, the category held against the defines it was compiled with, the ACF
-entry points the host resolves at the top of it, and the signature codesign
-reports. A bundle still carrying the ad-hoc signature a build makes is a failure
-here unless `--allow-adhoc` says a build is what is being checked, which is what
-stops a rebuilt-but-unwrapped `.aaxplugin` from passing every gate as though
-something had signed it.
+loads: the `.aaxplugin` name, both slices in the executable, the minimum macOS
+their headers need, the version the plist reports, the `CFBundleIconFile` key and
+the `.icns` it resolves to, the identifier written into the binary, the category
+held against the defines it was compiled with, the ACF entry points the host
+resolves at the top of it, and the signature codesign reports. A bundle still
+carrying the ad-hoc signature a build makes is a failure here unless
+`--allow-adhoc` says a build is what is being checked, which is what stops a
+rebuilt-but-unwrapped `.aaxplugin` from passing every gate as though something
+had signed it.
 
 ```sh
 python3 tools/aax_validate.py build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
@@ -170,7 +171,8 @@ attaches the check to the format's own link: `VoxAtl_AAX` runs
 `tools/aax_validate.py --allow-adhoc` on the bundle it just linked, so the command
 that means build the AAX plug-in is the command that judges it, and `VoxAtl_All`
 reaches the same step through that target. A build that writes a bundle cannot end
-with one that names the wrong identifier or category, lacks a slice, has no icon,
+with one that names the wrong identifier or category, lacks a slice, needs a newer
+macOS than this tree builds for, reports a version it does not build, has no icon,
 or carries no signature at all. `.github/workflows/aax.yml` is what configures with
 the option in CI, because a guard nothing enables is a paragraph again — it builds
 `VoxAtl_AAX` from a clean checkout, so the link is what runs the check there, and
@@ -1121,20 +1123,25 @@ the tool takes the logs only:
   read what that leaves, but neither builds one target on its own.
 - `tools/aax_validate_test.sh`: `tools/aax_validate.py`'s refusals, one property per
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
-  ACF entry points and carrying the identifier) and ad-hoc signs: a bundle not
-  named `.aaxplugin`, one slice, no icon key, an icon key pointing at nothing, no
-  identifier in the executable, an export missing, the wrong category in the
-  defines, no defines at all (exit 2, unasked), no signature with and without
-  `--allow-adhoc`, an ad-hoc one without it, a wrapped one, one codesign will not
-  name, no Info.plist, no executable, and a path that is not a bundle — each
-  required to print its exact line and exit 1 or 2. The validator also asks its
-  own question
-  about the build: `--check-constants` reads `AAX_IDENTIFIER`, `AAX_CATEGORY` and
-  `CMAKE_OSX_ARCHITECTURES` out of `native/CMakeLists.txt` and fails when its own
+  ACF entry points, carrying the identifier, linked against the tree's floor) and
+  ad-hoc signs: a bundle not named `.aaxplugin`, one slice, a header floor above
+  the tree's, a plist floor that disagrees with its headers, no icon key, an icon
+  key pointing at nothing, no identifier in the executable, an export missing, the
+  wrong category in the defines, no defines at all (exit 2, unasked), a short
+  version and a build number the tree does not build, a missing short version, no
+  signature with and without `--allow-adhoc`, an ad-hoc one without it, a wrapped
+  one, one codesign will not name, no Info.plist, no executable, and a path that is
+  not a bundle — each required to print its exact line and exit 1 or 2. One more
+  bundle simply loses `LSMinimumSystemVersion`, which is a line rather than a
+  failure because the AAX plist carries none. The validator also asks its own
+  question about the build: `--check-constants` reads `AAX_IDENTIFIER`,
+  `AAX_CATEGORY`, `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and
+  `project()`'s `VERSION` out of `native/CMakeLists.txt` and fails when its own
   copies of them have drifted, because a validator that agrees with a stale copy of
   the build would pass a bundle the build cannot make. The test asks that against
-  the real file and against a copy edited to file the plug-in elsewhere, so the
-  refusal is proven; `aax_constants_guard` runs the same question on every build
+  the real file and against copies edited to file the plug-in elsewhere, build
+  another version and raise the deployment target, so each refusal is proven;
+  `aax_constants_guard` runs the same question on every build
   and `VoxAtl_All` depends on it, so either side changing fails the build that
   follows. It does not prove Pro Tools would load one: nothing here is
   PACE-wrapped. `.github/workflows/aax.yml` runs it before it configures.

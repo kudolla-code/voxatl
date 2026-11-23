@@ -232,8 +232,9 @@ if (APPLE)
     # The AAX bundle is the one format nothing else can open: Pro Tools loads no
     # copy without PACE's signature, so no run here can try it. tools/
     # aax_validate.py reads what Pro Tools reads instead — the .aaxplugin name, both
-    # slices, the icon, the identifier in the binary, the category in the defines,
-    # the ACF exports and the signature — and it rides the format's own link, so
+    # slices, the minimum macOS their headers need, the version the plist reports,
+    # the icon, the identifier in the binary, the category in the defines, the ACF
+    # exports and the signature — and it rides the format's own link, so
     # every command that writes the bundle judges it: --target VoxAtl_AAX,
     # VoxAtl_All (which depends on this target) and a plain build alike. It runs
     # after the dressing above, because a configure rewrites the plist with no
@@ -358,13 +359,14 @@ add_custom_target(readme_counts_guard ALL
     COMMENT "Checking the README count gate rejects a figure no suite anchors"
     VERBATIM)
 
-# tools/aax_validate.py keeps its own copies of the identifier, the category and
-# the slices, because a copy of that script can check a bundle on a Mac with no
-# source tree. A copy that stops matching this file is invisible: the validator
-# and the build agree with each other while both disagree with what Pro Tools
-# reads, and a bundle passes a check that describes a plug-in this tree no longer
-# makes. The validator asks the question itself, so the guard and the fixture test
-# are the same code, and either side changing fails the build that follows.
+# tools/aax_validate.py keeps its own copies of the identifier, the category, the
+# slices, the deployment target and the version, because a copy of that script can
+# check a bundle on a Mac with no source tree. A copy that stops matching this
+# file is invisible: the validator and the build agree with each other while both
+# disagree with what Pro Tools reads, and a bundle passes a check that describes a
+# plug-in this tree no longer makes. The validator asks the question itself, so the
+# guard and the fixture test are the same code, and either side changing fails the
+# build that follows.
 add_custom_target(aax_constants_guard ALL
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py" --check-constants
     DEPENDS

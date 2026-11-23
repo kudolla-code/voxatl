@@ -99,8 +99,9 @@ chmod +x "$work/codesign-ok/codesign"
 
 # The script ends by running tools/aax_validate.py on the wrapped bundle, so the
 # fixture has to be the bundle that validator accepts: a universal binary carrying
-# the identifier and exporting the ACF entry points, an icon, and the defines the
-# category is read from. Building that needs a compiler, as the build does;
+# the identifier and exporting the ACF entry points, an icon, the floor this tree
+# builds for and the version it gives the plist, and the defines the category is
+# read from. Building that needs a compiler, as the build does;
 # without one the whole suite is a skip rather than a pass of nothing.
 if ! command -v cc >/dev/null 2>&1; then
     skip "sign-aax's refusals and its strict gate" "cc is not on PATH, so no fixture bundle can be built"
@@ -114,7 +115,8 @@ void ACFRegisterComponent(void) {}
 void ACFGetClassFactory(void) {}
 void ACFCanUnloadNow(void) {}
 C
-cc -arch x86_64 -arch arm64 -dynamiclib -o "$work/full.dylib" "$work/full.c" 2>"$work/cc.log" \
+cc -arch x86_64 -arch arm64 -mmacosx-version-min=12.0 -dynamiclib \
+    -o "$work/full.dylib" "$work/full.c" 2>"$work/cc.log" \
     || { fail "the fixture binary compiles: $(tail -2 "$work/cc.log")"
          printf '\nsign-aax  %d checks, %d failures\n' "$checks" "$failures"; exit 1; }
 
@@ -129,6 +131,8 @@ make_bundle() { # make_bundle <bundle>: the shape tools/aax_validate.py accepts
 <key>CFBundleExecutable</key><string>VoxAtl</string>
 <key>CFBundleIconFile</key><string>VoxAtl</string>
 <key>CFBundlePackageType</key><string>AAXC</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>1.0.0</string>
 </dict></plist>
 PLIST
     printf 'icns, said the fixture\n' > "$1/Contents/Resources/VoxAtl.icns"

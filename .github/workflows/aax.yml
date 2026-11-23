@@ -6,9 +6,10 @@ name: AAX build
 # but a guard behind an option that nothing turns on is dormant code. This job
 # turns it on: it configures a fresh tree with the option, builds from a checkout,
 # and requires the build's own log to carry the guard's line once, so the
-# identifier, the category, both slices, the icon, the ACF exports and the
-# signature are checked on every change rather than only in whoever remembered to
-# configure with AAX.
+# identifier, the category, both slices, the minimum macOS their headers need, the
+# version the plist reports, the icon, the ACF exports and the signature are
+# checked on every change rather than only in whoever remembered to configure with
+# AAX.
 #
 # The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
 # that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
@@ -64,7 +65,7 @@ jobs:
           "$RUNNER_TEMP/aax/bin/python3" -m cmake --version
           xcode-select -p
 
-      # Before anything is built: the validator's own refusals and the three
+      # Before anything is built: the validator's own refusals and the five
       # constants it holds against native/CMakeLists.txt. A validator that agrees
       # with a stale copy of the build would pass a bundle the build cannot make.
       - name: the validator's refusals and its constants

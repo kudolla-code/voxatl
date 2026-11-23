@@ -3,7 +3,8 @@
 
 Pro Tools does not take an AAX plug-in on trust: the bundle carries the
 .aaxplugin extension, a binary with the architectures the machine might be, an
-icon the Finder and the plug-in menu can draw, the AAX identifier the wrapper
+icon the Finder and the plug-in menu can draw, the minimum macOS each slice's
+headers need and the version its plist reports, the AAX identifier the wrapper
 registers and the category it files the plug-in under, and the ACF entry points
 the host resolves in the executable. `codesign --verify` says none of that, and
 nothing on a Mac without Pro Tools and a PACE-signed copy can load the bundle to
@@ -22,6 +23,17 @@ it is checked against the `JucePlugin_AAXCategory` the binary was compiled with,
 read from `JuceLibraryCode/*/Defs.txt` in the build tree above the bundle, or from
 `--defs`. A copy of the bundle away from its build tree has no defines to read: the
 run says so and exits 2, a skip rather than a pass.
+
+The floor and the version are claims the bundle makes about itself rather than
+values this project picks per format: every slice's Mach-O headers name the
+minimum macOS they need, and the plist's CFBundleShortVersionString and
+CFBundleVersion name the build. Both are held to what native/CMakeLists.txt
+builds — the deployment target and project()'s VERSION, copied below and kept
+honest by --check-constants — because a cache that quietly raised the floor, or a
+plist left by a configure, can leave a bundle that opens only above the macOS the
+README promises while every check above it passes. LSMinimumSystemVersion is
+checked when the plist states one; JUCE writes none for this format, so its
+absence is a line rather than a failure.
 
 The signature is the last thing Pro Tools reads, and the build leaves the bundle
 ad-hoc signed — the signature macOS accepts for a bundle built here and Pro Tools
@@ -48,6 +60,11 @@ import sys
 IDENTIFIER = "local.voxatl.aax"
 CATEGORY = "Effect"
 ARCHS = ("x86_64", "arm64")
+# Its CMAKE_OSX_DEPLOYMENT_TARGET and project() VERSION. Same argument as above:
+# these are what this tree builds, so a copy checking other values would pass a
+# bundle this project does not make.
+MINIMUM_MACOS = "12.0"
+VERSION = "1.0.0"
 
 # JUCE's AAX_CATEGORY names and the bits they become: index 0 is "no category",
 # every other name is 1 << (position in JUCE's list - 1).
@@ -132,6 +149,64 @@ def exports_of(binary):
     return names
 
 
+def same_version(left, right):
+    """12, 12.0 and 12.0.0 are the same claim: trailing zeros are not a version."""
+    def parts(text):
+        words = [word for word in str(text).split(".") if word]
+        while len(words) > 1 and words[-1] == "0":
+            words.pop()
+        return words
+    return parts(left) == parts(right)
+
+
+def floors_of(binary, slices):
+    """Each slice's minimum macOS, as vtool names it, or None when it cannot be asked.
+
+    One block per architecture: `minos` under LC_BUILD_VERSION, and `version` under
+    the older LC_VERSION_MIN_MACOSX, which a pre-10.12 deployment target still
+    writes. vtool prints no architecture header for a single-slice file, so its one
+    floor is given to the slices lipo read.
+    """
+    tool = shutil.which("vtool")
+    if tool is None:
+        return None
+    try:
+        finished = subprocess.run([tool, "-show-build", str(binary)],
+                                  capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if finished.returncode != 0:
+        return None
+    floors = {}
+    unnamed = []
+    arch = None
+    legacy = False
+    for line in finished.stdout.splitlines():
+        header = re.search(r"\(architecture ([^)]+)\):", line)
+        if header:
+            arch, legacy = header.group(1), False
+            continue
+        words = line.split()
+        if not words:
+            continue
+        found = None
+        if words[0] == "minos" and len(words) > 1:
+            found = words[1]
+        elif words[0] == "LC_VERSION_MIN_MACOSX":
+            legacy = True
+        elif legacy and words[0] == "version" and len(words) > 1:
+            found, legacy = words[1], False
+        if found is None:
+            continue
+        if arch is None:
+            unnamed.append(found)
+        else:
+            floors[arch] = found
+    if not floors and unnamed:
+        return {name: unnamed[0] for name in slices}
+    return floors
+
+
 def signature_of(bundle):
     """What codesign says about the bundle's signature, or None when it cannot be asked.
 
@@ -172,12 +247,12 @@ def define(defines, name):
     return matched.group(1).strip() if matched else None
 
 
-# The file the three constants above are copies of, unless --cmake says otherwise.
+# The file the constants above are copies of, unless --cmake says otherwise.
 CMAKE = pathlib.Path(__file__).resolve().parent.parent / "native" / "CMakeLists.txt"
 
 
 def cmake_constants(path):
-    """What native/CMakeLists.txt hands the wrapper: identifier, category, slices."""
+    """What native/CMakeLists.txt builds with: identifier, category, slices, floor, version."""
     try:
         text = path.read_text()
     except OSError as problem:
@@ -192,7 +267,10 @@ def cmake_constants(path):
     identifier = find(r"^\s*AAX_IDENTIFIER\s+(\S+)", "AAX_IDENTIFIER")
     category = find(r"^\s*AAX_CATEGORY\s+(\S+)", "AAX_CATEGORY")
     slices = find(r'set\(CMAKE_OSX_ARCHITECTURES\s+"([^"]+)"', "CMAKE_OSX_ARCHITECTURES")
-    return identifier, category, " ".join(sorted(slices.split(";")))
+    floor = find(r'set\(CMAKE_OSX_DEPLOYMENT_TARGET\s+"([^"]+)"',
+                 "CMAKE_OSX_DEPLOYMENT_TARGET")
+    version = find(r"^project\(\s*VoxAtl\s+VERSION\s+(\S+)", "the project's VERSION")
+    return (identifier, category, " ".join(sorted(slices.split(";"))), floor, version)
 
 
 def check_constants(path):
@@ -204,13 +282,15 @@ def check_constants(path):
     guard, and the fixture test runs it against a CMakeLists it has edited.
     """
     try:
-        identifier, category, slices = cmake_constants(path)
+        identifier, category, slices, floor, version = cmake_constants(path)
     except ValueError as problem:
         failed(str(problem))
         return 1
     wanted = (("the identifier", identifier, IDENTIFIER),
               ("the category", category, CATEGORY),
-              ("the architectures", slices, " ".join(sorted(ARCHS))))
+              ("the architectures", slices, " ".join(sorted(ARCHS))),
+              ("the deployment target", floor, MINIMUM_MACOS),
+              ("the project version", version, VERSION))
     failures = 0
     for what, built, checked in wanted:
         if built == checked:
@@ -226,8 +306,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Check the structure of an AAX bundle.")
     parser.add_argument("bundle", nargs="?", help="the .aaxplugin bundle to check")
     parser.add_argument("--check-constants", action="store_true",
-                        help="check IDENTIFIER, CATEGORY and ARCHS against the "
-                             "values native/CMakeLists.txt builds with")
+                        help="check IDENTIFIER, CATEGORY, ARCHS, MINIMUM_MACOS and "
+                             "VERSION against the values native/CMakeLists.txt builds with")
     parser.add_argument("--cmake", default=None,
                         help="the CMakeLists.txt to read for --check-constants "
                              "(default: native/CMakeLists.txt beside this file)")
@@ -285,6 +365,24 @@ def main(argv):
     else:
         check(True, "%s carries %s" % (executable_name, " ".join(ARCHS)))
 
+    floors = floors_of(binary, present or ARCHS)
+    if floors is None:
+        unreadable("minimum macOS version")
+    else:
+        # Only the slices that are there: a missing one is the check above's, and a
+        # second line about a slice that does not exist would be this check failing
+        # for that one's reason.
+        there = [arch for arch in ARCHS if present is None or arch in present]
+        wrong = [arch for arch in there
+                 if not same_version(floors.get(arch, ""), MINIMUM_MACOS)]
+        if not wrong:
+            check(True, "%s needs macOS %s on every slice" % (executable_name, MINIMUM_MACOS))
+        else:
+            claims = sorted({floors.get(arch, "no floor") for arch in wrong})
+            check(False, "%s needs macOS %s on %s, and this tree's deployment target is "
+                         "macOS %s" % (executable_name, " and ".join(claims),
+                                       " ".join(wrong), MINIMUM_MACOS))
+
     icon_key = (plist.get("CFBundleIconFile") or "").strip()
     icon_file = bundle / "Contents" / "Resources" / (icon_key if icon_key.endswith(".icns")
                                                     else icon_key + ".icns")
@@ -296,6 +394,28 @@ def main(argv):
     else:
         check(True, "CFBundleIconFile is %s and resolves to Contents/Resources/%s"
               % (icon_key, icon_file.name))
+
+    # The plist's own claims, when it makes them. LSMinimumSystemVersion is the one
+    # formats differ on — the bundle Pro Tools reads carries none — so its absence
+    # is a line rather than a failure, and its presence is held to the floor the
+    # headers need.
+    claimed_floor = str(plist.get("LSMinimumSystemVersion") or "").strip()
+    if not claimed_floor:
+        say("Info.plist states no LSMinimumSystemVersion, so the floor the bundle "
+            "claims is its headers' alone")
+    elif same_version(claimed_floor, MINIMUM_MACOS):
+        check(True, "LSMinimumSystemVersion is %s, the floor its headers need" % claimed_floor)
+    else:
+        check(False, "LSMinimumSystemVersion is %s, and this tree's deployment target is "
+                     "macOS %s" % (claimed_floor, MINIMUM_MACOS))
+
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        claimed = str(plist.get(key) or "").strip()
+        if claimed and same_version(claimed, VERSION):
+            check(True, "%s is %s, the version this tree builds" % (key, claimed))
+        else:
+            check(False, "%s is %s, and this tree builds %s"
+                  % (key, claimed or "empty", VERSION))
 
     occurrences = binary.read_bytes().count(IDENTIFIER.encode())
     if occurrences:
