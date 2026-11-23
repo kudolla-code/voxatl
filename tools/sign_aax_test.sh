@@ -71,6 +71,16 @@ case "${1:-}" in
             echo "stub: this account cannot sign the bundle"
             exit 1
         fi
+        if [ "${STUB_WRAP:-ok}" = rewrite ]; then
+            # A signature is part of the bundle, so signing changes its hash.
+            in_path=""
+            prev=""
+            for arg in "$@"; do
+                if [ "$prev" = "--in" ]; then in_path="$arg"; fi
+                prev="$arg"
+            done
+            printf 'a PACE signature\n' > "$in_path/Contents/Resources/VoxAtl.pace"
+        fi
         echo "stub: wrapped"
         exit 0 ;;
     verify)
@@ -377,6 +387,29 @@ if [ "$(tree_hash "$plain")" = "$(sed -n 's/^sha256          //p' "$record")" ];
     fail "a bundle rebuilt after the record hashes to something else"
 else
     ok "a bundle rebuilt after the record hashes to something else"
+fi
+
+# ---- the record ties a signature to the bundle the guard read --------------
+# The signature is part of the bundle, so the signed bundle is not the bytes the
+# guard read, and a record naming only the signed hash would let a release show
+# that some bundle was signed. Both hashes have to be there, and the stub writes
+# a file into the bundle here the way a real signature arrives.
+signed="$work/rewritten/VoxAtl.aaxplugin"
+mkdir -p "$work/rewritten/JuceLibraryCode/Release"
+make_bundle "$signed"
+printf 'JucePlugin_AAXCategory=8192;\n' > "$work/rewritten/JuceLibraryCode/Release/Defs.txt"
+codesign --force --sign - "$signed" >/dev/null 2>&1
+recorded "the validator records the bundle a signature will change" "$signed"
+validated_hash="$(sed -n 's/^sha256  *//p' "$signed.validated.txt" | head -1)"
+PATH="$work/codesign-ok:$PATH" STUB_WRAP=rewrite bash "$subject" "$signed" > "$work/out" 2>&1; rc=$?
+expect "a signature that changes the bundle still exits 0" 0 "$rc"
+record="$signed.signed.txt"
+record_has "the record names the hash the guard validated" "validated       $validated_hash"
+record_has "and the hash the bundle has with the signature in it" "sha256          $(tree_hash "$signed")"
+if [ -n "$validated_hash" ] && [ "$validated_hash" != "$(tree_hash "$signed")" ]; then
+    ok "the signature changed the bundle, so the two hashes differ"
+else
+    fail "the signature changed the bundle, so the two hashes differ (validated '$validated_hash')"
 fi
 
 printf '\nsign-aax  %d checks, %d failures' "$checks" "$failures"

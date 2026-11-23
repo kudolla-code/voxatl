@@ -33,13 +33,17 @@
 # or already carrying an older signature — since the guard ran would be signed
 # here, and no step anywhere would notice nothing had checked it.
 #
-# What was signed is written beside the bundle as <bundle>.signed.txt: the
-# bundle's own hash, the identity wraptool was given, the wrap configuration, the
-# time and the script that wrote it. It is written beside the bundle and never
-# inside it, because a file added to a signed bundle is a change to what PACE
-# signed. The next VoxAtl_AAX build replaces the bundle, and with it this PACE
-# signature, without saying so; the record is what a release can show, and its
-# hash is what says whether the bundle beside it is still the one that was signed.
+# What was signed is written beside the bundle as <bundle>.signed.txt: the hash
+# the guard read and this run signed, the bundle's hash as it now stands, the
+# identity wraptool was given, the wrap configuration, the time and the script
+# that wrote it. Both hashes are there because a signature is part of the
+# bundle: the second cannot be the first, so a record naming only one would show
+# that a bundle was signed without showing it was the bundle a guard had passed.
+# The record is written beside the bundle and never inside it, because a file
+# added to a signed bundle is a change to what PACE signed. The next VoxAtl_AAX
+# build replaces the bundle, and with it this PACE signature, without saying so;
+# the record is what a release can show, and its hash is what says whether the
+# bundle beside it is still the one that was signed.
 #
 # A cloud iLok needs `iloktool cloud --open --account <account> --password
 # <password>` before this and `iloktool cloud --close` after it; a plugged-in
@@ -169,13 +173,16 @@ esac
 # ---- the record ------------------------------------------------------------
 # The signature is in the bundle and nowhere else, and the next VoxAtl_AAX build
 # puts the ad-hoc one back without a word. So what was signed is written beside
-# it, in the shape the build records use: the bundle's hash as it stands now, the
-# identity wraptool was given, the wrap configuration by GUID, the time and the
-# script that wrote it. The hash is the part that stays useful — a bundle that has
-# been rebuilt hashes to something else, so a record beside it either names the
-# signature it carries or does not match it. Taken here rather than reused from
-# the guard's record above: the signature wraptool just wrote is part of the
-# bundle, so the hash of the signed bundle is a different one.
+# it, in the shape the build records use: the hash the guard read, the bundle's
+# hash as it now stands, the identity wraptool was given, the wrap configuration
+# by GUID, the time and the script that wrote it. The pair of hashes is the
+# point — the signature is part of the bundle, so the signed hash cannot be the
+# validated one, and a record naming only the second says a bundle was signed
+# without saying it was a bundle a guard had read. Both stay useful afterwards:
+# a bundle rebuilt since hashes to something else, so a record beside it either
+# names the signature it carries or does not match it. The signed hash is taken
+# here rather than reused from the guard's record above, because the signature
+# wraptool just wrote makes it a different one.
 record="$bundle_path.signed.txt"
 bundle_hash="$(tree_hash "$bundle_path")"
 signed_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -184,12 +191,14 @@ tmp="${record}.tmp.$$"
 {
     printf '%s, signed for Pro Tools\n\n' "$bundle_name"
     printf 'sha256          %s\n' "$bundle_hash"
+    printf 'validated       %s\n' "$validated_hash"
     printf 'signature       %s\n' "$authority"
     printf 'wrap guid       %s\n' "$PACE_WCGUID"
     printf 'signed          %s\n' "$signed_at"
     printf 'signed by       tools/sign-aax.sh %s\n' "$signer_tool"
-    printf '\n# a bundle that no longer hashes to this sha256 is not the one this\n'
-    printf '# record was written for.\n'
+    printf '\n# validated is the bundle the guard read and this signature was made\n'
+    printf '# on; sha256 is the signed bundle. A bundle that no longer hashes to\n'
+    printf '# that is not the one this record was written for.\n'
 } > "$tmp" 2>/dev/null && mv "$tmp" "$record" 2>/dev/null || {
     rm -f "$tmp"
     failed "the bundle is signed, but its record could not be written at $record: without it nothing says which bundle carries this signature"
