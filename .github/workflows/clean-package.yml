@@ -103,6 +103,12 @@ jobs:
           ls -l dist/VoxAtl.dmg
           shasum -a 256 dist/VoxAtl.dmg
 
+      # The packaging run builds both formats through VoxAtl_All; a person builds
+      # one target, and a configure has just rewritten the plist it dresses. This
+      # is that build: configure, VoxAtl_AU, icon named and carried.
+      - name: a single format keeps its icon
+        run: bash tools/bundle_icon_build_test.sh
+
       # Which checks the flag skipped, so a green job is not read as having taken
       # them. The record is small enough to keep whatever the verdict was.
       - name: what the record says it met

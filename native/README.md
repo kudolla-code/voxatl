@@ -1072,6 +1072,19 @@ the tool takes the logs only:
   leaving an image nothing holds a hash for. It builds nothing and signs nothing,
   so it costs a second; `.github/workflows/clean-package.yml` runs it before the
   package.
+- `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
+  `CFBundleIconFile` names the icon, the `.icns` is in `Contents/Resources`, and
+  it is the drawing in `dist/icon`, byte for byte. Without an argument it uses
+  the tree `tools/build-dmg.sh` leaves in `native/build`, where a configure has
+  just rewritten the plist juceaide wrote; the configure takes the name out, a
+  build of `VoxAtl_AU` puts it back, a second configure takes it out again and a
+  build with nothing to link restores it, all in seconds.
+  `.github/workflows/clean-package.yml` runs it once the package exists. With
+  `--fresh` it configures a throwaway tree instead, as a clean checkout would:
+  the configure writes the wrapper with an empty plist, the build names the icon
+  in it, and the check costs one format's full JUCE build (minutes, LTO off).
+  The packaging run dresses both formats through `VoxAtl_All` and the image gates
+  read what that leaves, but neither builds one target on its own.
 - `tools/aax_validate_test.sh`: `tools/aax_validate.py`'s refusals, one property per
   case, on fixture AAX bundles it compiles (a universal binary exporting the four
   ACF entry points and carrying the identifier) and ad-hoc signs: a bundle not
