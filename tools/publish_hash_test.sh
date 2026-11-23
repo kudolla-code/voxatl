@@ -40,35 +40,17 @@ has() { # has <what> <text> <what it must contain>
 }
 
 # ---- the steps, taken out of the script that runs them ----------------------
-# By braces rather than by the first line that is a closing brace: die and say are
-# written on one line, and a rule that waited for a line holding only "}" would
-# run past them into the script's argument parsing.
-extract_fn() { # extract_fn <file> <name>
-    python3 - "$1" "$2" <<'PY'
-import sys
-lines = open(sys.argv[1]).read().splitlines()
-want = sys.argv[2] + "()"
-for start, line in enumerate(lines):
-    if line.startswith(want):
-        out, depth = [line], line.count("{") - line.count("}")
-        if not ("{" in line and depth == 0):
-            for nxt in lines[start + 1:]:
-                out.append(nxt)
-                depth += nxt.count("{") - nxt.count("}")
-                if depth <= 0:
-                    break
-        print("\n".join(out))
-        sys.exit(0)
-PY
-}
-{
-    for fn in die say publish_hash discard_image; do
-        extract_fn "$root/tools/build-dmg.sh" "$fn"
-    done
-} > "$work/steps.fn"
+# The extraction rule is tools/extract_fn.sh's, shared with
+# tools/bundle_rule_test.sh so the two cannot read different text out of one
+# script; its exit status is what says a function was found.
+. "$root/tools/extract_fn.sh"
+: > "$work/steps.fn"
 for fn in die say publish_hash discard_image; do
-    if grep -q "^$fn()" "$work/steps.fn"; then ok "the script's $fn was found"
-    else fail "the script's $fn was found"; fi
+    if extract_fn "$root/tools/build-dmg.sh" "$fn" >> "$work/steps.fn"; then
+        ok "the script's $fn was found"
+    else
+        fail "the script's $fn was found"
+    fi
 done
 
 # ---- what it writes beside the image ---------------------------------------
