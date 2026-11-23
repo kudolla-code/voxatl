@@ -118,14 +118,19 @@ jobs:
       # exists to catch. It reads the verdict instead: the build targeted
       # VoxAtl_AAX alone, so exactly one passing line in that log can only be the
       # hook on the link, and the line is the validator's own summary rather than a
-      # comment, which CMakeLists.txt is free to reword.
+      # comment, which CMakeLists.txt is free to reword. That summary names the
+      # bundle it read, and the name asked for here is the artefact path this job
+      # configured, so a hook that read some other bundle leaves no line counted.
       - name: the build's guard ran once, on the bundle it linked
         run: |
           set -euo pipefail
-          verdicts="$(grep -cE '^aax +[0-9]+ checks, 0 failures$' \
+          bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+          # the path as a pattern: its dots are the only metacharacters in it
+          pattern="${bundle//./\\.}"
+          verdicts="$(grep -cE "^aax +${pattern} +[0-9]+ checks, 0 failures\$" \
               "$RUNNER_TEMP/aax-build.log" || true)"
           if [ "${verdicts:-0}" -ne 1 ]; then
-            echo "::error::the build log carries ${verdicts:-0} passing verdict(s) from the AAX guard, not one: the POST_BUILD hook is missing or doubled"
+            echo "::error::the build log carries ${verdicts:-0} passing verdict(s) from the AAX guard naming $bundle, not one: the POST_BUILD hook is missing, doubled, or read another bundle"
             exit 1
           fi
           echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"

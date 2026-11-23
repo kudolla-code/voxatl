@@ -532,7 +532,12 @@ def main(argv):
         else:
             check(False, "codesign names no signing authority for it")
 
-    print("\naax   %d checks, %d failure%s" % (checks, failures, "" if failures == 1 else "s"))
+    # The bundle is named in the summary, so a build log that carries this line
+    # says which bundle was read and not only that something passed: a job that
+    # counts the line can then hold it to the bundle it built, the way the disk
+    # image's verifier names the image it read.
+    print("\naax   %s  %d checks, %d failure%s"
+          % (bundle, checks, failures, "" if failures == 1 else "s"))
     if failures:
         return 1
     if unasked:

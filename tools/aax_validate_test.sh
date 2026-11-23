@@ -179,6 +179,7 @@ matches "the identifier is found" \
 contains "the category is read from the defines beside it" "aax   the defines it was built with file it under Effect (8192)"
 contains "every entry point is named" "aax   exports the ACF entry points Pro Tools resolves (ACFRegisterPlugin, ACFRegisterComponent, ACFGetClassFactory, ACFCanUnloadNow)"
 contains "the ad-hoc signature is accepted with the flag" "aax   carries the ad-hoc signature this build makes (--allow-adhoc): not a bundle Pro Tools would load"
+contains "the summary names the bundle it read" "aax   $bundle  "
 
 # ---- the signature ---------------------------------------------------------
 bundle="$(case_dir adhoc)"

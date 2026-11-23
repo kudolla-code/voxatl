@@ -1164,11 +1164,13 @@ the tool takes the logs only:
   missing short version, no signature with and without `--allow-adhoc`, an
   ad-hoc one without it, a wrapped one, one codesign will not name, no
   Info.plist, no executable, and a path that is not a bundle — each required
-  to print its exact line and exit 1 or 2. `--record`, which the build's guard
-  passes, writes the hash a passing run read beside the bundle and leaves
-  nothing for a run that failed or could not ask every value: a record beside a
-  bundle is what `tools/sign-aax.sh` reads as "this one was checked", so it has
-  to mean that. The validator also asks its own question about the build:
+  to print its exact line and exit 1 or 2, and the passing run's summary names
+  the bundle it read, which is the line `.github/workflows/aax.yml` counts as
+  the guard's verdict. `--record`, which the build's guard passes, writes the
+  hash a passing run read beside the bundle and leaves nothing for a run that
+  failed or could not ask every value: a record beside a bundle is what
+  `tools/sign-aax.sh` reads as "this one was checked", so it has to mean that.
+  The validator also asks its own question about the build:
   `--check-constants` reads `AAX_IDENTIFIER`, `AAX_CATEGORY`,
   `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and
   `project()`'s `VERSION` out of `native/CMakeLists.txt` and fails when its own
