@@ -1256,6 +1256,20 @@ the tool takes the logs only:
   accepts `AudioUnitSetParameter` with `noErr` and reads the value back, which is
   what `auval` passing implies.
 
+The clean-checkout job (`.github/workflows/clean-package.yml`) makes two choices
+worth keeping:
+
+- It reads the verifier's verdict out of the run's own log rather than calling
+  `tools/verify-image.sh` again: a second mount passes on its own while the
+  run's gate is gone, so it never ties the claim to the run that wrote the
+  image. The line it reads is that run's summary, it names the file the
+  verifier read, and `tools/verdict_pin_test.sh` holds the step to it.
+- The checksum is read back in `publish_hash`, not in a workflow step. The
+  function that writes the sidecar is the only place that can read it back
+  before anything else touches the image, and it is what a local run uses too;
+  a step would test a second implementation and leave the writer free to
+  publish a wrong one. `tools/publish_hash_test.sh` runs that function.
+
 The headless proof, and why this Mac cannot show it:
 
 - The tests run with or without a window server, and say which. `TestGuiLayer`
