@@ -16,7 +16,8 @@ name: AAX build
 # signature a build leaves is the ad-hoc one — so the build guard and the damaged
 # copies below pass --allow-adhoc, and one step asks the same validator without it
 # to show the release gate refuses that signature. The bundle this job checks is
-# exactly the one a release would hand to tools/sign-aax.sh.
+# exactly the one a release would hand to tools/sign-aax.sh, and the guard leaves
+# the hash it read beside it: the line that step holds the bundle it signs to.
 #
 # A pass on a sound bundle only says the validator agrees with it, so the job ends
 # by proving it can say no: it copies the bundle it built, strips the icon key
@@ -128,6 +129,29 @@ jobs:
             exit 1
           fi
           echo "aax   the guard ran once, on the bundle this job linked; its checks are the lines above"
+
+      # The verdict above says the guard passed; this says it left the hash it
+      # passed on. tools/sign-aax.sh signs no bundle whose hash differs from that
+      # record, so a guard that ran without --record would leave every release
+      # un-signable, and one that recorded a stale hash would leave the signing
+      # step refusing the bundle this job just built. Recomputed the way that
+      # script recomputes it.
+      - name: the guard recorded the bundle it read
+        run: |
+          set -euo pipefail
+          bundle=native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin
+          record="$bundle.validated.txt"
+          if [ ! -f "$record" ]; then
+            echo "::error::the guard left no $record: tools/sign-aax.sh would have no say in which bundle it signs"
+            exit 1
+          fi
+          read_at="$(sed -n 's/^sha256  *//p' "$record" | head -1)"
+          now="$(. tools/tree_hash.sh; tree_hash "$bundle")"
+          if [ -z "$read_at" ] || [ "$read_at" != "$now" ]; then
+            echo "::error::$record names '$read_at' and the bundle hashes to '$now'"
+            exit 1
+          fi
+          echo "aax   the guard recorded $now, the hash of the bundle this job built"
 
       # The build gate accepts the ad-hoc signature because that is what a build
       # leaves. The release gate — the same validator without the flag — has to

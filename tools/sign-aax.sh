@@ -26,6 +26,13 @@
 # the strict gate rejects, ends it after with a line saying which did not happen.
 # Nothing here reports a signature it did not see.
 #
+# A bundle is signed only when the build guard has read it. The guard runs
+# tools/aax_validate.py --record, which writes the hash it passed beside the
+# bundle as <bundle>.validated.txt, and this run refuses a bundle with no such
+# record or one that no longer hashes to it: without that tie a bundle rebuilt —
+# or already carrying an older signature — since the guard ran would be signed
+# here, and no step anywhere would notice nothing had checked it.
+#
 # What was signed is written beside the bundle as <bundle>.signed.txt: the
 # bundle's own hash, the identity wraptool was given, the wrap configuration, the
 # time and the script that wrote it. It is written beside the bundle and never
@@ -61,6 +68,31 @@ failed() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 [ -d "$bundle" ] || refuse "no AAX bundle at $bundle: build it with -DVOXATL_BUILD_AAX=ON (Pro Tools (AAX), native/README.md)"
 [ -f "$bundle/Contents/MacOS/VoxAtl" ] \
     || refuse "$bundle is not the bundle this build makes: no Contents/MacOS/VoxAtl inside"
+# The bundle this run signs has to be the one the build guard read. The guard
+# runs tools/aax_validate.py --record, which writes the hash it passed beside the
+# bundle, and nothing else ties a PACE signature to a bundle that was checked: a
+# bundle rebuilt between the two, or already carrying an older signature, would
+# be signed here with no step saying it had not been read. The hash on both sides
+# is tools/tree_hash.sh's, so the record and this check cannot disagree about what
+# was read.
+[ -f "$root/tools/tree_hash.sh" ] \
+    || refuse "tools/tree_hash.sh is missing, and it is what says whether this bundle is the one the guard validated"
+. "$root/tools/tree_hash.sh"
+# Resolved from the bundle's directory and name rather than from the argument: a
+# path that ends in a slash would otherwise point the record at "<bundle>/.txt",
+# a file added to the bundle PACE is about to sign.
+bundle_dir="$(cd "$(dirname "$bundle")" && pwd)"
+bundle_name="$(basename "$bundle")"
+bundle_path="$bundle_dir/$bundle_name"
+passed="$bundle_path.validated.txt"
+[ -f "$passed" ] \
+    || refuse "no $bundle_name.validated.txt beside $bundle: tools/aax_validate.py --record writes it for a bundle that passed, and only a bundle the build guard read is signed — build it again (VoxAtl_AAX runs the guard), or record a copy with tools/aax_validate.py --record --allow-adhoc"
+validated_hash="$(sed -n 's/^sha256  *//p' "$passed" | head -1)"
+[ -n "$validated_hash" ] \
+    || refuse "$passed names no sha256: it is not the record tools/aax_validate.py writes, so nothing says which bundle was validated"
+read_hash="$(tree_hash "$bundle_path")"
+[ "$validated_hash" = "$read_hash" ] \
+    || refuse "$bundle is not the bundle the guard validated: $passed names $validated_hash and it hashes to $read_hash, so it was rebuilt or signed after it was read"
 # The last check this run makes is tools/aax_validate.py's, so a machine that
 # cannot run it would sign a bundle and only then find out the gate never ran.
 command -v python3 >/dev/null 2>&1 \
@@ -141,15 +173,11 @@ esac
 # identity wraptool was given, the wrap configuration by GUID, the time and the
 # script that wrote it. The hash is the part that stays useful — a bundle that has
 # been rebuilt hashes to something else, so a record beside it either names the
-# signature it carries or does not match it.
-. "$root/tools/tree_hash.sh"
-# Resolved from the bundle's directory and name rather than from the argument: a
-# path that ends in a slash would otherwise make the record "<bundle>/.signed.txt",
-# a file added to the bundle PACE just signed.
-bundle_dir="$(cd "$(dirname "$bundle")" && pwd)"
-bundle_name="$(basename "$bundle")"
-record="$bundle_dir/$bundle_name.signed.txt"
-bundle_hash="$(tree_hash "$bundle_dir/$bundle_name")"
+# signature it carries or does not match it. Taken here rather than reused from
+# the guard's record above: the signature wraptool just wrote is part of the
+# bundle, so the hash of the signed bundle is a different one.
+record="$bundle_path.signed.txt"
+bundle_hash="$(tree_hash "$bundle_path")"
 signed_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 signer_tool="$(shasum -a 256 "$root/tools/sign-aax.sh" | cut -c1-12)"
 tmp="${record}.tmp.$$"

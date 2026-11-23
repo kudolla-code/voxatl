@@ -42,11 +42,23 @@ is checking a build rather than a bundle for Pro Tools (the AAX build passes tha
 flag for exactly that reason). A bundle with no signature at all fails either way,
 and a PACE-wrapped one passes only when codesign names the authority it carries.
 
+With --record, a run that passed also writes what it read beside the bundle, as
+<bundle>.validated.txt: the bundle's hash, how many checks passed, the time and
+the validator that wrote it. The build's guard passes it, so the bundle a build
+leaves says which one was read, and tools/sign-aax.sh — the step that gives it
+the PACE signature — refuses a bundle with no such record or one that no longer
+hashes to it. That is the tie between the two: a bundle rebuilt, or already
+signed, after the guard ran would otherwise carry a signature nothing here
+earned. The hash is tools/tree_hash.sh's, asked of that file rather than spelled
+out again, so the two sides cannot hash one bundle two ways.
+
 Exit 0 when every check passed, 1 when one failed, 2 when there is nothing to check
 or a value could not be asked (no defines, no codesign) — the same shape as
 `vst3_validate.py`, so a packaging run can record a skip instead of a pass.
 """
 import argparse
+import datetime
+import hashlib
 import pathlib
 import plistlib
 import re
@@ -297,6 +309,66 @@ def check_constants(path):
     return 1 if failures else 0
 
 
+def tree_hash(bundle):
+    """The bundle's tools/tree_hash.sh hash, or None when it cannot be asked.
+
+    Asked of that file rather than spelled out here: tools/sign-aax.sh reads the
+    record below and holds the bundle it signs to the same function, so the two
+    sides cannot hash one bundle two ways — a second copy of the rule in this
+    file is exactly how they would.
+    """
+    tool = pathlib.Path(__file__).resolve().parent / "tree_hash.sh"
+    if not tool.is_file() or shutil.which("bash") is None:
+        return None
+    try:
+        finished = subprocess.run(["bash", "-c", '. "$1" && tree_hash "$2"',
+                                   "_", str(tool), str(bundle)],
+                                  capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    digest = finished.stdout.strip()
+    return digest if finished.returncode == 0 and digest else None
+
+
+def record_beside(bundle, checks, allow_adhoc):
+    """Write the hash this run passed beside the bundle; its path, or None.
+
+    tools/sign-aax.sh signs only a bundle that still hashes to the line written
+    here, which is what ties the signature to a bundle somebody read. It sits
+    beside the bundle for the same reason the signing record does: a file inside
+    a bundle is a change to what a signature covers, and the hash it states would
+    never match again.
+    """
+    digest = tree_hash(bundle)
+    if digest is None:
+        return None
+    try:
+        stamp = hashlib.sha256(
+            pathlib.Path(__file__).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+    when = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC")
+    lines = [
+        "%s, read by tools/aax_validate.py" % bundle.name,
+        "",
+        "sha256          %s" % digest,
+        "checks          %d, no failures%s"
+        % (checks, ", --allow-adhoc" if allow_adhoc else ""),
+        "validated       %s" % when,
+        "validated by    tools/aax_validate.py %s" % stamp,
+        "",
+        "# a bundle that no longer hashes to this sha256 is not the one this",
+        "# record was written for, and tools/sign-aax.sh will not sign it.",
+    ]
+    record = bundle.parent / (bundle.name + ".validated.txt")
+    try:
+        record.write_text("\n".join(lines) + "\n")
+    except OSError:
+        return None
+    return record
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Check the structure of an AAX bundle.")
     parser.add_argument("bundle", nargs="?", help="the .aaxplugin bundle to check")
@@ -312,6 +384,10 @@ def main(argv):
     parser.add_argument("--allow-adhoc", action="store_true",
                         help="accept the ad-hoc signature the build makes: a check of "
                              "a build, not of a bundle Pro Tools would load")
+    parser.add_argument("--record", action="store_true",
+                        help="write <bundle>.validated.txt beside a bundle that "
+                             "passed: the hash tools/sign-aax.sh holds the "
+                             "bundle it signs to")
     args = parser.parse_args(argv[1:])
     if args.check_constants:
         return check_constants(pathlib.Path(args.cmake).expanduser() if args.cmake else CMAKE)
@@ -478,6 +554,14 @@ def main(argv):
     if unasked:
         sys.stderr.write("aax   the category was not checked: this run does not count as a pass\n")
         return 2
+    if args.record:
+        record = record_beside(bundle.resolve(), checks, args.allow_adhoc)
+        if record is None:
+            failed("every check passed, but the record beside %s could not be "
+                   "written: tools/sign-aax.sh would then refuse the bundle as "
+                   "one nothing had validated" % bundle)
+            return 1
+        say("the hash of what passed is in %s" % record)
     return 0
 
 

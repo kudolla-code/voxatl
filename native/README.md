@@ -108,7 +108,10 @@ It runs with the build, too: the AAX target's post-build step checks the bundle 
 just linked, after dressing it, so every command that writes the bundle —
 `--target VoxAtl_AAX`, `VoxAtl_All`, or a plain build — ends with one that has
 been read, passing `--allow-adhoc` for the signature a build leaves. A bundle
-meant for Pro Tools is checked without that flag.
+meant for Pro Tools is checked without that flag. The guard also passes
+`--record`, which writes the hash it read beside the bundle as
+`VoxAtl.aaxplugin.validated.txt` — the line `tools/sign-aax.sh` holds the bundle
+it signs to, so a signature cannot land on a bundle nothing read.
 
 It exits 2 rather than 0 when the bundle has been copied away from its build
 tree, because the category is a number the wrapper makes at run time and no
@@ -145,11 +148,16 @@ PACE_SIGNID="Developer ID Application: Name (TEAMID)" \
 It signs `build/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin` unless another
 bundle is named; `WRAPTOOL=<path>` points at a copy of the tool that is not
 where PACE's install puts it, and `WRAPTOOL_FLAGS` carries extra arguments for
-accounts that need them, such as `--dsig1-compat off`. A missing tool, a missing
-variable, a signature wraptool cannot make, one codesign does not name, or a
-wrapped bundle the validator rejects end the run non-zero with a line saying
-which of those it was — and the ad-hoc signature the build leaves is never
-reported as a signed bundle. A cloud iLok
+accounts that need them, such as `--dsig1-compat off`. It signs only a bundle
+the guard read: the hash in `VoxAtl.aaxplugin.validated.txt` beside it has to be
+the bundle's own, so one rebuilt — or already carrying an older signature —
+since the guard ran is refused rather than signed, and one with no record at all
+is refused as a bundle no run checked. A copy away from its build tree is
+recorded where it sits, with `--record` and the `--defs` its category is read
+from. A missing tool, a missing variable, a signature wraptool cannot make, one
+codesign does not name, or a wrapped bundle the validator rejects end the run
+non-zero with a line saying which of those it was — and the ad-hoc signature the
+build leaves is never reported as a signed bundle. A cloud iLok
 needs `iloktool cloud --open` around the run; a plugged-in one does not. Pro
 Tools reads the bundle from `/Library/Application Support/Avid/Audio/Plug-Ins`,
 and the next `VoxAtl_AAX` build replaces the signature with the ad-hoc one.
@@ -1134,7 +1142,11 @@ the tool takes the logs only:
   one, one codesign will not name, no Info.plist, no executable, and a path that is
   not a bundle — each required to print its exact line and exit 1 or 2. One more
   bundle simply loses `LSMinimumSystemVersion`, which is a line rather than a
-  failure because the AAX plist carries none. The validator also asks its own
+  failure because the AAX plist carries none. `--record`, which the build's
+  guard passes, writes the hash a passing run read beside the bundle and leaves
+  nothing for a run that failed or could not ask every value: a record beside a
+  bundle is what `tools/sign-aax.sh` reads as "this one was checked", so it has
+  to mean that. The validator also asks its own
   question about the build: `--check-constants` reads `AAX_IDENTIFIER`,
   `AAX_CATEGORY`, `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and
   `project()`'s `VERSION` out of `native/CMakeLists.txt` and fails when its own
@@ -1160,7 +1172,12 @@ the tool takes the logs only:
   ending in a slash still leaving its record beside it; to refuse to call a
   bundle signed when codesign still reports the ad-hoc signature or none at all,
   and to refuse a wrapped bundle the strict validator rejects
-  while still signing one whose category it cannot ask. The one case that
+  while still signing one whose category it cannot ask. It also holds the script
+  to the guard's record: every fixture it signs carries one written the way the
+  guard writes it (by the validator itself, or by hand for the shapes the
+  validator refuses, whose cases are about what happens afterwards), and a bundle
+  with no record, and one whose record names a bundle rebuilt since, are both
+  refused before wraptool is asked. The one case that
   must say `signed` stubs codesign's answer, because no certificate exists on a
   build machine, and that case is also where the account, GUID, identity and in
   and out paths the stub was called with are checked. What it cannot show is

@@ -4,8 +4,10 @@
 # refusing to sign, wraptool's own verify refusing, a verify that succeeds while
 # codesign still reports the ad-hoc signature or none at all, and the strict
 # validator that runs last — one wrapped bundle it rejects, and one whose
-# category it cannot ask because no defines sit beside it. Each case is run
-# against a throwaway AAX bundle and a stub wraptool; the success case also stubs
+# category it cannot ask because no defines sit beside it. Two more are the tie
+# to the build guard: a bundle no run recorded, and one whose record names a bundle
+# rebuilt since, both refused before wraptool starts. Each case is run against a
+# throwaway AAX bundle and a stub wraptool; the success case also stubs
 # codesign, because a real Developer ID signature cannot be made on a build
 # machine that has no certificate, and requires the script to report the
 # signature it was shown.
@@ -144,7 +146,11 @@ printf 'JucePlugin_AAXCategory=8192;\n' > "$work/good/JuceLibraryCode/Release/De
 make_bundle "$work/adhoc.aaxplugin"      # signed the way the build signs
 make_bundle "$work/unsigned.aaxplugin"   # no signature at all
 mkdir -p "$work/not-ours.aaxplugin/Contents"   # the right name, no binary
-codesign --force --sign - "$work/adhoc.aaxplugin" >/dev/null 2>&1
+# The bundle the signing cases use is signed the way a build leaves one: the
+# validator refuses a bundle with no signature at all, and the guard would never
+# have recorded it, so the fixture has to be what a build really writes.
+codesign --force --sign - "$work/good/VoxAtl.aaxplugin" "$work/adhoc.aaxplugin" \
+    >/dev/null 2>&1
 # Two more shapes for the strict gate: one the validator rejects (no icon), and
 # one with no defines anywhere above it, so its category cannot be asked.
 mkdir -p "$work/bad" "$work/nodefs"
@@ -163,6 +169,44 @@ plain="$work/good/VoxAtl.aaxplugin"
 plain_abs="$(cd "$(dirname "$plain")" && pwd)/$(basename "$plain")"
 # What the bundle holds before anything signs it: the record must not change it.
 plain_before="$(tree_hash "$plain")"
+
+# ---- the guard's record ----------------------------------------------------
+# The script signs only a bundle tools/aax_validate.py read and recorded: the
+# build guard writes that record beside the bundle, and a bundle without one, or
+# with one naming another bundle, is refused before wraptool is asked. Three
+# fixtures get the record from the validator itself — the bundle a signature is
+# made for, the ad-hoc one, and the copy with no defines above it, which has to
+# be told where they are. The two the validator refuses (no signature, no icon)
+# get one in the guard's format, written here, because their cases are about what
+# the script does once a bundle has a record beside it.
+printf 'JucePlugin_AAXCategory=8192;\n' > "$work/defs.txt"
+recorded() { # recorded <what> <bundle> [defs-file]
+    local what="$1" bundle="$2" defs="${3:-}"
+    if [ -n "$defs" ]; then
+        python3 "$root/tools/aax_validate.py" --allow-adhoc --record --defs "$defs" \
+            "$bundle" > "$work/out" 2>&1 || fail "$what ($(tail -1 "$work/out"))"
+    else
+        python3 "$root/tools/aax_validate.py" --allow-adhoc --record "$bundle" \
+            > "$work/out" 2>&1 || fail "$what ($(tail -1 "$work/out"))"
+    fi
+}
+record_for() { # record_for <bundle>: a record in the guard's format, by hand
+    local dir name
+    dir="$(cd "$(dirname "$1")" && pwd)"
+    name="$(basename "$1")"
+    {
+        printf '%s, read by tools/aax_validate.py\n\n' "$name"
+        printf 'sha256          %s\n' "$(tree_hash "$dir/$name")"
+        printf 'checks          written in tools/sign_aax_test.sh\n'
+    } > "$dir/$name.validated.txt"
+}
+recorded "the validator records the fixture the signing uses" "$plain"
+recorded "the validator records the ad-hoc fixture" \
+    "$work/adhoc.aaxplugin" "$work/defs.txt"
+recorded "the validator records the fixture with no defines" \
+    "$work/nodefs/VoxAtl.aaxplugin" "$work/defs.txt"
+record_for "$work/unsigned.aaxplugin"
+record_for "$work/bad/VoxAtl.aaxplugin"
 
 run() { # run <label> <expected exit> <bundle-or-option> [environment…]
     local label="$1" want="$2" target="$3"
@@ -203,6 +247,31 @@ contains "the refusal lists the account" "PACE_ACCOUNT"
 contains "the refusal lists the password" "PACE_PASSWORD"
 contains "the refusal lists the GUID" "PACE_WCGUID"
 contains "the refusal lists the identity" "PACE_SIGNID"
+
+# ---- the bundle the guard recorded -----------------------------------------
+# A bundle nothing recorded is one no run checked, and a record naming another
+# bundle is a bundle that changed after it was read; neither is signed, and both
+# are "nothing attempted", not a failure, because wraptool is never asked.
+fresh="$work/unrecorded/VoxAtl.aaxplugin"
+mkdir -p "$work/unrecorded"
+cp -R "$work/good/VoxAtl.aaxplugin" "$fresh"
+run "a bundle no run recorded" 2 "$fresh"
+contains "the missing record is named" "no VoxAtl.aaxplugin.validated.txt beside"
+contains "the refusal says how a record is made" \
+    "record a copy with tools/aax_validate.py --record"
+absent "an unrecorded bundle is not signed" "signed  $fresh"
+
+stale="$work/wrong-record/VoxAtl.aaxplugin"
+mkdir -p "$work/wrong-record"
+cp -R "$work/good/VoxAtl.aaxplugin" "$stale"
+record_for "$stale"
+stale_record="$(sed -n 's/^sha256  *//p' "$stale.validated.txt")"
+printf 'later\n' >> "$stale/Contents/MacOS/VoxAtl"
+run "a bundle that changed after it was recorded" 2 "$stale"
+contains "the refusal names the hash the record holds" "$stale_record"
+contains "the refusal names the hash the bundle has" "$(tree_hash "$stale")"
+contains "the refusal says which changed it" "rebuilt or signed after it was read"
+absent "a changed bundle is not signed" "signed  $stale"
 
 # ---- what wraptool and codesign say ----------------------------------------
 

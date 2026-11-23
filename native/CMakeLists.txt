@@ -242,10 +242,14 @@ if (APPLE)
     # fine. --allow-adhoc is passed because the signature a build leaves is the
     # ad-hoc one: PACE wrapping is tools/sign-aax.sh's step, and a bundle meant for
     # Pro Tools is checked without the flag, where the ad-hoc signature fails it.
+    # --record writes the hash it read beside the bundle, and tools/sign-aax.sh
+    # signs only a bundle that still hashes to that line: the signature cannot
+    # land on a bundle this guard never read, and a rebuild between the two is a
+    # refusal rather than a signature over something nobody checked.
     if (VOXATL_BUILD_AAX)
         add_custom_command(TARGET VoxAtl_AAX POST_BUILD
             COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../tools/aax_validate.py"
-                    --allow-adhoc "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
+                    --allow-adhoc --record "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
             COMMENT "Checking the AAX bundle this build just linked"
             VERBATIM)
     endif()

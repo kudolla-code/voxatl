@@ -27,6 +27,7 @@ set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 subject="$root/tools/aax_validate.py"
+. "$root/tools/tree_hash.sh"
 # TMPDIR ends in a slash on macOS, which mktemp keeps: the validator prints
 # pathlib's form of a path (one slash), so the needles below are given the same.
 work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/voxatl-aax-validate.XXXXXX")" && pwd -P)"
@@ -56,6 +57,17 @@ matches() { # matches <what> <extended pattern>
 absent() { # absent <what> <needle>
     if grep -qF -- "$2" "$work/out"; then fail "$1 (\"$2\" is in the output)"
     else ok "$1"; fi
+}
+record_has() { # record_has <what> <whole-line>
+    if grep -qxF -- "$2" "$record" 2>/dev/null; then ok "$1"
+    else fail "$1 (no '$2' in $record)"; fi
+}
+record_matches() { # record_matches <what> <extended pattern>
+    if grep -qE -- "$2" "$record" 2>/dev/null; then ok "$1"
+    else fail "$1 (nothing in $record matches \"$2\")"; fi
+}
+expect() { # expect <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 (expected '$2', got '$3')"; fi
 }
 
 # run [--path <dir>] <label> <expected exit> [arguments…]
@@ -195,6 +207,52 @@ contains "the authority it carries is named" "aax   is signed by Developer ID Ap
 bundle="$(case_dir unknown-signer)"
 run --path "$work/stub-no-authority" "a signature codesign will not name" 1 "$bundle"
 contains "the unnamed authority is a failure" "FAIL  codesign names no signing authority for it"
+
+# ---- the record a passing run leaves beside the bundle ---------------------
+# The build guard passes --record, and tools/sign-aax.sh signs only a bundle
+# whose hash is still the one recorded here: without it nothing says the bundle
+# the PACE signature lands on is the one the guard read. Written only for a run
+# that passed — a skip and a failure both leave nothing, because a record beside a
+# bundle is read as "this one was checked".
+bundle="$(case_dir recorded)"
+before="$(tree_hash "$bundle")"
+run "a bundle the run records" 0 --allow-adhoc --record "$bundle"
+record="$work/recorded/VoxAtl.aaxplugin.validated.txt"
+if [ -f "$record" ]; then ok "a passing run writes its record beside the bundle"
+else fail "a passing run writes its record beside the bundle ($record is missing)"; fi
+record_has "the record holds the hash of what passed" "sha256          $before"
+record_matches "the record says how many checks passed" \
+    "^checks          [0-9]+, no failures, --allow-adhoc$"
+record_matches "the record carries the time in UTC" \
+    "^validated       [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC$"
+record_has "the record names the validator that wrote it" \
+    "validated by    tools/aax_validate.py $(shasum -a 256 "$subject" | cut -c1-12)"
+contains "the run says where the record went" "aax   the hash of what passed is in $record"
+expect "recording leaves the bundle's own contents alone" "$before" "$(tree_hash "$bundle")"
+if find "$bundle" -name '*validated*' | grep -q .
+    then fail "the record is written beside the bundle, never inside it"
+    else ok "the record is written beside the bundle, never inside it"
+fi
+
+# A run that refused wrote nothing to record, and a run that could not ask
+# every value is not one either: exit 2 is the validator saying so in words.
+bundle="$(case_dir recorded-after-failure)"
+plutil -remove CFBundleIconFile "$bundle/Contents/Info.plist" >/dev/null 2>&1
+run "a bundle the run rejects, asked to record" 1 --allow-adhoc --record "$bundle"
+if [ -f "$work/recorded-after-failure/VoxAtl.aaxplugin.validated.txt" ]; then
+    fail "a run that failed writes no record"
+else
+    ok "a run that failed writes no record"
+fi
+
+bundle="$(case_dir recorded-after-skip)"
+rm -rf "$work/recorded-after-skip/JuceLibraryCode"
+run "a bundle whose category could not be asked, asked to record" 2 --allow-adhoc --record "$bundle"
+if [ -f "$work/recorded-after-skip/VoxAtl.aaxplugin.validated.txt" ]; then
+    fail "a run that could not ask every value writes no record"
+else
+    ok "a run that could not ask every value writes no record"
+fi
 
 # ---- the name and the slices ----------------------------------------------
 cp -R "$work/template" "$work/wrong-name"
