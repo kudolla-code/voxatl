@@ -269,7 +269,7 @@ present "$record" "CHECKS.txt"
 present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
 present "$vol/VoxAtl.app" "VoxAtl.app"
 # The app is one path; the payload is the bundles, and it gets the packaging run's
-# own rule rather than a per-bundle copy of it: one line either way, so an image
+# own rule rather than a per-bundle copy of it: one line and a stop, so an image
 # missing a bundle does not also fail a signature and a header check on a bundle
 # that is not there, and the line names what is missing the way the run that wrote
 # the image would have.
@@ -280,6 +280,7 @@ if [ -z "$payload_missing" ]; then
     ok "the image payload carries every bundle it names"
 else
     fail "the image payload is missing $payload_missing: nothing was there to check, so nothing was checked"
+    exit 1
 fi
 
 # ---- signatures -------------------------------------------------------------
