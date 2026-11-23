@@ -1,15 +1,17 @@
 name: clean-checkout packaging
 
 # HEAD must be packageable from a bare checkout. build-dmg.sh once required a
-# dist/stage someone had seeded by hand and packaging/icon next to it, so a fresh
-# clone could not package at all — and the counts gate sat behind a build that
-# never ran. This job starts from a checkout with no dist/, no build tree and no
-# fetched JUCE, runs the gates' own tests first — the README counts, the
-# bundle rule, the floor rule, the checksum, the verdict step, the stamp name
-# and the installer's pair — then packages, and holds the run's own log to the
-# verifier's verdict and the record it wrote, so a change that weakens a gate,
-# or reintroduces a hand-prepared input, fails on the commit that made it
-# rather than in somebody's clean clone later.
+# dist/stage someone had seeded by hand and packaging/icon next to it, so a
+# fresh clone could not package at all — and the counts gate sat behind a
+# build that never ran. This job starts from a checkout with no dist/, no
+# build tree and no fetched JUCE, runs the gates' own tests first — the README
+# counts, the bundle rule, the floor rule, the checksum, the verdict step, the
+# stamp name and the installer's pair — then packages, and afterwards builds
+# one format to show a configure keeps the icon, reads the run's own verifier
+# verdict out of its log rather than mounting the image again, and prints the
+# record the gates' suites are held to. A change that weakens a gate, or
+# reintroduces a hand-prepared input, fails on the commit that made it rather
+# than in somebody's clean clone later.
 #
 # It packages with --no-install. A hosted runner has no console session for auval
 # to read an installed Audio Unit from, and writing into /Applications would test
