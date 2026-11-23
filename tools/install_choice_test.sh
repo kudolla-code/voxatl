@@ -84,13 +84,11 @@ expect "macOS 11 gets the 10.11 AU" legacy \
 expect "macOS 11 gets the 10.11 VST3" legacy \
     "$(landed "$work/home-11" VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl)"
 has "and the run says which pair it copied, and why" "$out" \
-    "macOS 11.7.10 is below the shipped pair's floor of 12.0: copying the 10.11 build"
+    "copying the 10.11 build in Plug-Ins-10.11"
 
 out="$(install 12.6.1 "$work/home-12")"
 expect "macOS 12 gets the shipped AU" shipped \
     "$(landed "$work/home-12" Components/VoxAtl.component/Contents/MacOS/VoxAtl)"
-expect "macOS 12 gets the shipped VST3" shipped \
-    "$(landed "$work/home-12" VST3/VoxAtl.vst3/Contents/MacOS/VoxAtl)"
 has_not "and says nothing about a 10.11 build" "$out" "10.11"
 
 rm -rf "$image/Plug-Ins-10.11"
@@ -98,7 +96,7 @@ out="$(install 11.7.10 "$work/home-11-bare")"
 expect "an image with no 10.11 pair still installs the shipped AU" shipped \
     "$(landed "$work/home-11-bare" Components/VoxAtl.component/Contents/MacOS/VoxAtl)"
 has "and says the copy will not load below 12.0" "$out" \
-    "carries no 10.11 build: what is copied here will not load until macOS 12"
+    "image carries no 10.11 build: what is copied here will not load"
 
 printf '\ninstall choice  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

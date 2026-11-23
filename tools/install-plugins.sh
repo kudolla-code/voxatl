@@ -60,29 +60,24 @@ fi
 # one set is copied, because both use the same two names in the same two folders.
 LEGACY="$(cd "$SOURCE/.." && pwd)/Plug-Ins-10.11"
 os_version="$(sw_vers -productVersion 2>/dev/null || true)"
-case "$os_version" in [0-9]*) ;; *) os_version="" ;; esac
-below_floor=0
 if [ -n "$os_version" ] && [ "${os_version%%.*}" -lt 12 ] 2>/dev/null; then
-    below_floor=1
-fi
-legacy_pair=0
-if [ -d "$LEGACY/$AU_NAME" ] || [ -d "$LEGACY/$VST_NAME" ]; then legacy_pair=1; fi
-if [ "$below_floor" -eq 1 ] && [ "$legacy_pair" -eq 1 ]; then
-    SOURCE="$LEGACY"
+    if [ -d "$LEGACY/$AU_NAME" ] || [ -d "$LEGACY/$VST_NAME" ]; then
+        SOURCE="$LEGACY"
+        say ""
+        say "  macOS $os_version is below the shipped pair's floor of 12.0:"
+        say "  copying the 10.11 build in $(basename "$SOURCE")"
+    else
+        say ""
+        say "  macOS $os_version is below the shipped pair's floor of 12.0, and this"
+        say "  image carries no 10.11 build: what is copied here will not load"
+        say "  until macOS 12"
+    fi
 fi
 
 say ""
 say "VoxAtl — installing the plug-ins from:"
 say "  $SOURCE"
 say ""
-if [ "$below_floor" -eq 1 ] && [ "$legacy_pair" -eq 1 ]; then
-    say "  macOS $os_version is below the shipped pair's floor of 12.0: copying the 10.11 build"
-    say ""
-elif [ "$below_floor" -eq 1 ]; then
-    say "  macOS $os_version is below the shipped pair's floor of 12.0, and this image"
-    say "  carries no 10.11 build: what is copied here will not load until macOS 12"
-    say ""
-fi
 
 installed=0
 for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
