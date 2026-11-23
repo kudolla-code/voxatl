@@ -1114,11 +1114,13 @@ the tool takes the logs only:
   on a file standing in for the image and requires a `VoxAtl.dmg.sha256` beside it
   holding `shasum`'s own line — the image's hash and the bare filename — that
   `shasum -a 256 -c` accepts in another folder, which is what a downloader has;
-  that `discard_image` takes the checksum with the image; and that a folder the
+  that `discard_image` takes the checksum with the image; that a folder the
   sidecar cannot be written into stops the run with the file named, rather than
-  leaving an image nothing holds a hash for. It builds nothing and signs nothing,
-  so it costs a second; `.github/workflows/clean-package.yml` runs it before the
-  package.
+  leaving an image nothing holds a hash for; and that a `shasum` answering `-c`
+  with a mismatch stops the run — `publish_hash` reads its own sidecar back, so
+  the two files cannot be published describing different bytes. It builds
+  nothing and signs nothing, so it costs a second;
+  `.github/workflows/clean-package.yml` runs it before the package.
 - `tools/stamp_name_test.sh`: the file a `--no-checks` run leaves and the one
   the verifier refuses, tied by name rather than by comment. The name is read out
   of `tools/build-dmg.sh`, a small image is made holding exactly that file and

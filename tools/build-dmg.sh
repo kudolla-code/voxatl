@@ -285,6 +285,14 @@ au_skip() {
 publish_hash() {
     ( cd "$(dirname "$dmg")" && shasum -a 256 "$(basename "$dmg")" ) > "$dmg.sha256" \
         || die "$dmg.sha256 could not be written beside the image"
+    # Read back in the folder a downloader will have them in: a hash taken
+    # before the image's last byte would otherwise ship beside bytes it does not
+    # describe, and the first person to notice would be the one who downloaded
+    # it. Two files that fail this are not a pair, so the run stops rather than
+    # publish them.
+    ( cd "$(dirname "$dmg")" && shasum -a 256 -c "$(basename "$dmg").sha256" ) \
+        >/dev/null 2>&1 \
+        || die "$dmg.sha256 does not check out against $dmg: the two files describe different bytes"
     say "$dmg  $(du -h "$dmg" | cut -f1)  sha256 $(cut -d' ' -f1 "$dmg.sha256")"
     say "  $(basename "$dmg").sha256 checks it with: shasum -a 256 -c $(basename "$dmg").sha256"
     say "  $stamp_note"

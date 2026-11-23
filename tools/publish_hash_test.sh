@@ -86,6 +86,36 @@ has "the run says where the checksum is" "$out" \
     "VoxAtl.dmg.sha256 checks it with: shasum -a 256 -c VoxAtl.dmg.sha256"
 has "the run prints the hash it wrote" "$out" "sha256 $(cut -d' ' -f1 "$sidecar")"
 
+# ---- a checksum that does not describe the image ---------------------------
+# The write and the read-back are the same tool, so the failure is staged with a
+# shasum of our own: it answers the hash with one the image cannot have, and -c
+# the way shasum answers when the bytes moved. That is the shape of a hash taken
+# before the image's last byte, and the run has to stop rather than publish the
+# pair — nothing else would ever compare the two again.
+mkdir -p "$work/early" "$work/unchecked"
+cat > "$work/early/shasum" <<'STUB'
+#!/bin/bash
+last=""
+for arg in "$@"; do last="$arg"; done
+case "$*" in
+    *" -c "*) printf '%s: FAILED\n' "$(basename "$last")"; exit 1 ;;
+esac
+printf '%s  %s\n' "0000000000000000000000000000000000000000000000000000000000000000" \
+    "$(basename "$last")"
+STUB
+chmod +x "$work/early/shasum"
+printf 'an image\n' > "$work/unchecked/VoxAtl.dmg"
+unchecked="$(
+    PATH="$work/early:$PATH"
+    . "$work/steps.fn"
+    dmg="$work/unchecked/VoxAtl.dmg"
+    stamp_note=""
+    publish_hash 2>&1
+)"
+expect "a checksum that does not describe the image stops the run" 1 "$?"
+has "and says the two files describe different bytes" "$unchecked" \
+    "does not check out against $work/unchecked/VoxAtl.dmg"
+
 # ---- and what goes with the image when it is removed -----------------------
 (
     . "$work/steps.fn"
