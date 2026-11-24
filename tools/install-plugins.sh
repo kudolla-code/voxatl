@@ -21,7 +21,9 @@
 #     broken";
 #   * AudioComponentRegistrar is restarted so the AU list a host reads is the new
 #     one, and `auval` runs when it is installed, because "does macOS see it at
-#     all" is the first question after an install.
+#     all" is the first question after an install. That validation is bounded:
+#     the first scan after the restart can rebuild the list of every Audio Unit
+#     on the Mac, and this script is also a step of the packaging run.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -103,6 +105,38 @@ done
 
 [ "$installed" -gt 0 ] || die "$SOURCE holds neither $AU_NAME nor $VST_NAME"
 
+# `auval` answers in seconds on a warm Audio Unit list and can take minutes on a
+# cold one: the registrar was restarted a line above, so the first scan after it
+# rebuilds the list of every AU on the Mac. This script is also a step of the
+# packaging run, so the validation is bounded — a slow rescan says what it
+# waited on and lets the run finish: the bytes and the signature copied above
+# are what was installed, and a scan that never answered is not a failed
+# install.
+AUVAL_CEILING="${VOXATL_AUVAL_CEILING:-120}"
+
+# 0 = validated, 1 = answered and did not validate, 2 = no answer before the
+# ceiling. The report is left in the log either way; on 2 it is what auval had
+# written when it was stopped.
+auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
+    local log="$1" waited=0 pid rc
+    shift
+    auval "$@" >"$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$AUVAL_CEILING" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        return 2
+    fi
+    wait "$pid"
+    rc=$?
+    [ "$rc" -eq 0 ] && grep -q "AU VALIDATION SUCCEEDED" "$log" && return 0
+    return 1
+}
+
 # The Audio Unit list and auval below are about this Mac, not about the folder the
 # bundles went into. tools/build-dmg.sh installs into a throwaway HOME to prove
 # this script without replacing the plug-ins of the machine that built the image,
@@ -121,10 +155,20 @@ else
         say ""
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
-        if auval -v aufx Vx01 VxAt >"$auval_log" 2>&1 \
-            && grep -q "AU VALIDATION SUCCEEDED" "$auval_log"; then
+        auval_rc=0
+        auval_within_ceiling "$auval_log" -v aufx Vx01 VxAt || auval_rc=$?
+        if [ "$auval_rc" -eq 0 ]; then
             say "  auval: AU VALIDATION SUCCEEDED"
             rm -f "$auval_log"
+        elif [ "$auval_rc" -eq 2 ]; then
+            # Named, because "auval hung" is not a diagnosis, and a first scan
+            # after a registrar restart is the reason this one is slow.
+            say "  auval: gave up after ${AUVAL_CEILING}s — still running:"
+            say "    auval -v aufx Vx01 VxAt"
+            say "  it rescans every Audio Unit on this Mac, and the registrar was"
+            say "  restarted above, so a first scan after a replace can take minutes."
+            say "  The bundle above is copied, compared and verified regardless;"
+            say "  this says nothing about it. Partial report: $auval_log"
         else
             # the whole report is ~1200 lines; what matters is why it stopped
             say "  auval: failed — last lines, whole report in $auval_log:"
