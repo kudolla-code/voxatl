@@ -98,6 +98,14 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
               warn e.message.to_s.split("\n").first.sub(/\A\([^)]*\): /, "")
               exit 2
             end
+        # A file that parses into something else is the same wall by another
+        # door: a list, a job that is not a mapping or a steps block that is not
+        # a list reads as "no steps", and every suite is then reported as run by
+        # nothing. Named here, once, beside the errors the loader reports.
+        unless w.is_a?(Hash)
+            warn "the file holds #{w.class}, not a workflow mapping"
+            exit 2
+        end
         on = w["on"] || w[true]
         pr = nil
         if on.is_a?(Hash) && on.key?("pull_request")
@@ -121,6 +129,21 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
                 elsif entries.empty? then "all"
                 else "paths" end] + entries
         jobs = w["jobs"]
+        unless jobs.nil? || jobs.is_a?(Hash)
+            warn "the file holds #{jobs.class} where the jobs mapping belongs"
+            exit 2
+        end
+        (jobs || {}).each do |who, job|
+            unless job.is_a?(Hash)
+                warn "job \"#{who}\" is not a mapping"
+                exit 2
+            end
+            steps = job["steps"]
+            unless steps.nil? || steps.is_a?(Array)
+                warn "job \"#{who}\" has steps that are not a list"
+                exit 2
+            end
+        end
         runs = []
         (jobs.is_a?(Hash) ? jobs : {}).each_value do |job|
             Array(job["steps"]).each do |step|
@@ -133,12 +156,18 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
         2> "$tmp/parse.$(basename "$1").log" || return 1
 }
 # One refusal for the whole scan, so the failure is the YAML and not twenty
-# reports about a tree this suite could not read.
-unparsed=""
-for wf in "$root"/.github/workflows/*.yml; do
-    cache "$wf" \
-        || unparsed="$unparsed $(basename "$wf") ($(head -1 "$tmp/parse.$(basename "$wf").log"));"
-done
+# reports about a tree this suite could not read. A function rather than a loop,
+# so the refusal itself can be tried on files that are meant to fail.
+unparsable_in() { # unparsable_in <workflow dir> -> "name (reason);" per unreadable file
+    local bad="" wf
+    for wf in "$1"/*.yml; do
+        [ -e "$wf" ] || continue
+        cache "$wf" \
+            || bad="$bad $(basename "$wf") ($(head -1 "$tmp/parse.$(basename "$wf").log"));"
+    done
+    printf '%s' "$bad"
+}
+unparsed="$(unparsable_in "$root/.github/workflows")"
 if [ -n "$unparsed" ]; then
     fail "a workflow this test cannot parse:$unparsed no suite is run by a file that will not load, so every check below would blame the wiring for the YAML"
     summary
@@ -701,6 +730,27 @@ if ! pinned "actions/checkout@v4" \
     ok "a tag is not taken for a commit, and a commit is not taken for a tag"
 else
     fail "the pin check cannot tell a tag from a commit"
+fi
+
+# The refusal, held on files meant to fail: one line per unreadable workflow,
+# naming it and why, where the tree used to answer with a report about every
+# suite the file it could not read runs. Three shapes, because they arrive
+# three ways: YAML that does not parse, a file that parses into a list, and a
+# steps block that is not a list — the last reads as "no steps" and blames
+# every suite without the check.
+mkdir -p "$tmp/refuse"
+printf 'name: "unterminated\n' > "$tmp/refuse/broken.yml"
+printf -- '- one\n- two\n' > "$tmp/refuse/listed.yml"
+printf 'jobs:\n  a:\n    steps: oops\n' > "$tmp/refuse/steps.yml"
+refusals="$(unparsable_in "$tmp/refuse")"
+refused="$(printf '%s' "$refusals" | tr ';' '\n' | grep -c . || true)"
+if [ "$refused" = 3 ] \
+   && printf '%s' "$refusals" | grep -qF 'broken.yml (found unexpected end of stream' \
+   && printf '%s' "$refusals" | grep -qF 'listed.yml (the file holds Array' \
+   && printf '%s' "$refusals" | grep -qF 'steps.yml (job "a" has steps that are not a list)'; then
+    ok "an unreadable workflow is refused once, by name and reason, not as suites no step runs"
+else
+    fail "the refusal answered '$refusals': an unreadable workflow blames the wiring again"
 fi
 
 summary
