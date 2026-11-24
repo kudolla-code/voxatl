@@ -2,6 +2,10 @@
 # A clean-Mac proof of the image: the plug-in folders hold nothing, the image is
 # the only input, and the Mac is as it was afterwards.
 #
+# MANUAL: it installs into the real user Library and /Applications and needs a
+# host binary built beside the tree, so no hosted runner may execute it. Run it by
+# hand after a packaging run.
+#
 #   bash tools/clean_install_test.sh [IMAGE]      # default dist/VoxAtl.dmg
 #                                        (exit 0 = every check passed)
 #

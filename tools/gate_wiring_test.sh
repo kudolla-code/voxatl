@@ -16,11 +16,13 @@
 # The third question needs both halves at once: a suite wired into a job is a
 # gate only on the changes that job's `pull_request.paths` let through, so a job
 # that runs `guard_pin_test.sh` and lists every suite but not `aax_validate.py`
-# never fires when the parser it guards changes. What a suite is about is
-# read from its own text — the files it names under tools/, since a suite that
-# reads
-# a script says so — and each has to be reached by some entry of the workflow
-# that runs it. Only a job that lists paths can miss one.
+# never fires when the parser it guards changes. What a suite is about is read
+# from its own text — the files it names under tools/ and .github/workflows/,
+# since a suite that reads one says so — and each has to be reached by some
+# entry of the workflow that runs it. Only a job that lists paths can miss one,
+# and a job with no pull_request trigger misses every commit: a suite run only
+# by one is unwired however its paths read. A suite no runner may execute says
+# so with `# MANUAL:` in its own header, which is the only way out.
 #
 # None of these mistakes is visible from any one workflow, which is why this
 # reads all of them. Each step's `run:` text is read out of the YAML and grepped
@@ -97,6 +99,12 @@ step_in() { # step_in <tools/name.sh> -> each workflow whose step runs it
         ' "$f" && basename "$f"
     done
 }
+# A suite that no runner may execute says so in its own header. This is the only
+# way out of the reach check — a list here would be a place to hide — and the
+# marker is in the suite, where the reason is.
+declares_manual() { # declares_manual <tools/name.sh>
+    grep -qE '^# *MANUAL:' "$root/tools/$1"
+}
 named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
@@ -168,6 +176,22 @@ for suite in "$root"/tools/*_test.sh; do
             paths) listing="$listing $wf" ;;
         esac
     done
+    # A job that runs on tags and dispatch only never sees a commit, so a suite
+    # wired into nothing else cannot fire on the change it guards — the third way
+    # of being unwired, and the one a paths list cannot show.
+    wheres="$(step_in "$name" | tr '\n' ' ')"
+    pr_triggers=0
+    for wf in $wheres; do
+        [ "$(trigger_of "$root/.github/workflows/$wf")" = "none" ] \
+            || pr_triggers=$((pr_triggers + 1))
+    done
+    if [ -n "$where" ] && [ "$pr_triggers" -eq 0 ]; then
+        if declares_manual "$name"; then
+            ok "$name declares itself manual, so no runner can be asked to wake it"
+        else
+            fail "$name is run only by ${wheres%% }, which has no pull_request trigger: no commit ever runs it"
+        fi
+    fi
     if [ "$fires_always" -eq 0 ] && [ -n "$listing" ]; then
         missing=""
         about="$(about_of "$name")"

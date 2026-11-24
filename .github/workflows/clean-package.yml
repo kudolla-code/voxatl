@@ -92,6 +92,12 @@ jobs:
       - name: the README counts gate
         run: python3 native/Tools/test_readme_counts.py
 
+      # The proof's own recording and restore, on stood-in /etc/ssh, launchd and
+      # netstat: the release job runs the proof once a tag exists, so its
+      # regression belongs on the commit that makes it.
+      - name: what the proof records, and the way back
+        run: bash tools/headless_proof_test.sh
+
       # The bundle rule the two gates carry in two copies, on synthetic trees:
       # it costs a second, and a divergence between the copies is the kind of
       # thing only a test notices.

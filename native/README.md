@@ -1105,9 +1105,10 @@ the tool takes the logs only:
   `tools/` or `.github/workflows/`, read from its own text, and a workflow that
   lists paths has to reach every one — the failure names the suite and the
   file. A job whose `pull_request` names no paths wakes on every pull request
-  and counts as
-  reaching all of them. A paths entry whose file is gone fails too, so a rename
-  cannot leave a path that wakes nothing. It holds both halves of what a
+  and counts as reaching all of them; a suite run only by jobs with no
+  `pull_request` trigger, as on a tag or dispatch, is failed outright, since no
+  commit ever reaches it. A paths entry whose file is gone fails too, so a
+  rename cannot leave a path that wakes nothing. It holds both halves of what a
   workflow may be as well: `uses:` names a commit rather than a tag, and every
   workflow opens with
   `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
@@ -1293,7 +1294,9 @@ exists", or a summary
   `build-dmg.sh` stood in for, plus synthetic packaging logs — a missing bundle,
   one built elsewhere, a VST3 that will not load, a registrar that could not
   answer, no evidence at all. It runs on a hosted runner, so a change to what the
-  proof records or excuses is caught while no headless Mac is online.
+  proof records or excuses is caught while no headless Mac is online — in
+  `.github/workflows/clean-package.yml`, on every pull request, because the proof
+  itself only runs once a tag exists.
 - `tools/same_source.sh`: the release check that refuses an image and an AAX
   bundle built from different source states. "Same source" means the same
   commit, with both records saying the tree matched it. The bundle's record
@@ -1338,7 +1341,10 @@ exists", or a summary
   line is refused as predating the source state, and no arguments is a usage
   error, not a pass.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
-  of it. Run it by hand after a packaging run, ideally on a Mac that has never had
+  of it. Its header says `MANUAL:`, the one way out of the wiring test's reach
+  check: it writes into the real user Library and `/Applications`, so no hosted
+  runner may run it. Run it by hand after a packaging run, ideally on a Mac that
+  has never had
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
   the folder beside it, and requires what landed to be the image's bundles byte
   for byte, signed, unquarantined, validated by `auval` and loaded by
