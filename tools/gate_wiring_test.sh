@@ -69,10 +69,15 @@ fi
 # One parse per workflow answers both questions: what its pull_request trigger
 # says, and what each step runs. A workflow named in a comment is not a step,
 # and the YAML is the only place that knows which strings the job executes.
-# A trigger has three answers — none, no paths (wakes on every pull request), or
-# paths — so the first line of the prs file is the answer and the rest are the
-# entries; the runs file holds each step's `run:` text unstripped, since a
-# multi-line body's lines are commands at the column a runner would give them.
+# A trigger has four answers — none, no paths (wakes on every pull request),
+# paths, or a shape this test cannot model — so the first line of the prs file is
+# the answer and the rest are the entries; the runs file holds each step's `run:`
+# text unstripped, since a multi-line body's lines are commands at the column a
+# runner would give them. `paths-ignore:` excludes a set rather than naming one,
+# and `branches:` says which base branch the run fires for: read as "no paths",
+# either would credit the job with a reach no run gives it, so both are reported
+# as unmodelled and a workflow carrying one is refused by the check below rather
+# than asked the reach question.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
 cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>
@@ -86,7 +91,14 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>
             pr = {}
         end
         entries = Array(pr.is_a?(Hash) ? pr["paths"] : nil)
-        meta = [pr.nil? ? "none" : (entries.empty? ? "all" : "paths")] + entries
+        # Keys that limit the trigger in a way this test does not read: naming
+        # them is the whole answer, so the first line carries them out.
+        foreign = pr.is_a?(Hash) ? pr.keys.map(&:to_s) &
+            ["paths-ignore", "branches", "branches-ignore"] : []
+        meta = [if pr.nil? then "none"
+                elsif foreign.any? then "unmodelled:#{foreign.join(",")}"
+                elsif entries.empty? then "all"
+                else "paths" end] + entries
         jobs = w["jobs"]
         runs = []
         (jobs.is_a?(Hash) ? jobs : {}).each_value do |job|
@@ -345,6 +357,25 @@ for suite in "$root"/tools/*_test.sh; do
     fi
 done
 
+# A pull_request block this test cannot model is not one with no paths. Read as
+# "wakes on every pull request" it would credit the job with a reach no run gives
+# it, and every reach check above would pass on it — the one shape that makes
+# this file's answer wrong in the safe-looking direction. Refused once for the
+# tree: a line per key per workflow would say the same thing twice.
+foreign=""
+for wf in "$root"/.github/workflows/*.yml; do
+    read_trigger="$(trigger_of "$wf")"
+    case "$read_trigger" in
+        unmodelled:*)
+            foreign="$foreign $(basename "$wf") (${read_trigger#unmodelled:});" ;;
+    esac
+done
+if [ -n "$foreign" ]; then
+    fail "a pull_request trigger this test cannot model:$foreign read as waking on every pull request, which credits a reach the run does not have — read the key in cache() or drop it"
+else
+    ok "no pull_request block uses paths-ignore, branches or branches-ignore"
+fi
+
 # A path names a file that has to exist. Globs are skipped — `tools/**` cannot be
 # checked for existence and does not need to be — and so is everything outside
 # tools/, which this test has nothing to say about. One check for the whole
@@ -554,6 +585,20 @@ if [ "$kinds" = "paths all none" ]; then
     ok "a pull_request with paths, with none, and absent are told apart"
 else
     fail "the trigger lookup read '$kinds' for paths, all and none"
+fi
+# The fourth answer, on the two keys that would otherwise pass as the second:
+# an excluded set and a branch filter are named rather than read as "no paths".
+printf 'on:\n  pull_request:\n    paths-ignore: ["docs/**"]\n' > "$tmp/ignore.yml"
+printf 'on:\n  pull_request:\n    branches: [main]\n' > "$tmp/branch.yml"
+printf 'on:\n  pull_request:\n    branches-ignore: [release]\n' > "$tmp/nobranch.yml"
+cache "$tmp/ignore.yml"; cache "$tmp/branch.yml"; cache "$tmp/nobranch.yml"
+unmodelled="$(trigger_of "$tmp/ignore.yml") $(trigger_of "$tmp/branch.yml") \
+$(trigger_of "$tmp/nobranch.yml")"
+if [ "$unmodelled" = "unmodelled:paths-ignore unmodelled:branches \
+unmodelled:branches-ignore" ]; then
+    ok "paths-ignore, branches and branches-ignore are named, not read as no paths"
+else
+    fail "a trigger this test cannot model read as '$unmodelled': it would credit a reach the run does not have"
 fi
 # The literal below is the negative control, not a usage: it is the string a
 # workflow must not carry, so a grep for `@v4` in this tree finds this line and no

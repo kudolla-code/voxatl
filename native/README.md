@@ -1185,8 +1185,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   suite two jobs run is only as covered as the job whose list is narrower. The
   failure names the job, the suite and the file. A job whose `pull_request`
   names no paths wakes on every pull request and counts as reaching all of them;
-  a suite run only by jobs with no `pull_request` trigger, as on a tag or
-  dispatch, is failed outright, since no commit ever reaches it. A paths entry
+  a block that uses `paths-ignore:` or `branches:` is refused instead of read
+  that way, since it excludes a set rather than naming one and would be credited
+  with a reach no run gives it. A suite run only by jobs with no `pull_request`
+  trigger, as on a tag or dispatch, is failed outright, since no commit ever
+  reaches it. A paths entry
   whose file is gone fails too, so a rename cannot leave a path that wakes
   nothing.
   The question is asked in both directions. An entry that reaches nothing the
