@@ -16,13 +16,22 @@
 # and returns 0 validated / 1 answered and did not validate / 2 stopped at the
 # ceiling. For the two that are not a pass it also sets AUVAL_STEP_PROBLEM to the
 # sentence the run ends with, so the wording is here rather than in the build
-# script. The accounting stays in build-dmg.sh: a 0 is a check that passed and
-# goes into the record, and a problem ends the run.
-
-AUVAL_STEP_PROBLEM=""
+# script: a function can return one thing, and a captured stdout would swallow the
+# report it prints. It is the same shape as the ceiling file's RUN_STATUS, which is
+# set on every call and read straight after. The accounting stays in build-dmg.sh:
+# a 0 is a check that passed and goes into the record, and a problem ends the run.
+#
+# The installer carries its own sentence for the same wait, and that is deliberate:
+# the image ships it alone, so it cannot source this file, and what the two share
+# is one fact — the first scan after a registrar restart can take minutes. Around
+# that fact the audiences want different things (this one raises a ceiling the run
+# owns; the installer has just proved a copy and says so), which is why a third
+# shipped file of prose would buy nothing.
 
 auval_step() { # auval_step <log>
     local rc=0
+    # Set on every call, so a caller reading it after one never reads the last
+    # call's sentence, and reading it before one is an error worth having.
     AUVAL_STEP_PROBLEM=""
     auval_within_ceiling "$1" -v aufx Vx01 VxAt || rc=$?
     case "$rc" in

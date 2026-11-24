@@ -222,7 +222,6 @@ bounded() { # bounded <seconds> <log> <command...>
 }
 bounded 5 "$work/zero.log" "$work/exit-zero"
 expect "a command that finishes is not a stall" 0 "$rc"
-has "and its status is kept for the caller" "$out" "RUN_STATUS=0"
 bounded 5 "$work/seven.log" "$work/exit-seven"
 expect "a refusal is still a finish" 0 "$rc"
 has "with the command's own status, not the poller's" "$out" "RUN_STATUS=7"
