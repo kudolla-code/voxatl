@@ -14,11 +14,13 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/**"
+      - ".github/dependabot.yml"   # this test reads the config that moves the pins
       - "tools/**"
       - "native/README.md"
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/dependabot.yml"
       - "tools/**"
       - "native/README.md"
   workflow_dispatch:

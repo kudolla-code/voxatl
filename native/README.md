@@ -1101,11 +1101,13 @@ the tool takes the logs only:
   and a suite nothing names is one the next person never finds. The step is read
   out of each job's `run:` text, so a `pull_request.paths` entry or a comment
   naming the file is not one. It then asks whether that job could ever fire on
-  what the suite guards: a suite's subjects are the files it names under
-  `tools/` or `.github/workflows/`, read from its own text, and a workflow that
-  lists paths has to reach every one — the failure names the suite and the
-  file. A job whose `pull_request` names no paths wakes on every pull request
-  and counts as reaching all of them; a suite run only by jobs with no
+  what the suite guards: a suite's subjects are its own file plus the files it
+  names under `tools/` and `.github/` — a workflow whose step it reads, the
+  Dependabot config it parses — read from its own text, and a workflow that
+  lists paths has to reach every one, not some: one reached and two missed is
+  two changes nobody answers for. The failure names the suite and the file. A
+  job whose `pull_request` names no paths wakes on every pull request and counts
+  as reaching all of them; a suite run only by jobs with no
   `pull_request` trigger, as on a tag or dispatch, is failed outright, since no
   commit ever reaches it. A paths entry whose file is gone fails too, so a
   rename cannot leave a path that wakes nothing. It holds both halves of what a

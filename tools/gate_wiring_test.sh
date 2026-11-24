@@ -17,9 +17,11 @@
 # gate only on the changes that job's `pull_request.paths` let through, so a job
 # that runs `guard_pin_test.sh` and lists every suite but not `aax_validate.py`
 # never fires when the parser it guards changes. What a suite is about is read
-# from its own text — the files it names under tools/ and .github/workflows/,
-# since a suite that reads one says so — and each has to be reached by some
-# entry of the workflow that runs it. Only a job that lists paths can miss one,
+# from its own text — its own file, the files it names under tools/ and under
+# .github/ (a workflow whose step it reads, the Dependabot config it parses) —
+# and every one of them has to be reached by some entry of a workflow that runs
+# it: one reached and two missed leaves two changes nobody answers for. Only a
+# job that lists paths can miss one,
 # and a job with no pull_request trigger misses every commit: a suite run only
 # by one is unwired however its paths read. A suite no runner may execute says
 # so with `# MANUAL:` in its own header, which is the only way out.
@@ -125,10 +127,14 @@ paths_of() { # paths_of <workflow file> -> its pull_request path entries
 about_of() { # about_of <suite> -> one path per line
     { printf 'tools/%s\n' "$1"
       grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
-      grep -oE '\.github/workflows/[A-Za-z0-9_.-]+' "$root/tools/$1"
+      grep -oE '\.github/(workflows/)?[A-Za-z0-9_.-]+' "$root/tools/$1"
     } | sort -u | while IFS= read -r path; do
-        case "$path" in *_test.sh) continue ;; esac
-        [ -e "$root/$path" ] && printf '%s\n' "$path"
+        case "$path" in
+            "tools/$1") ;;            # the suite's own file is one of its subjects
+            *_test.sh) continue ;;    # a sibling it mentions in passing is not
+        esac
+        # A file, so a directory it names — `.github/workflows` — is not one.
+        [ -f "$root/$path" ] && printf '%s\n' "$path"
     done
 }
 
@@ -149,6 +155,25 @@ wakes_on() { # wakes_on <workflow file> <path> -> the entry that reaches it
     done <<< "$(paths_of "$1")"
     return 1
 }
+# A suite about three files is guarded only when a change to any of them fires a
+# job that runs it: reaching one says nothing about the other two, and the two
+# are exactly the changes that would pass unnoticed. So the answer is the
+# list of subjects no job reaches, not whether some job reached something.
+unreached() { # unreached <workflow files> <subjects> -> the subjects none reaches
+    local wf subject found missing=""
+    while IFS= read -r subject; do
+        [ -n "$subject" ] || continue
+        found=""
+        for wf in $1; do
+            if wakes_on "$wf" "$subject" > /dev/null; then
+                found=1
+                break
+            fi
+        done
+        [ -n "$found" ] || missing="$missing${missing:+, }$subject"
+    done <<< "$2"
+    printf '%s' "$missing"
+}
 
 for suite in "$root"/tools/*_test.sh; do
     name="$(basename "$suite")"
@@ -164,10 +189,10 @@ for suite in "$root"/tools/*_test.sh; do
         fail "$name is in no bullet of native/README.md: nobody reading it finds this"
     fi
     # The same question one step further out: a suite wired into a job whose
-    # paths miss the files it guards never fires on the change it exists for.
-    # A job that names no paths wakes on every pull request, so one of those is
-    # enough; otherwise every job that lists paths is asked, and one of them
-    # reaching the file is enough, since that is the change that would fire it.
+    # paths miss a file it guards never fires on the change to that file. A job
+    # that names no paths wakes on every pull request, so one of those is enough;
+    # otherwise every job that lists paths is asked, and each of the suite's
+    # subjects has to be reached by one of them.
     fires_always=0
     listing=""
     for wf in $(step_in "$name"); do
@@ -193,26 +218,17 @@ for suite in "$root"/tools/*_test.sh; do
         fi
     fi
     if [ "$fires_always" -eq 0 ] && [ -n "$listing" ]; then
-        missing=""
         about="$(about_of "$name")"
-        while IFS= read -r subject; do
-            [ -n "$subject" ] || continue
-            reached=0
-            for wf in $listing; do
-                if wakes_on "$root/.github/workflows/$wf" "$subject" \
-                    > /dev/null
-                then
-                    reached=1
-                    break
-                fi
-            done
-            [ "$reached" -eq 1 ] || missing="$missing${missing:+, }$subject"
-        done <<< "$about"
+        files=""
+        for wf in $listing; do
+            files="$files $root/.github/workflows/$wf"
+        done
+        missing="$(unreached "$files" "$about")"
         if [ -z "$missing" ]; then
-            ok "${listing# }'s paths reach the $(printf '%s\n' "$about" | wc -l \
-                | tr -d ' ') file(s) $name is about"
+            ok "${listing# }'s paths reach all $(printf '%s\n' "$about" \
+                | wc -l | tr -d ' ') file(s) $name is about"
         else
-            fail "${listing# } runs $name, which is about $missing, and none of its pull_request paths reaches that: a change there wakes nothing"
+            fail "${listing# } runs $name, and no pull_request path reaches $missing: a change there wakes the suite nowhere"
         fi
     fi
 done
@@ -303,8 +319,8 @@ for wf in "$root"/.github/workflows/*.yml; do
     fi
 done
 
-# Two controls, so the lookups above are known to be able to answer "no" and to
-# have looked somewhere.
+# Controls below, so the lookups above are known to answer "no" as well as "yes"
+# and to have looked somewhere.
 if [ -z "$(step_in no_such_suite_test.sh)" ] && ! named_in no_such_suite_test.sh
 then
     ok "a suite that is not in the tree is found in no step and no bullet"
@@ -340,6 +356,16 @@ if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
     ok "a job listing native/** is reached by native/README.md and not by a tool"
 else
     fail "the reach check answers the same for a covered file and an uncovered one"
+fi
+# A list that reaches one of two files a suite reads leaves the other silent, so
+# the answer is which files are missed, not whether one was reached.
+half="$(unreached "$tmp/one.yml" 'native/README.md
+tools/verify-image.sh')"
+if [ "$half" = "tools/verify-image.sh" ] \
+   && [ -z "$(unreached "$tmp/one.yml" 'native/README.md')" ]; then
+    ok "a paths list holding half a suite's files names the other half"
+else
+    fail "the reach check cannot say which of two files a paths list misses (got '$half')"
 fi
 # A write scope is the half that "contents: read is present" cannot see, so it is
 # asked of a fixture that grants one beside it.
