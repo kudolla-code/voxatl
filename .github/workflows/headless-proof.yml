@@ -199,7 +199,40 @@ jobs:
       # run ends with rather than a second copy of its checks: every expected value
       # comes from the record the image carries, and none is typed here.
       - name: the image, read back by verify-image.sh
-        run: bash tools/verify-image.sh dist/VoxAtl.dmg
+        run: |
+          set -euo pipefail
+          bash tools/verify-image.sh dist/VoxAtl.dmg 2>&1 \
+            | tee "$RUNNER_TEMP/verify.log"
+
+      # No gate read that summary until this one: the verifier exited 0 or the job
+      # stopped, but which line it printed, and for which image, was left to
+      # scrollback. This machine has a console, so its skips are real and the
+      # clean-checkout pin's tail-free rule cannot be used here — the two spaces
+      # and the no-image check can. A tail is allowed only when the verifier's own
+      # budget line explains the same number, so a check that stopped running
+      # cannot hide behind a plausible count.
+      - name: the verifier's summary is pinned, and its skips are explained
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/verify.log"
+          seen=0
+          while IFS= read -r line; do
+            # A herestring of an empty grep result is one empty line, not none.
+            [ -n "$line" ] || continue
+            seen=$((seen + 1))
+            skipped="$(printf '%s\n' "$line" | sed -n \
+              's/^verify  dist\/VoxAtl\.dmg  [0-9][0-9]* checks, 0 failures, \([0-9][0-9]*\) skipped$/\1/p')"
+            [ -z "$skipped" ] && continue
+            explained="$(grep -E '^budget  [0-9]+ skipped, [0-9]+ explained by ' \
+              "$log" | tail -1 \
+              | sed -n 's/^budget  [0-9][0-9]* skipped, \([0-9][0-9]*\) explained by .*$/\1/p' || true)"
+            if [ -z "$explained" ] || [ "$explained" -lt "$skipped" ]; then
+              echo "::error::the verifier skipped $skipped check(s) and its budget line explains ${explained:-none}: $(grep '^budget ' "$log" || true)"
+              exit 1
+            fi
+          done <<< "$(grep -E '^verify  dist/VoxAtl\.dmg  [0-9]+ checks, 0 failures(, [0-9]+ skipped)?$' "$log" || true)"
+          [ "$seen" -eq 1 ] || { echo "::error::the log carries $seen passing summaries naming dist/VoxAtl.dmg, not one: the run's own gate is missing, doubled, or read another file"; exit 1; }
+          echo "verify  the run's verifier passed dist/VoxAtl.dmg once, with no skip its budget does not explain"
 
       # The verifier's decisions on fixture images, with stubbed codesign, spctl
       # and xcrun: every branch a record can reach, asked deliberately rather

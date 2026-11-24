@@ -37,3 +37,9 @@ jobs:
       # Ruby reads the paths lists out of the YAML; the rest is grep and sed.
       - name: every suite is wired, and no action rides a tag
         run: bash tools/gate_wiring_test.sh
+
+      # A step body that lives in another workflow file, tested where a change to
+      # that file already wakes this job: the headless job's verifier summary,
+      # which allows a skip tail only when the verifier's budget explains it.
+      - name: the headless verifier's summary, skips and all
+        run: bash tools/skip_pin_test.sh

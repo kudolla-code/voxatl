@@ -1249,6 +1249,20 @@ the tool takes the logs only:
   summary text, so the verifier's spelling and the step's reader are held
   together. It needs ruby for the YAML, no image and no mount;
   `.github/workflows/clean-package.yml` runs it before the package.
+- `tools/skip_pin_test.sh`: the verifier-summary pin in
+  `.github/workflows/headless-proof.yml`. That job runs on a Mac with a console,
+  so `tools/verify-image.sh` really does skip its AU half there and its summary
+  carries a `, N skipped` tail — which is why the clean-checkout pin's tail-free
+  rule cannot be used, and the two jobs do not share a step. This pin refuses
+  anything but one passing summary naming `dist/VoxAtl.dmg`, and allows a tail
+  only when the verifier's own `budget  N skipped, M explained by …` line
+  explains at least that many: without that, a check that stopped running would
+  ride out on a count nobody compared. The cases are an explained tail passing,
+  an over-explained one passing, a tail with no budget line and one
+  under-explained by it, another image, two summaries and a failing line.
+  Body read from the workflow, summary and tail rendered from
+  `tools/verify-image.sh`; `.github/workflows/gate-wiring.yml` runs it, since
+  that job already wakes on the file it reads.
 - `tools/guard_pin_test.sh`: the guard-verdict step in
   `.github/workflows/aax.yml`, held to its own refusals. That step counts one
   passing `aax` summary in the
