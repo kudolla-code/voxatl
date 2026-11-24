@@ -8,7 +8,8 @@
 # file, by one program rather than a sed in each workflow. A bump that moved the
 # tag and left the commit behind, or an extraction that read nothing and wrote
 # `juce-` as the key, restores a tree the build then refuses — or hands every
-# pin the same cache entry, which nothing in a run would show.
+# pin the same cache entry, which nothing in a run would show. The id a key
+# names is held the same way: renamed, and the key is `juce-` again.
 #
 # The oracle is python's reading of the file, not this suite's: two readers that
 # share a parser would agree on a wrong answer.
@@ -162,6 +163,71 @@ elif [ -n "$elsewhere" ]; then
     fail "workflows key on the pin and read it elsewhere:$elsewhere one pin, one reader"
 else
     ok "the $keyed jobs caching JUCE read the pin from tools/juce_pin.sh and none extracts it itself"
+fi
+
+# The id a cache key names has to be the id of the step that runs the tool, in
+# the same job, and the output has to be one that step writes. Renamed either
+# way the key is `juce-` — one entry every pin shares, which no run would ever
+# miss — and neither is a thing a walk has to show: the same YAML the runner
+# reads is here.
+command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is needed to read the cache keys and the ids they name, and is not on PATH"
+step_keys() { # step_keys <workflow> -> "keyed|bad<TAB>job<TAB>detail" lines
+    ruby -ryaml - "$1" <<'RUBY'
+require "yaml"
+
+w = YAML.load_file(ARGV[0])
+(w["jobs"] || {}).each do |job, body|
+  next unless body.is_a?(Hash)
+  steps = Array(body["steps"]).select { |s| s.is_a?(Hash) }
+  pins = steps.select { |s| s["run"].to_s.include?("tools/juce_pin.sh") }
+  refs = steps.select { |s| s["uses"].to_s.start_with?("actions/cache") }
+              .flat_map { |s| s["with"].is_a?(Hash) ? s["with"].values : [] }
+              .map(&:to_s)
+              .flat_map { |v| v.scan(/steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/) }
+  next if refs.empty?
+  if pins.size != 1
+    puts "bad\t#{job}\t#{pins.size} steps run tools/juce_pin.sh, so a key names no single id"
+    next
+  end
+  id = pins.first["id"].to_s
+  outs = pins.first["run"].to_s.scan(/echo\s+"?([A-Za-z0-9_-]+)=/).flatten
+  refs.uniq.each do |ref_id, out|
+    if id.empty?
+      puts "bad\t#{job}\tthe key names steps.#{ref_id}.outputs.#{out} and the juce_pin.sh step has no id"
+    elsif ref_id != id
+      puts "bad\t#{job}\tthe key names steps.#{ref_id}.outputs.#{out} and the juce_pin.sh step is id #{id}"
+    elsif !outs.include?(out)
+      puts "bad\t#{job}\tthe key names outputs.#{out} and the juce_pin.sh step writes #{outs.empty? ? "no output" : outs.join(", ")}"
+    else
+      puts "keyed\t#{job}\tsteps.#{id}.outputs.#{out}"
+    end
+  end
+end
+RUBY
+}
+named=0
+misnamed=""
+for wf in "$root"/.github/workflows/*.yml; do
+    if ! out="$(step_keys "$wf" 2>&1)"; then
+        misnamed="$misnamed $(basename "$wf") could not be read;"
+        continue
+    fi
+    while IFS="$(printf '\t')" read -r kind job detail; do
+        case "$kind" in
+            keyed) named=$((named + 1)) ;;
+            bad) misnamed="$misnamed $(basename "$wf") $job: $detail;" ;;
+        esac
+    done <<EOF
+$out
+EOF
+done
+if [ "$named" -eq 0 ]; then
+    fail "no cache key names a step's output: this scan found nothing to hold, so check it reads the keys"
+elif [ -n "$misnamed" ]; then
+    fail "a cache key names a step or an output the pin step does not have:$misnamed"
+else
+    ok "the $named cache keys naming an output name that job's juce_pin.sh step and an output it writes"
 fi
 
 summary

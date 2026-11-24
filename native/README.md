@@ -901,11 +901,11 @@ anchored to their logs by `Tools/readme_counts.py`.
 - **The failure upload has no test.** `clean-package.yml`'s
   `clean-package-record` artifact parses as YAML and nothing more; no failed run
   has produced one.
-- **Ruby is assumed.** Three suites read the workflows with it —
-  `tools/gate_wiring_test.sh`, `tools/step_bodies_test.sh` and
-  `tools/release_check_test.sh` — as
-  does `tools/run_workflow.sh`, and each of them refuses with its own message
-  when it is missing, so a job without ruby fails naming ruby rather than the
+- **Ruby is assumed.** Four suites read the workflows with it —
+  `tools/gate_wiring_test.sh`, `tools/step_bodies_test.sh`,
+  `tools/release_check_test.sh` and `tools/juce_pin_test.sh` — as does
+  `tools/run_workflow.sh`, and each of them refuses with its own message when it
+  is missing, so a job without ruby fails naming ruby rather than the
   workflows. No job's "tools the run needs" step installs or asserts it, and no
   runner image has been checked for it.
 - **No workflow has run on a real runner.** `tools/run_workflow.sh` walks a
@@ -1430,8 +1430,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   lightweight tag and an annotated one — the second only to read through to a
   commit that is not its tag object, since JUCE tags 8.0.4 lightweight and that
   branch would otherwise never run. It also refuses a workflow that keys on the
-  pin but extracts it itself, which is the state the three drifted into. No
-  runner, no network, no JUCE checkout.
+  pin but extracts it itself, which is the state the three drifted into. And it
+  holds each cache key that names `steps.<id>.outputs.<name>` to the same job's
+  juce_pin.sh step: the id has to be that step's, read out of the YAML rather
+  than the text, and the output one its body echoes — so renaming either, which
+  keys every pin on `juce-` and misses forever, fails here instead of in a run.
+  No runner, no network, no JUCE checkout.
 - `tools/action_pins.py`: the pinned actions and the release each commit is. A
   `uses:` names a commit and the comment beside it claims a version; dependabot
   moves both, a hand edit can move one, and a `# v4` over a v3 commit is a claim
