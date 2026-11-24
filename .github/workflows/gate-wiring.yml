@@ -65,3 +65,18 @@ jobs:
       # hold it to order, skips and where it stops.
       - name: the walk a runner would take
         run: bash tools/run_workflow_test.sh
+
+  # The bodies the wiring job tests are bash, and the steps they guard run on
+  # macOS with bash 3.2: a construct from 4.x — `mapfile`, `${x,,}`, `declare
+  # -A` — passes the ubuntu copy above and fails the step it was written for.
+  # One job, the same suite, a second and a half of work; it lives here because
+  # this is the only workflow whose paths already reach every file the suite
+  # reads, and the alternative is waking a build job on another job's edits.
+  bash32:
+    runs-on: macos-14
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: the step bodies under the shell the jobs run
+        run: bash tools/step_bodies_test.sh

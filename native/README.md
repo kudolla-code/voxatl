@@ -1215,7 +1215,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   failure, not the wiring. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
-  seconds rather than an image build.
+  seconds rather than an image build. A second job in that file runs
+  `tools/step_bodies_test.sh` on `macos-14`, because the bodies it holds are
+  the steps of macOS jobs where `bash` is 3.2: `mapfile`, `${x,,}` or
+  `declare -A` passes on ubuntu and fails the step it was written for, and a
+  suite that only ever ran on 5.1 would call that green.
 - `tools/run_workflow.sh`: the workflows' `run:` bodies, executed here in file
   order. This repository has no remote, so no workflow has ever run; `--list`
   prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
