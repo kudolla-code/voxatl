@@ -1111,7 +1111,9 @@ the tool takes the logs only:
   rename cannot leave a path that wakes nothing. It holds both halves of what a
   workflow may be as well: `uses:` names a commit rather than a tag, and every
   workflow opens with
-  `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
+  `permissions: contents: read` and no scope that writes — a block granting
+  `issues: write` beside it is a write token whatever the first line says. It
+  runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build.
 - `tools/run_workflow.sh`: the workflows' `run:` bodies, executed here in file

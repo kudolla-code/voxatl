@@ -237,8 +237,8 @@ done
 
 # An action named by a tag can change under a commit that was reviewed, so every
 # `uses:` names a commit. The token is the other half of the same question: with
-# no `permissions:` block a job takes the repository default, and these jobs only
-# read what they checked out.
+# no `permissions:` block a job takes the repository default, and these jobs
+# only read what they checked out.
 pinned() { # pinned <owner/repo@ref> -> 0 when the ref is a commit
     printf '%s\n' "$1" | grep -qE \
         '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$'
@@ -252,6 +252,22 @@ action_of() { # action_of <uses line>
 # release it moved to. The comment is part of the pin for that reason.
 version_of() { # version_of <uses line> -> v4.1.2, when the comment names one
     printf '%s\n' "$1" | sed -n 's/^[^#]*#[[:space:]]*\(v[0-9][0-9.]*\).*$/\1/p'
+}
+
+# A block that grants `contents: read` and `issues: write` is not a read-only
+# token, so both halves are read: the scope that must be there, and every scope
+# that hands out a write. `permissions: write-all` is that grant in one line.
+scopes_of() { # scopes_of <workflow file> -> READ / WRITE <scope> lines
+    awk '
+        /^permissions:[[:space:]]*write-all[[:space:]]*$/ { print "WRITE write-all"; next }
+        /^permissions:[[:space:]]*$/ { inside = 1; next }
+        /^[^[:space:]#]/ { inside = 0 }
+        inside && /^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$/ { read = 1 }
+        inside && /^[[:space:]]+[a-z-]+:[[:space:]]*(write|write-all)[[:space:]]*$/ {
+            scope = $1; sub(/:.*/, "", scope); print "WRITE " scope
+        }
+        END { if (read) print "READ" }
+    ' "$1"
 }
 for wf in "$root"/.github/workflows/*.yml; do
     w="$(basename "$wf")"
@@ -270,13 +286,18 @@ for wf in "$root"/.github/workflows/*.yml; do
             fail "$w takes $text by tag, so what runs can change under this commit"
         fi
     done <<< "$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' "$wf")"
-    if awk '
-        /^permissions:[[:space:]]*$/ { inside = 1; next }
-        /^[^[:space:]#]/           { inside = 0 }
-        inside && /^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$/ { found = 1 }
-        END { exit !found }
-    ' "$wf"; then
-        ok "$w declares contents: read"
+    read_ok=0
+    writes=""
+    while IFS= read -r scope; do
+        case "$scope" in
+            READ) read_ok=1 ;;
+            WRITE*) writes="$writes ${scope#WRITE }" ;;
+        esac
+    done <<< "$(scopes_of "$wf")"
+    if [ -n "$writes" ]; then
+        fail "$w grants a write scope (${writes# }): these jobs only read what they checked out, so writing is not theirs to hand out"
+    elif [ "$read_ok" -eq 1 ]; then
+        ok "$w declares contents: read and no write scope"
     else
         fail "$w has no top-level permissions: contents: read, so its job takes the default token"
     fi
@@ -319,6 +340,17 @@ if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
     ok "a job listing native/** is reached by native/README.md and not by a tool"
 else
     fail "the reach check answers the same for a covered file and an uncovered one"
+fi
+# A write scope is the half that "contents: read is present" cannot see, so it is
+# asked of a fixture that grants one beside it.
+printf 'name: f\npermissions:\n  contents: read\n  issues: write\n' > "$tmp/write.yml"
+printf 'name: f\npermissions:\n  contents: read\n' > "$tmp/read.yml"
+if scopes_of "$tmp/write.yml" | grep -qx 'WRITE issues' \
+   && scopes_of "$tmp/read.yml" | grep -qx 'READ' \
+   && ! scopes_of "$tmp/read.yml" | grep -q '^WRITE'; then
+    ok "a write scope beside contents: read is seen, and a read-only block has none"
+else
+    fail "the scope reader cannot tell a write grant from a read-only block"
 fi
 kinds="$(trigger_of "$tmp/one.yml") $(trigger_of "$tmp/every.yml") \
 $(trigger_of "$root/.github/workflows/headless-proof.yml")"
