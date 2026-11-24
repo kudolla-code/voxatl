@@ -505,6 +505,65 @@ else
     fail "the name scan answered '$(printf '%s ' $answer)': it does not read the prefixes and extensions it says it does"
 fi
 
+# The README is not the only file naming a script that has to exist. A step runs
+# one with bash, and a path left behind by a deleted or renamed tool is a job
+# that fails at its first command — on the runner, one change later, where the
+# cause is a stranger. Read out of the run: bodies this file already cached, so
+# a comment inside one that mentions a script is not a step that runs it.
+runs_scripts() { # runs_scripts <workflow file> -> tools/ paths its steps run with bash
+    grep -v '^[[:space:]]*#' "$runs/$(basename "$1")" \
+        | grep -oE 'bash[[:space:]]+tools/[A-Za-z0-9_.-]+' \
+        | sed -e 's/^bash[[:space:]]*//' | sort -u
+}
+gone_in() { # gone_in <workflow file> -> the paths it runs and the tree lacks
+    local script
+    runs_scripts "$1" | while IFS= read -r script; do
+        [ -f "$root/$script" ] || printf '%s\n' "$script"
+    done
+}
+scripts=0
+gone=""
+for wf in "$root"/.github/workflows/*.yml; do
+    scripts=$((scripts + $(runs_scripts "$wf" | wc -l | tr -d ' ')))
+    for script in $(gone_in "$wf"); do
+        gone="$gone $script ($(basename "$wf"));"
+    done
+done
+if [ "$scripts" -eq 0 ]; then
+    fail "no step runs a tools/ script with bash: the scan is not looking where the steps run them"
+elif [ -n "$gone" ]; then
+    fail "of the $scripts tools/ scripts the workflows run with bash, the tree lacks:$gone a step whose first command is missing fails the runner, not this gate"
+else
+    ok "read $scripts tools/ script runs in the workflows, every one a file in the tree"
+fi
+
+# The scan held on a workflow meant to fail, since every name in the tree exists
+# today: one step running a script it has, one running a script it does not, and
+# one whose body only mentions a script in a comment.
+cat > "$tmp/runner.yml" <<'YML'
+jobs:
+  a:
+    steps:
+      - name: a script the tree has
+        run: bash tools/gate_wiring_test.sh --list tools
+      - name: a script it does not
+        run: bash tools/absent_script.sh
+      - name: a body that only mentions one
+        run: |
+          # bash tools/mentioned_only.sh is named here and not run
+          echo nothing
+YML
+if cache "$tmp/runner.yml"; then
+    answer="$(gone_in "$tmp/runner.yml")"
+    if [ "$answer" = "tools/absent_script.sh" ]; then
+        ok "the step scan names the one script the fixture lacks, and neither the one it has nor the one a comment mentions"
+    else
+        fail "the step scan answered '$(printf '%s ' $answer)' where only tools/absent_script.sh is missing"
+    fi
+else
+    fail "the fixture workflow did not parse: $(tail -1 "$tmp/parse.runner.yml.log")"
+fi
+
 # The other direction, per job: an entry that reaches nothing the job reads is a
 # line no change needs. It is not the mirror of the reach check, because an entry
 # need not be a subject — `README.md` is no suite's subject and every figure

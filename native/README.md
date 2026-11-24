@@ -1198,7 +1198,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   nothing. The same question is put to this file: every script named here under
   `tools/` or `native/Tools/` has to be in the tree, because a bullet pointing
   at a deleted suite fails nothing on its own — the four absorbed suites could
-  have stayed named, and did, with every check still green.
+  have stayed named, and did, with every check still green. And to the steps: a
+  `run:` body that runs `bash tools/…` is held to a file in the tree, since a
+  step whose first command is missing fails on the runner a change later, where
+  nothing in the diff points at the deletion.
   The question is asked in both directions. An entry that reaches nothing the
   job reads is decorative — a line left by a renamed suite or a tree that moved,
   which fails nothing on its own because a path that wakes no gate looks exactly
