@@ -52,7 +52,8 @@ fi
 # matched a neighbour would test a different claim, which is why the release
 # gate is not the guard that reads the same job's build log. It is left empty
 # where the step may sit in either job of a workflow, as the headless proof's
-# does.
+# does. And a fragment only names one step: two names carrying it would test
+# whichever comes first, so that is a failure naming both, not a choice.
 body=""
 body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out file> -> $body, 1 when unread
     local workflow="$1" job="$2" match="$3" what="$4" out="$5" w
@@ -66,8 +67,13 @@ body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out f
                 else
                   Array((w["jobs"][ARGV[1]] || {})["steps"])
                 end
-        step = steps.find { |s| s.is_a?(Hash) && s["name"].to_s.include?(ARGV[2]) }
-        abort("no step matching \"#{ARGV[2]}\"") if step.nil?
+        found = steps.select { |s| s.is_a?(Hash) && s["name"].to_s.include?(ARGV[2]) }
+        abort("no step matching \"#{ARGV[2]}\"") if found.empty?
+        if found.size > 1
+            abort("#{found.size} steps match \"#{ARGV[2]}\": " +
+                  found.map { |s| s["name"].to_s }.join(" | "))
+        end
+        step = found.first
         abort("that step has no run: body") if step["run"].to_s.empty?
         print step["run"]
     ' "$workflow" "$job" "$match" > "$out" 2> "$work/ruby.log" && [ -s "$out" ]; then
@@ -77,6 +83,27 @@ body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out f
         return 1
     fi
 }
+
+# The refusal, on a workflow of two twin steps: the four fragments below name one
+# step each today, so the case a rename would create has to be tried on its own.
+# body_of answers through ok() and fail(), hence the subshell — one check here,
+# not a stray "carries no verdict step" counted twice.
+cat > "$work/twins.yml" <<'YML'
+jobs:
+  a:
+    steps:
+      - name: the first verdict
+        run: echo first
+      - name: the second verdict
+        run: echo second
+YML
+control="$( ( body_of "$work/twins.yml" "" verdict "verdict step" "$work/twins.sh" ) 2>&1 )"
+control_rc=$?
+if [ "$control_rc" -eq 0 ] || ! printf '%s' "$control" | grep -qF '2 steps match "verdict"'; then
+    fail "a name fragment two steps carry was read as one step: $control"
+else
+    ok "a name fragment two steps carry is refused, naming both"
+fi
 
 # ---- running it -------------------------------------------------------------
 # Every body is handed RUNNER_TEMP and runs in $step_cd, which the section sets:

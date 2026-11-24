@@ -1375,7 +1375,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   non-zero", a message grep dropped. A weakened branch keeps every job green, and
   the runs that would expose them need an AAX SDK or a console and minutes to an
   hour — which is why one suite drives all four, reading each body out of the
-  workflow rather than copying it, and rendering the lines it must accept from
+  workflow rather than copying it — under a name fragment that has to match one
+  step, since a second step carrying it would be tested instead — and rendering
+  the lines it must accept from
   `tools/aax_validate.py`'s summary format and `tools/verify-image.sh`'s summary
   and skip tail, so a reworded tool fails here instead of leaving a step matching
   nothing. The release gate's stub records what it was asked, which is how that
