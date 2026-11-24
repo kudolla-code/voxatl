@@ -54,7 +54,7 @@ fi
 # where the step may sit in either job of a workflow, as the headless proof's
 # does.
 body=""
-body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out file>
+body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out file> -> $body, 1 when unread
     local workflow="$1" job="$2" match="$3" what="$4" out="$5" w
     w="$(basename "$workflow")"
     body="$out"
@@ -79,9 +79,9 @@ body_of() { # body_of <workflow> <job or ""> <name fragment> <what it is> <out f
 }
 
 # ---- running it -------------------------------------------------------------
-# Every body is handed RUNNER_TEMP and runs in a directory the caller chose: the
-# AAX steps want a checkout shape under them, the two verifier steps only their
-# log. STUB_CALLS is set for every run; the one stub below is what reads it.
+# Every body is handed RUNNER_TEMP and runs in $step_cd, which the section sets:
+# the AAX steps want a checkout shape under them, the two verifier steps only
+# their log. STUB_CALLS comes from $step_calls and is read by the one stub below.
 step_cd="$work"
 step_calls=""
 run_step() { # run_step <label> <exit it must take> <words its output must carry>
@@ -95,6 +95,14 @@ run_step() { # run_step <label> <exit it must take> <words its output must carry
     else fail "$label says why (no \"$needle\" in its output)"; fi
 }
 
+# ---- the tree both AAX steps run over ---------------------------------------
+# A checkout shape under the body, nothing more: the guard asks for the bundle
+# under its own directory and the release gate runs the validator stub from
+# tools/, and neither path is a bundle anything could load.
+aax_tree="$work/aax-tree"
+bundle="$aax_tree/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+mkdir -p "$aax_tree/tools" "$aax_tree/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+
 # ---- the guard verdict after the AAX build ----------------------------------
 # It counts one passing line out of the build log, and every branch of it fires
 # only when the log is not what it should be: the guard never ran, its verdict
@@ -104,7 +112,7 @@ run_step() { # run_step <label> <exit it must take> <words its output must carry
 # checks — and the link that would exercise it takes minutes and a machine with
 # the AAX SDK.
 guard_verdict() {
-    local format suffix ws bundle log line wanted
+    local format log line wanted
     body_of "$root/.github/workflows/aax.yml" aax "guard ran once" \
         "guard-verdict step" "$work/guard.sh" || return 0
 
@@ -137,20 +145,16 @@ guard_verdict() {
     }
 
     # The step asks for the artefact under the directory it is run in, so the
-    # test runs where a checkout would: a directory at that path is enough,
-    # nothing here is a bundle anything could load. A build log carries more than
-    # the verdict, so the fixtures carry a CMake line and one check line as well.
-    ws="$work/aax-tree"
-    bundle="$ws/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+    # test runs where a checkout would. A build log carries more than the
+    # verdict, so the fixtures carry a CMake line and one check line as well.
     log="$work/temp/aax-build.log"
-    mkdir -p "$ws/native/build-aax/VoxAtl_artefacts/Release/AAX"
     write_log() { # write_log [line]...
         : > "$log"
         printf '[ 72%%] Linking CXX CFBundle shared module VoxAtl.aaxplugin/Contents/MacOS/VoxAtl\n' >> "$log"
         printf 'aax   the bundle is named .aaxplugin (VoxAtl.aaxplugin)\n' >> "$log"
         for line in "$@"; do printf '%s\n' "$line" >> "$log"; done
     }
-    step_cd="$ws"; step_calls=""
+    step_cd="$aax_tree"; step_calls=""
 
     # The one log it accepts, first, so the refusals below are known to be its
     # only ways of failing.
@@ -207,18 +211,16 @@ guard_verdict() {
 # message grep dropped — leaves every other suite green, because the real
 # validator refuses correctly and the step's passing line is all CI ever prints.
 release_gate() {
-    local tree stub calls want wanted asked
+    local stub calls wanted asked
     body_of "$root/.github/workflows/aax.yml" aax "release gate" \
         "release-gate step" "$work/release.sh" || return 0
 
     # It names the bundle this job builds, calls tools/aax_validate.py, and
-    # writes its log into $RUNNER_TEMP. A directory at that path and a stub at
-    # that one are enough; nothing here is a bundle anything could read.
-    tree="$work/aax-tree"
-    stub="$tree/tools/aax_validate.py"
+    # writes its log into $RUNNER_TEMP: a stub where the validator would be is
+    # all it needs, and the calls it records are how the step is held to asking
+    # without the flag and about the bundle this job built.
+    stub="$aax_tree/tools/aax_validate.py"
     calls="$work/temp/calls"
-    mkdir -p "$tree/tools" "$tree/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
-    mkdir -p "$work/temp"
 
     stub_answering() { # stub_answering <exit code> <line it prints>
         cat > "$stub" <<PY
@@ -229,7 +231,7 @@ print("$2")
 sys.exit($1)
 PY
     }
-    step_cd="$tree"; step_calls="$calls"
+    step_cd="$aax_tree"; step_calls="$calls"
 
     # The one answer it accepts, first, so the refusals below are known to be its
     # only ways of failing.
