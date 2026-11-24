@@ -1194,7 +1194,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   trigger, as on a tag or dispatch, is failed outright, since no commit ever
   reaches it. A paths entry
   whose file is gone fails too, so a rename cannot leave a path that wakes
-  nothing.
+  nothing. The same question is put to this file: every script named here under
+  `tools/` or `native/Tools/` has to be in the tree, because a bullet pointing
+  at a deleted suite fails nothing on its own — the four absorbed suites could
+  have stayed named, and did, with every check still green.
   The question is asked in both directions. An entry that reaches nothing the
   job reads is decorative — a line left by a renamed suite or a tree that moved,
   which fails nothing on its own because a path that wakes no gate looks exactly

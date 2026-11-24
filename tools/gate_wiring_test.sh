@@ -183,6 +183,17 @@ tracked() { # tracked <path>
 named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
+# A script the README sends a reader to has to be there. Both prefixes a tool
+# lives under are read, and only the two extensions this repository runs: a
+# `tools/*.sh` glob is not a name, and a path with another extension is not one
+# this test can be wrong about. One pattern, so the count and the scan cannot
+# come to disagree about what a name is.
+tool_names='(tools|native/Tools)/[A-Za-z0-9_.-]+\.(sh|py)'
+stale_names() { # stale_names <tree> <readme> -> the names that tree lacks
+    grep -oE "$tool_names" "$2" | sort -u | while IFS= read -r name; do
+        [ -f "$1/$name" ] || printf '%s\n' "$name"
+    done
+}
 
 
 # A built path is not one of the files a change lands in. `dist/icon/VoxAtl.icns`
@@ -436,6 +447,37 @@ elif [ -n "$stale" ]; then
     fail "the tree has no such file for:$stale a paths entry that wakes nothing stays green"
 else
     ok "read $entries pull_request path entries, every tools/ one a file in the tree"
+fi
+
+# A path in a workflow is not the only name that can outlive its file. The
+# README is where a reader is sent to a tool, and a suite deleted from tools/
+# leaves the bullet pointing at nothing — the four this file absorbed did. One
+# line for the scan, as above: a line per name would say "in the tree" thirty
+# times over and nothing about the one that is not.
+named="$(grep -oE "$tool_names" "$root/native/README.md" | sort -u | wc -l | tr -d ' ')"
+ghosts="$(stale_names "$root" "$root/native/README.md" | tr '\n' ' ')"
+if [ "$named" -eq 0 ]; then
+    fail "native/README.md names no script: the scan is not looking where the names are"
+elif [ -n "$ghosts" ]; then
+    fail "native/README.md names a script the tree does not have: ${ghosts% } — a reader is sent to a tool that is gone"
+else
+    ok "read $named script names in native/README.md, every one a file in the tree"
+fi
+
+# And the scan itself, on a tree too small to be this one: a name it has under
+# each prefix and extension, and a missing one of each. Without that, a pattern
+# that quietly stopped reading tools/ or .py would still call the README above
+# green, since every name in it happens to exist today.
+fx="$tmp/names"
+mkdir -p "$fx/tools" "$fx/native/Tools"
+: > "$fx/tools/here.sh"
+: > "$fx/native/Tools/here.py"
+printf '%s\n' 'tools/here.sh native/Tools/here.py tools/gone.sh native/Tools/gone.py' > "$fx/README.md"
+answer="$(stale_names "$fx" "$fx/README.md")"
+if [ "$answer" = "$(printf '%s\n' native/Tools/gone.py tools/gone.sh)" ]; then
+    ok "the name scan misses only the two files the fixture tree lacks, one per prefix and extension"
+else
+    fail "the name scan answered '$(printf '%s ' $answer)': it does not read the prefixes and extensions it says it does"
 fi
 
 # The other direction, per job: an entry that reaches nothing the job reads is a
