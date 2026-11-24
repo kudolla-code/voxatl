@@ -212,6 +212,10 @@ record_file="$workdir/record"
 # the hashing rule is part of what produced the record, so it is named like any
 # other script this run used and can be checked back by tools/verify-image.sh
 printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
+# the ceiling the auval step below waits on: the same file the image's installer
+# reads, so one implementation bounds both
+. "$root/tools/auval-ceiling.sh"
+printf '%s\n' tools/auval-ceiling.sh >> "$tools_ran"
 legacy_swap_traps 'rm -rf "$workdir"'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
@@ -666,6 +670,11 @@ cp tools/install-plugins.sh "dist/stage/Install Plug-Ins.command"
 chmod +x "dist/stage/Install Plug-Ins.command"
 diff tools/install-plugins.sh "dist/stage/Install Plug-Ins.command" >/dev/null \
     || die "the image's installer is not tools/install-plugins.sh"
+# the installer reads its auval ceiling from this file, so the image carries it at
+# the root beside the installer and it is held to the tree's bytes the same way
+cp tools/auval-ceiling.sh dist/stage/auval-ceiling.sh
+diff tools/auval-ceiling.sh dist/stage/auval-ceiling.sh >/dev/null \
+    || die "the image's auval-ceiling.sh is not tools/auval-ceiling.sh"
 # dist/stage is the volume as it stands: every folder in it is in the disk image
 # and every folder is something a person can double-click, whether or not the
 # installer knows its name. So the payload is checked rather than the tree it was
@@ -842,12 +851,28 @@ step "checking the plug-ins were built from the editor sources in this tree"
         say "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
         au_skip "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
     elif command -v auval >/dev/null; then
-        auval_output="$(auval -v aufx Vx01 VxAt 2>&1 || true)"
-        case "$auval_output" in
-            *"AU VALIDATION SUCCEEDED"*) say "auval: AU VALIDATION SUCCEEDED"
-                                        note "auval           AU VALIDATION SUCCEEDED" ;;
-            *) printf '%s\n' "$auval_output" | tail -20; die "auval did not validate the Audio Unit" ;;
-        esac
+        # Bounded, and fatal when it runs out. Unlike the installer, which has the
+        # copied bytes and the signature to stand on, this step is the only place
+        # the run asks whether macOS can load the AU: a scan that never answers is
+        # a check that did not run, and with --install-here the skip budget fails
+        # the run over one anyway. Saying so in seconds beats holding the run.
+        auval_log="$workdir/auval.log"
+        auval_rc=0
+        auval_within_ceiling "$auval_log" -v aufx Vx01 VxAt || auval_rc=$?
+        if [ "$auval_rc" -eq 0 ]; then
+            say "auval: AU VALIDATION SUCCEEDED"
+            note "auval           AU VALIDATION SUCCEEDED"
+        elif [ "$auval_rc" -eq 2 ]; then
+            say "auval: still running after ${AUVAL_CEILING}s, so it was stopped:"
+            say "  auval -v aufx Vx01 VxAt"
+            say "  the installer restarts AudioComponentRegistrar, and the first scan"
+            say "  after that rebuilds this Mac's Audio Unit list; it can take minutes"
+            say "  once. VOXATL_AUVAL_CEILING raises the ceiling."
+            die "auval did not answer in ${AUVAL_CEILING}s, so whether macOS can load the Audio Unit is unchecked"
+        else
+            tail -20 "$auval_log"
+            die "auval did not validate the Audio Unit"
+        fi
     else
         say "auval is not installed; skipped"
         au_skip "auval" "auval is not installed"

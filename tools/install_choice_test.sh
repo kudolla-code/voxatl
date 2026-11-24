@@ -52,10 +52,12 @@ exit 0
 STUB
 chmod +x "$stubs/sw_vers" "$stubs/codesign"
 
-# The image's root: the installer and the two payload folders beside it.
+# The image's root: the installer, the ceiling it reads and the two payload
+# folders beside it.
 image="$work/image"
 mkdir -p "$image"
 cp "$root/tools/install-plugins.sh" "$image/Install Plug-Ins.command"
+cp "$root/tools/auval-ceiling.sh" "$image/auval-ceiling.sh"
 chmod +x "$image/Install Plug-Ins.command"
 
 stage() { # stage <folder> <marker>: the two bundles, each carrying the marker

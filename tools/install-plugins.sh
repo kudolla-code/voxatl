@@ -21,9 +21,11 @@
 #     broken";
 #   * AudioComponentRegistrar is restarted so the AU list a host reads is the new
 #     one, and `auval` runs when it is installed, because "does macOS see it at
-#     all" is the first question after an install. That validation is bounded:
-#     the first scan after the restart can rebuild the list of every Audio Unit
-#     on the Mac, and this script is also a step of the packaging run.
+#     all" is the first question after an install. That validation is bounded,
+#     because the first scan after the restart can rebuild the list of every
+#     Audio Unit on the Mac and this script is also a step of the packaging run;
+#     the ceiling itself is `auval-ceiling.sh`, which the image carries beside
+#     this script because tools/build-dmg.sh reads the same file.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -76,6 +78,14 @@ if [ -n "$os_version" ] && [ "${os_version%%.*}" -lt 12 ] 2>/dev/null; then
     fi
 fi
 
+# The ceiling for the AU check at the end is one file, read here and by
+# tools/build-dmg.sh, so the image carries it at the root beside this script. Ask
+# for it before anything is copied: an install that then stopped would leave the
+# plug-ins replaced and the check it promised unrun.
+[ -f "$HERE/auval-ceiling.sh" ] \
+    || die "auval-ceiling.sh is missing beside $SELF: the image carries both files, and the check needs its ceiling"
+. "$HERE/auval-ceiling.sh"
+
 say ""
 say "VoxAtl — installing the plug-ins from:"
 say "  $SOURCE"
@@ -104,38 +114,6 @@ for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
 done
 
 [ "$installed" -gt 0 ] || die "$SOURCE holds neither $AU_NAME nor $VST_NAME"
-
-# `auval` answers in seconds on a warm Audio Unit list and can take minutes on a
-# cold one: the registrar was restarted a line above, so the first scan after it
-# rebuilds the list of every AU on the Mac. This script is also a step of the
-# packaging run, so the validation is bounded — a slow rescan says what it
-# waited on and lets the run finish: the bytes and the signature copied above
-# are what was installed, and a scan that never answered is not a failed
-# install.
-AUVAL_CEILING="${VOXATL_AUVAL_CEILING:-120}"
-case "$AUVAL_CEILING" in ''|*[!0-9]*) AUVAL_CEILING=120 ;; esac
-
-# 0 = validated, 1 = answered and did not validate, 2 = stopped at the ceiling.
-# A poll, because macOS has no `timeout`: `kill -0` sees a child until bash
-# reaps it, so a run that finishes ends the loop within a second of doing so.
-auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
-    local log="$1" waited=0 pid
-    shift
-    auval "$@" >"$log" 2>&1 &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$AUVAL_CEILING" ]; do
-        sleep 1
-        waited=$((waited + 1))
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
-        return 2
-    fi
-    wait "$pid" 2>/dev/null
-    grep -q "AU VALIDATION SUCCEEDED" "$log" && return 0
-    return 1
-}
 
 # The Audio Unit list and auval below are about this Mac, not about the folder the
 # bundles went into. tools/build-dmg.sh installs into a throwaway HOME to prove

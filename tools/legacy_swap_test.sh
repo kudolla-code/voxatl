@@ -104,7 +104,10 @@ new_box() {
 
     # The image's installer is this repository's, byte for byte, so the copy made
     # here is the code a cancelled packaging run would put the bundles back with.
+    # The ceiling it reads for auval sits beside it in the image, so it is copied
+    # beside it here too, or the installer stops on a missing file.
     cp "$installer_src" "$box/installer/Install Plug-Ins.command"
+    cp "$root/tools/auval-ceiling.sh" "$box/installer/auval-ceiling.sh"
     chmod +x "$box/installer/Install Plug-Ins.command"
 
     # The installer asks the running Mac two questions this test must not ask:
