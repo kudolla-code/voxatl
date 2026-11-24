@@ -1303,7 +1303,8 @@ exists", or a summary
   `tools/tree_hash.sh`'s `source_state` — is the commit and whether the tree
   matched it, which is the
   claim a release makes and one a person can check with `git`. Not a shared
-  hash, and not a date either. A record saying "with changes since that commit"
+  hash, not a file manifest (each record carries one hash, not a list), and
+  not a date either. A record saying "with changes since that commit"
   is refused rather than compared: two dirty trees are not one source even at
   one commit.
   It reads the image's `CHECKS.txt` and `<bundle>.validated.txt` (or

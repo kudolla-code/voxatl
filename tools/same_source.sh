@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# Refuse an image and an AAX bundle that were built from different source states.
+# Refuse an image and an AAX bundle built from different source states.
 #
 #     bash tools/same_source.sh <image record> <bundle>
 #     bash tools/same_source.sh --commit <12 hex> <bundle>
 #
 # "Same source" here means the same commit, with both records saying the tree
-# matched it. Not the same tree hash: the image record's hashes cover the files it
-# staged and packaged, the bundle's covers the bundle, and neither says anything
-# about the sources the other one read. Not "built the same day" either. Commit
-# plus an unmodified tree is the one claim both records can make, it is the claim
-# a release is, and a person can check it with git.
+# matched it. Not the same tree hash: the image record's hashes cover the files
+# it staged and packaged, the bundle's covers the bundle, and neither says
+# anything about the sources the other one read. Not a file manifest either,
+# which would only work if both builds covered the same files: each record
+# carries one hash for what it built, and no list of them. Not "built the same
+# day" either. Commit plus an unmodified tree is the one claim both records can
+# make, it is the claim a release is, and a person can check it with git.
 #
-# A record saying "with changes since that commit" is refused outright rather than
-# compared. The files it read are named only by the hash of a diff, so two dirty
-# trees are not the same source even at one commit, and a build from uncommitted
-# work has no commit for a release to stand on.
+# A record saying "with changes since that commit" is refused outright rather
+# than compared. The files it read are named only by the hash of a diff, so two
+# dirty trees are not the same source even at one commit, and a build from
+# uncommitted work has no commit for a release to stand on.
 #
 # The records are the image's CHECKS.txt, as verify-image.sh reads it out of the
 # mount, and <bundle>.validated.txt beside the bundle (written by
