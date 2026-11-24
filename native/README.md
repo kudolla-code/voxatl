@@ -1095,26 +1095,21 @@ the tool takes the logs only:
   compare equal and fail where it is called. The packaging run executes it before
   it reads the payload, so a divergence fails the run that would have carried it
   into an image.
-- `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step in a
-  workflow and named in one of these bullets. A suite nothing runs is a
-  file, not a gate — `tools/legacy_swap_test.sh` sat in the tree unwired until
-  this test was written — and a suite nothing names is one the next person
-  cannot find. It looks for `bash tools/<name>` in the workflows, not the plain
-  name, so a `pull_request.paths` entry cannot stand in for a step, and it
-  requires a name that is not in the tree to come back uncovered. It also reads
-  every `pull_request.paths` list and fails a `tools/` entry whose file is gone:
-  a renamed suite leaves a path that wakes nothing and says nothing. It also
-  reads what each suite is about — the files it names under `tools/`, from its
-  own text — and fails the workflow that runs it when none of that job's
-  `pull_request.paths` reaches one of them, naming the suite and the file: a
-  suite wired into a job that never fires on its subject is a gate only on the
-  changes somebody happened to bundle with another. And it
-  holds both halves of what a workflow may be: every `uses:` names a commit
-  rather than a tag, since a tag can move under a reviewed PR, and every
-  workflow opens with `permissions: contents: read`, so no job takes the
-  repository default token. It runs in `.github/workflows/gate-wiring.yml` on
-  `ubuntu-latest`, not in the packaging job: it reads files and needs no Mac, so
-  a comment-only workflow edit pays for seconds rather than an image build.
+- `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step and
+  named in one of these bullets. A suite nothing runs is a file, not a gate —
+  `tools/legacy_swap_test.sh` sat in the tree unwired until this test existed —
+  and a suite nothing names is one the next person never finds. The step is read
+  out of each job's `run:` text, so a `pull_request.paths` entry or a comment
+  naming the file is not one. It then asks whether that job could ever fire on
+  what the suite guards: a suite's subjects are the files it names under
+  `tools/`, read from its own text, and a workflow that lists paths has to
+  reach every one — the failure names the suite and the file. A paths entry
+  whose file is gone fails too, so a rename cannot leave a path that wakes
+  nothing. It holds both halves of what a workflow may be as well: `uses:`
+  names a commit rather than a tag, and every workflow opens with
+  `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
+  on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
+  seconds rather than an image build.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.

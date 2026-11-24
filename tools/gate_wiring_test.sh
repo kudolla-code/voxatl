@@ -23,10 +23,10 @@
 # that runs it. Only a job that lists paths can miss one.
 #
 # None of these mistakes is visible from any one workflow, which is why this
-# reads all of them. The workflows are grepped for `bash tools/<name>` rather
-# than the plain name: a paths entry is how these files usually appear, and an
-# entry is not a step. One name that is not in the tree has to come back
-# uncovered, or a grep that matched everything would pass this file too.
+# reads all of them. Each step's `run:` text is read out of the YAML and grepped
+# for `bash tools/<name>`: a step is what executes a suite, and a paths entry or
+# a comment in the file is not one. One name that is not in the tree has to come
+# back uncovered, or a grep that matched everything would pass this file too.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,14 +36,49 @@ ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 summary() { printf '\ngate_wiring  %d checks, %d failures\n' "$checks" "$failures"; }
 
-step_in() { # step_in <tools/name.sh> -> the workflow whose step runs it, if any
-    grep -lF "bash tools/$1" "$root"/.github/workflows/*.yml 2>/dev/null \
-        | head -1 | sed "s|$root/.github/workflows/||"
+# The run text of every step, one file per workflow, extracted once: a workflow
+# named in a comment is not a step, and the YAML is the only place that knows
+# which strings the job actually executes.
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+runs="$tmp/runs"; paths="$tmp/paths"; mkdir -p "$runs" "$paths"
+for wf in "$root"/.github/workflows/*.yml; do
+    ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        jobs = w["jobs"]
+        Array(jobs.is_a?(Hash) ? jobs.values : nil).each do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |step|
+                puts step["run"] if step.is_a?(Hash) && step["run"]
+            end
+        end
+    ' "$wf" > "$runs/$(basename "$wf")"
+    ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        on = w["on"] || w[true]
+        pr = on.is_a?(Hash) ? on["pull_request"] : nil
+        Array(pr.is_a?(Hash) ? pr["paths"] : nil).each { |p| puts p }
+    ' "$wf" > "$paths/$(basename "$wf")"
+done
+
+# The command has to start the line, after indentation: a comment that mentions
+# it, or an `echo` of it, is not a step that runs it.
+step_in() { # step_in <tools/name.sh> -> each workflow whose step runs it
+    for f in "$runs"/*; do
+        awk -v cmd="bash tools/$1" '
+            { sub(/^[[:space:]]+/, "")
+              if ($0 == cmd || index($0, cmd " ") == 1 \
+                  || index($0, cmd "|") == 1) { found = 1; exit } }
+            END { exit !found }
+        ' "$f" && basename "$f"
+    done
 }
 named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
-paths_of() { # paths_of <workflow> -> its pull_request path entries, one per line
+paths_of() { # paths_of <workflow file> -> its pull_request path entries
+    if [ -f "$paths/$(basename "$1")" ]; then
+        cat "$paths/$(basename "$1")"
+        return 0
+    fi
     ruby -ryaml -e '
         w = YAML.load_file(ARGV[0])
         on = w["on"] || w[true]
@@ -58,13 +93,12 @@ paths_of() { # paths_of <workflow> -> its pull_request path entries, one per lin
 # or every suite would be about every other one. Names that are not in the tree
 # are prose, not paths.
 about_of() { # about_of <suite> -> one path per line
-    printf 'tools/%s\n' "$1"
-    grep -oE '(^|[^A-Za-z0-9_./-])tools/[A-Za-z0-9_.-]+' "$root/tools/$1" \
-        | sed -e 's/^[^t]*//' | sort -u \
-        | while IFS= read -r path; do
-            case "$path" in *"$1"|*_test.sh) continue ;; esac
-            [ -e "$root/$path" ] && printf '%s\n' "$path"
-        done
+    { printf 'tools/%s\n' "$1"
+      grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
+    } | sort -u | while IFS= read -r path; do
+        case "$path" in *_test.sh) continue ;; esac
+        [ -e "$root/$path" ] && printf '%s\n' "$path"
+    done
 }
 
 # A paths entry is a glob: `tools/**` reaches tools/verify-image.sh and
@@ -74,20 +108,20 @@ covers() { # covers <entry> <path>
     case "$2" in $1) return 0 ;; esac
     return 1
 }
-wakes_on() { # wakes_on <workflow> <path> -> the entry that reaches it, if any
+wakes_on() { # wakes_on <workflow file> <path> -> the entry that reaches it
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         if covers "$entry" "$2"; then
             printf '%s\n' "$entry"
             return 0
         fi
-    done <<< "$(paths_of "$root/.github/workflows/$1")"
+    done <<< "$(paths_of "$1")"
     return 1
 }
 
 for suite in "$root"/tools/*_test.sh; do
     name="$(basename "$suite")"
-    where="$(step_in "$name")"
+    where="$(step_in "$name" | head -1)"
     if [ -n "$where" ]; then
         ok "$name is run by a step in $where"
     else
@@ -100,22 +134,36 @@ for suite in "$root"/tools/*_test.sh; do
     fi
     # The same question one step further out: a suite wired into a job whose
     # paths miss the files it guards never fires on the change it exists for.
-    # Only a job that names paths can miss one; a job with no pull_request paths
-    # wakes on every change, and a job with no pull_request trigger is not asked.
-    if [ -n "$where" ] && [ -n "$(paths_of "$root/.github/workflows/$where")" ]
-    then
+    # Only a job that lists paths can miss one, so a suite run solely by jobs
+    # that do not (no pull_request trigger, or no paths) is asked nothing — and
+    # every job that runs it is asked, since one of them reaching the file is
+    # enough to wake something.
+    listing=""
+    for wf in $(step_in "$name"); do
+        [ -n "$(paths_of "$root/.github/workflows/$wf")" ] \
+            && listing="$listing $wf"
+    done
+    if [ -n "$listing" ]; then
         missing=""
         about="$(about_of "$name")"
         while IFS= read -r subject; do
             [ -n "$subject" ] || continue
-            wakes_on "$where" "$subject" > /dev/null && continue
-            missing="$missing${missing:+, }$subject"
+            reached=0
+            for wf in $listing; do
+                if wakes_on "$root/.github/workflows/$wf" "$subject" \
+                    > /dev/null
+                then
+                    reached=1
+                    break
+                fi
+            done
+            [ "$reached" -eq 1 ] || missing="$missing${missing:+, }$subject"
         done <<< "$about"
         if [ -z "$missing" ]; then
-            ok "$where's paths reach the $(printf '%s\n' "$about" | wc -l \
+            ok "${listing# }'s paths reach the $(printf '%s\n' "$about" | wc -l \
                 | tr -d ' ') file(s) $name is about"
         else
-            fail "$where runs $name, which is about $missing, and none of its pull_request paths reaches that: a change there wakes nothing"
+            fail "${listing# } runs $name, which is about $missing, and none of its pull_request paths reaches that: a change there wakes nothing"
         fi
     fi
 done
@@ -186,14 +234,14 @@ if [ "$entries" -gt 0 ]; then
 else
     fail "no pull_request path entries were read: the scan is not looking where the paths are"
 fi
-# The reach check is only worth its lines if it can say no as well as yes, and
-# only if it reads the same entries the workflows do.
-if covers "tools/**" "tools/aax_validate.py" \
-   && ! covers "tools/**" "native/README.md" \
-   && covers "index.html" "index.html"; then
-    ok "a glob entry reaches a file under it and does not reach one beside it"
+# The reach check is only worth its lines if it can say no as well as yes, on
+# YAML it has not seen: one entry, asked for a file under it and one beside it.
+printf 'on:\n  pull_request:\n    paths: ["native/**"]\n' > "$tmp/one.yml"
+if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
+   && ! wakes_on "$tmp/one.yml" tools/verify-image.sh > /dev/null; then
+    ok "a job listing native/** is reached by native/README.md and not by a tool"
 else
-    fail "the reach check cannot tell a covered path from an uncovered one"
+    fail "the reach check answers the same for a covered file and an uncovered one"
 fi
 if ! pinned "actions/checkout@v4" \
    && pinned "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"; then
