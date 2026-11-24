@@ -15,7 +15,8 @@ permissions:
 # AAX.
 #
 # The SDK needs no download of its own: bootstrap.sh clones the pinned JUCE, and
-# that commit carries AAX/SDK. Nothing here is wrapped for Pro Tools — the
+# that commit carries AAX/SDK; a cache keyed on the same commit restores the
+# clone instead of fetching it again. Nothing here is wrapped for Pro Tools — the
 # signature a build leaves is the ad-hoc one — so the build guard and the damaged
 # copies below pass --allow-adhoc, and one step asks the same validator without it
 # to show the release gate refuses that signature. The bundle this job checks is
@@ -111,9 +112,30 @@ jobs:
       - name: the source state check refuses what it must
         run: bash tools/same_source_test.sh
 
+      # The JUCE clone is the longest download this job makes and the same bytes
+      # every run: bootstrap.sh fetches one pinned commit and refuses any tree
+      # that is not at it. The clone is restored instead, keyed on the commit
+      # rather than the tag, so a moved tag misses here rather than handing the
+      # next step a tree it then refuses.
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/^juce_commit="\([0-9a-f]\{40\}\)"$/\1/p' native/bootstrap.sh)"
+          [ -n "$commit" ] || { echo "::error::no juce_commit line in native/bootstrap.sh"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          # Fetched, not vendored: .gitignore carries this path, so a step that
+          # asserts a clean tree does not see what the restore put there.
+          path: native/third_party/JUCE
+          key: "juce-${{ steps.juce.outputs.commit }}"
+
       # JUCE at the pinned commit, which is where AAX/SDK comes from, plus the
       # icon and the app skeleton; without the icon the configure stops with its
-      # own message.
+      # own message. On a cache hit this step finds the clone already in place,
+      # verifies it and fetches nothing.
       - name: the inputs a clean checkout does not carry
         run: bash native/bootstrap.sh
 

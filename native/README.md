@@ -30,6 +30,12 @@ with `tools/icon.py`. The drawing is deterministic, so every checkout
 builds the same icon. `tools/build-dmg.sh` runs this script itself; the rest of
 `dist/` is build output.
 
+The three CI jobs restore that clone from an `actions/cache` entry keyed on the
+commit above rather than fetching it on every run. The tree the cache hands back
+is verified against the tag and the commit like any other, so a stale or damaged
+entry fails the run instead of being built from, and a moved tag misses the
+cache rather than restoring a tree `bootstrap.sh` then refuses.
+
 Then, still in `native/`:
 
 ```sh

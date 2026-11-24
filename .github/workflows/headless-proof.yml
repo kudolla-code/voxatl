@@ -131,6 +131,26 @@ jobs:
       - name: start from nothing
         run: rm -rf native/build dist/plugins dist/VoxAtl.dmg
 
+      # The JUCE clone is the longest download this job makes and the same bytes
+      # every run: bootstrap.sh fetches one pinned commit and refuses a tree that
+      # is not at it. Restoring the clone is keyed on that commit rather than the
+      # tag, and it goes before the probe below because a configure over this tree
+      # needs the JUCE sources to be there already.
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/^juce_commit="\([0-9a-f]\{40\}\)"$/\1/p' native/bootstrap.sh)"
+          [ -n "$commit" ] || { echo "::error::no juce_commit line in native/bootstrap.sh"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          # Kept out of git, so the run's own "wrote nothing git reports" holds
+          # with the checkout restored over it.
+          path: native/third_party/JUCE
+          key: "juce-${{ steps.juce.outputs.commit }}"
+
       # Whether the VST3 this tree builds opens at all, asked before the packaging
       # run rather than after it. A VST3 loads from its own bundle, so a build tree
       # is enough. The Audio Unit is not asked about here: the registrar answers

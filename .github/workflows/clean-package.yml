@@ -143,6 +143,26 @@ jobs:
       - name: the cancelled install's restore
         run: bash tools/legacy_swap_test.sh
 
+      # The JUCE clone is the longest download this run makes and the same bytes
+      # every time: bootstrap.sh fetches one pinned commit, inside this command,
+      # and refuses a tree that is not at it. Restoring the clone is keyed on that
+      # commit rather than the tag, so a moved tag misses here rather than handing
+      # the packaging run a tree it then refuses.
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/^juce_commit="\([0-9a-f]\{40\}\)"$/\1/p' native/bootstrap.sh)"
+          [ -n "$commit" ] || { echo "::error::no juce_commit line in native/bootstrap.sh"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          # Fetched, not vendored: .gitignore carries this path, so the clean-tree
+          # assertions above and below do not see what the restore put there.
+          path: native/third_party/JUCE
+          key: "juce-${{ steps.juce.outputs.commit }}"
+
       # One command, as the README says. It fetches the pinned JUCE, draws the
       # icon, materialises the app skeleton, builds, checks and writes the image,
       # and stops with its own message on the first thing it cannot do. Its output
