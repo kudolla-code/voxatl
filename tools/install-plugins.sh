@@ -154,13 +154,15 @@ else
             say "  auval: gave up after ${AUVAL_CEILING}s, still running: auval -v aufx Vx01 VxAt"
             say "  it rescans every Audio Unit on this Mac, and the registrar was"
             say "  restarted above, so a first scan after a replace can be minutes."
-            say "  The copy above is compared and verified, so this is not a verdict"
-            say "  on it."
+            say "  The copy above is compared and verified, so this is not a verdict on it."
             rm -f "$auval_log"
         else
-            # the whole report is ~1200 lines; what matters is why it stopped
-            say "  auval: failed — last lines, whole report in $auval_log:"
+            # The whole report is ~1200 lines, and this window is one a person may
+            # close on their way past it: the last lines are the report, so they
+            # are printed and the file is dropped, as in the other two branches.
+            say "  auval: failed — last lines:"
             tail -15 "$auval_log" | sed 's/^/    /'
+            rm -f "$auval_log"
         fi
     fi
 fi

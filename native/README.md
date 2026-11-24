@@ -1319,12 +1319,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   the signature a stub, so nothing about the machine running it decides the
   answer.
 - `tools/install_auval_test.sh`: the auval branch of the installer — the only
-  script a user runs. Three answers, three reports: it validates and the report
-  file is removed; it refuses, and the last lines of the report it keeps are
-  printed under a line naming it; and the first scan after the registrar restart
-  is still running at a one-second ceiling, where the installer gives up, names
-  the command it waited on, says the restart is why it is slow, and removes the
-  partial report. Every answer leaves the install itself at exit 0 — the copy and
+  script a user runs. Three answers, three reports, and no report is left
+  behind: it validates; it refuses, and the last lines are printed under a line
+  naming the failure; and the first scan after the registrar restart is still
+  running at a one-second ceiling, where the installer gives up, names the
+  command it waited on and says the restart is why it is slow. The ~1200-line
+  report behind each of those is a thing to read, not to keep, so it is printed
+  in its last lines and dropped — the window it appears in is often closed on the
+  way past. Every answer leaves the install itself at exit 0 — the copy and
   the signature are what a refusal or a ceiling says nothing about — and a
   throwaway-HOME install asks for none of it: no registrar restart, no auval.
   A packaging run asks for none of the scan either: `VOXATL_SKIP_AUVAL=1` still

@@ -128,13 +128,10 @@ expect "the registrar was restarted before auval ran, and not the other way" \
 # ---- it refuses -----------------------------------------------------------
 install bad auval-bad 5 0
 expect "a refusal is not a failed install" 0 "$rc"
-has "the failure is named with the report's path" "$out" \
-    "auval: failed — last lines, whole report in"
+has "the failure is named" "$out" "auval: failed — last lines:"
 has "and the report's last lines are printed under it" "$out" \
     "FATAL ERROR: did not find the component"
-report="$(printf '%s\n' "$out" | sed -n 's/.*whole report in \(.*\):$/\1/p' | head -1)"
-if [ -n "$report" ] && [ -f "$report" ]; then ok "the report it points at is a file that is there"
-else fail "the report it points at is a file that is there (got '$report')"; fi
+expect "the report is dropped, so nothing is left in TMPDIR" 0 "$logs"
 expect "the VST3 landed too, so the refusal is about the check and not the copy" yes \
     "$([ -f "$home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/shape" ] && echo yes || echo no)"
 
@@ -150,8 +147,7 @@ has "it says the registrar restart is why a first scan is slow" "$out" \
 has "and how long that can take" "$out" \
     "restarted above, so a first scan after a replace can be minutes."
 has "it says the copy is not being judged" "$out" \
-    "The copy above is compared and verified, so this is not a verdict"
-has "in the words that finish that sentence" "$out" "  on it."
+    "The copy above is compared and verified, so this is not a verdict on it."
 has_not "it does not claim a validation" "$out" "AU VALIDATION SUCCEEDED"
 expect "the partial report is removed, since it says nothing" 0 "$logs"
 if [ "$elapsed" -le 8 ]; then
