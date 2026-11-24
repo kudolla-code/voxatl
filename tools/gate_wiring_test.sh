@@ -238,7 +238,7 @@ for wf in "$root"/.github/workflows/*.yml; do
         inside && /^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$/ { found = 1 }
         END { exit !found }
     ' "$wf"; then
-        ok "$w asks for contents: read and no more"
+        ok "$w declares contents: read"
     else
         fail "$w has no top-level permissions: contents: read, so its job takes the default token"
     fi
