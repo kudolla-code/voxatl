@@ -1218,7 +1218,7 @@ anchored to their logs by `Tools/readme_counts.py`.
   own line, and so is one that parses into something a workflow is not — a list,
   a job that is not a mapping, a `steps` block that is not a list — since each of
   those reads as no steps and blames every suite. One line, where the alternative
-  was a wall of "run by no step" over a file nobody could read: the YAML is the
+  was a wall of "run by no step" over a file nobody could read: the file is the
   failure, not the wiring. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs

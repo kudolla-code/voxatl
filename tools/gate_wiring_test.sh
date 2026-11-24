@@ -155,7 +155,7 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
     ' "$1" "$prs/$(basename "$1")" "$runs/$(basename "$1")" \
         2> "$tmp/parse.$(basename "$1").log" || return 1
 }
-# One refusal for the whole scan, so the failure is the YAML and not twenty
+# One refusal for the whole scan, so the failure is the file and not twenty
 # reports about a tree this suite could not read. A function rather than a loop,
 # so the refusal itself can be tried on files that are meant to fail.
 unparsable_in() { # unparsable_in <workflow dir> -> "name (reason);" per unreadable file
@@ -169,7 +169,7 @@ unparsable_in() { # unparsable_in <workflow dir> -> "name (reason);" per unreada
 }
 unparsed="$(unparsable_in "$root/.github/workflows")"
 if [ -n "$unparsed" ]; then
-    fail "a workflow this test cannot parse:$unparsed no suite is run by a file that will not load, so every check below would blame the wiring for the YAML"
+    fail "a workflow this test cannot read:$unparsed no suite is run by a file it cannot read, so every check below would blame the wiring for the file"
     summary
     exit 1
 fi
