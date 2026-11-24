@@ -22,6 +22,9 @@ on:
       # Held to aax_validate_test.sh's subject set by name: a deletion or a move
       # has to wake the test that asks for it, or the requirement shrinks here.
       - "native/CMakeLists.txt"
+      # And to juce_pin_test.sh's: the commit three jobs cache JUCE under is the
+      # one this file pins, so a bump has to wake the suite that holds them to it.
+      - "native/bootstrap.sh"
   pull_request:
     paths:
       - ".github/workflows/**"
@@ -29,6 +32,7 @@ on:
       - "tools/**"
       - "native/README.md"
       - "native/CMakeLists.txt"
+      - "native/bootstrap.sh"
   workflow_dispatch:
 
 concurrency:
@@ -65,6 +69,11 @@ jobs:
       # hold it to order, skips and where it stops.
       - name: the walk a runner would take
         run: bash tools/run_workflow_test.sh
+
+      # The pin three jobs key their JUCE cache on, held to the tag and commit
+      # bootstrap.sh is alone in holding.
+      - name: the pin three jobs key on
+        run: bash tools/juce_pin_test.sh
 
   # The bodies the wiring job tests are bash, and the steps they guard run on
   # macOS with bash 3.2: a construct from 4.x — `mapfile`, `${x,,}`, `declare

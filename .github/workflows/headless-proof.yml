@@ -140,8 +140,7 @@ jobs:
         id: juce
         run: |
           set -euo pipefail
-          commit="$(sed -n 's/^juce_commit="\([0-9a-f]\{40\}\)"$/\1/p' native/bootstrap.sh)"
-          [ -n "$commit" ] || { echo "::error::no juce_commit line in native/bootstrap.sh"; exit 1; }
+          commit="$(bash tools/juce_pin.sh)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4

@@ -31,7 +31,8 @@ builds the same icon. `tools/build-dmg.sh` runs this script itself; the rest of
 `dist/` is build output.
 
 The three CI jobs restore that clone from an `actions/cache` entry keyed on the
-commit above rather than fetching it on every run. The tree the cache hands back
+commit above rather than fetching it on every run — a key `tools/juce_pin.sh`
+reads out of this file, so a bump moves all three or none. The tree the cache hands back
 is verified against the tag and the commit like any other, so a stale or damaged
 entry fails the run instead of being built from, and a moved tag misses the
 cache rather than restoring a tree `bootstrap.sh` then refuses.
@@ -1385,6 +1386,20 @@ anchored to their logs by `Tools/readme_counts.py`.
   built. It needs ruby for the YAML and nothing else — no bundle, no image, no
   mount — so `.github/workflows/gate-wiring.yml` runs it on every change to the
   files it reads, and the packaging and AAX jobs no longer carry it.
+- `tools/juce_pin.sh`: the JUCE pin, read out of `native/bootstrap.sh` — the
+  commit the three jobs key their `actions/cache` entry on, which is also the
+  commit `bootstrap.sh` refuses the clone without, and `--tag` for the tag it is
+  fetched by. One reader, where each workflow used to carry its own sed: a bump
+  moves every key or none, and a pin line that stops parsing fails the job that
+  needed the key instead of writing `juce-` into it — a key every pin would then
+  share, so nothing would ever miss the cache again.
+- `tools/juce_pin_test.sh`: that reader, held to the file it reads. The commit it
+  prints is `native/bootstrap.sh`'s, read there by python rather than by the same
+  parser; a bump to both lines moves the key and the tag with no other edit; and
+  a missing, doubled or short pin line is refused with the count or the value in
+  the message. It also refuses a workflow that keys on the pin but extracts it
+  itself, which is the state the three drifted into. No runner, no network, no
+  JUCE checkout.
 - `tools/legacy_swap_test.sh`: the way back from the Intel build, when a
   packaging run is cancelled between installing `dist/legacy` and putting the
   shipped bundles back. It drives the real `tools/install-plugins.sh` in a
