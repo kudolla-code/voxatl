@@ -1445,8 +1445,14 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # tools/verify-image.sh reads these hashes back and has to recompute them the same
 # way.
 
-record_commit="$(source_state "$root" | sed -n 's/^commit[[:space:]]*//p')"
-record_changes="$(source_state "$root" | sed -n 's/^changes[[:space:]]*//p')"
+# Asked once: each call runs git status, and on a dirty tree hashes the diff and
+# every untracked file, so two calls are twice the work and can answer from two
+# moments of the build.
+record_state="$(source_state "$root")"
+record_commit="$(printf '%s\n' "$record_state" \
+    | sed -n 's/^commit[[:space:]]*//p')"
+record_changes="$(printf '%s\n' "$record_state" \
+    | sed -n 's/^changes[[:space:]]*//p')"
 
 record_juce="native/third_party/JUCE is not a git checkout"
 if git -C "$root/native/third_party/JUCE" rev-parse --git-dir >/dev/null 2>&1; then

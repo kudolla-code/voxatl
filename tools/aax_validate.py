@@ -307,61 +307,50 @@ def check_constants(path):
     return 1 if failures else 0
 
 
-def tree_hash(bundle):
-    """The bundle's tools/tree_hash.sh hash, or None when it cannot be asked.
+def facts(bundle):
+    """The bundle's hash and the source state above it, from tree_hash.sh.
 
-    Asked of that file rather than spelled out here: tools/sign-aax.sh reads the
-    record below and holds the bundle it signs to the same function, so the two
-    sides cannot hash one bundle two ways — a second copy of the rule in this
-    file is exactly how they would.
-    """
-    tool = pathlib.Path(__file__).resolve().parent / "tree_hash.sh"
-    if not tool.is_file() or shutil.which("bash") is None:
-        return None
-    try:
-        finished = subprocess.run(["bash", "-c", '. "$1" && tree_hash "$2"',
-                                   "_", str(tool), str(bundle)],
-                                  capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    digest = finished.stdout.strip()
-    return digest if finished.returncode == 0 and digest else None
+    One call, because that file holds both rules: the hash of a directory, and
+    the two lines saying whether the tree the bundle sits in still matched its
+    commit. Asking it twice would take two answers from two moments of a build,
+    and spelling either rule out here is how this record and the image's would
+    come to disagree about what was built.
 
-
-def source_state(bundle):
-    """The commit and dirty state a record carries, from tools/tree_hash.sh.
-
-    The bundle sits under a build directory inside whatever tree compiled it, so
-    the root is found by walking up to the repository rather than assumed. A
-    bundle outside one says so: a record claiming a commit it could not see would
-    be worse than one that admits it has none. This is the same function
-    tools/build-dmg.sh writes the image's record from, so the two records can be
-    compared line for line by tools/same_source.sh.
+    The repository is found by walking up from the bundle rather than assumed. A
+    bundle outside one still gets its hash and says it has no commit to name: a
+    record claiming a commit it could not see would be worse than one that
+    admits it has none.
     """
     nothing = ["commit          not a git repository: no commit to name",
                "changes         not a git repository: nothing to diff"]
     tool = pathlib.Path(__file__).resolve().parent / "tree_hash.sh"
-    root = None
-    for parent in [bundle, *bundle.parents]:
-        if (parent / ".git").exists():
-            root = parent
-            break
-    if root is None:
-        return nothing
+    root = next((parent for parent in [bundle, *bundle.parents]
+                 if (parent / ".git").exists()), None)
+    if not tool.is_file() or shutil.which("bash") is None:
+        return None, nothing
+    script = '. "$1" && tree_hash "$2"'
+    arguments = ["bash", "-c", script, "_", str(tool), str(bundle)]
+    if root is not None:
+        arguments[2] = script + '; source_state "$3"'
+        arguments.append(str(root))
     try:
-        finished = subprocess.run(
-            ["bash", "-c", '. "$1" && source_state "$2"', "_",
-             str(tool), str(root)],
-            capture_output=True, text=True, timeout=60)
+        finished = subprocess.run(arguments, capture_output=True, text=True,
+                                  timeout=300)
     except (OSError, subprocess.SubprocessError):
-        return nothing
-    if finished.returncode != 0:
-        return nothing
-    lines = []
-    for line in finished.stdout.splitlines():
+        return None, nothing
+    lines = finished.stdout.splitlines()
+    if finished.returncode != 0 or not lines:
+        return None, nothing
+    digest = lines[0].strip()
+    if root is None:
+        return digest, nothing
+    state = []
+    for line in lines[1:]:
         key, _, value = line.partition(" ")
-        lines.append("%-15s %s" % (key, value.strip()))
-    return lines
+        state.append("%-15s %s" % (key, value.strip()))
+    if not digest or len(state) < 2:
+        return None, nothing
+    return digest, state
 
 
 def record_beside(bundle, checks, allow_adhoc):
@@ -373,7 +362,7 @@ def record_beside(bundle, checks, allow_adhoc):
     a bundle is a change to what a signature covers, and the hash it states would
     never match again.
     """
-    digest = tree_hash(bundle)
+    digest, state = facts(bundle)
     if digest is None:
         return None
     try:
@@ -387,7 +376,7 @@ def record_beside(bundle, checks, allow_adhoc):
         "%s, read by tools/aax_validate.py" % bundle.name,
         "",
         "sha256          %s" % digest,
-        *source_state(bundle),
+        *state,
         "checks          %d, no failures%s"
         % (checks, ", --allow-adhoc" if allow_adhoc else ""),
         "validated       %s" % when,

@@ -28,24 +28,32 @@ tree_hash() { # tree_hash <dir>
 # same reason tree_hash is. A dirty tree says so with the hash of its diff, not
 # with a bare "modified": the diff is what the build actually read.
 source_state() { # source_state <repository root>
-    if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
-        head="$(git -C "$1" rev-parse --short=12 HEAD 2>/dev/null)"
-        if [ -z "$head" ]; then
+    # The commit and the answer to "has anything changed" are two git calls on
+    # a clean tree, and both are asked: status names no commit, and the commit
+    # says nothing about the files. Neither is asked twice, and the diff — the
+    # one call that reads file contents — is read only after status says there
+    # is one.
+    head="$(git -C "$1" rev-parse --short=12 HEAD 2>/dev/null)"
+    if [ -z "$head" ]; then
+        # No HEAD is two different situations, and only this second call
+        # tells them apart: a directory git does not know, and a repository
+        # whose first commit has not been made.
+        if git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
             printf 'commit   a repository with no commits yet\n'
             printf 'changes  a repository with no commits: nothing to diff\n'
-        elif [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; then
-            printf 'commit   %s, with changes since that commit\n' "$head"
-            printf 'changes  sha256 %s over git diff HEAD and untracked files\n' \
-                "$( ( cd "$1" && { git diff --binary HEAD
-                    git ls-files --others --exclude-standard \
-                        | LC_ALL=C sort | hash_entries
-                  } | shasum -a 256 | cut -d' ' -f1 ) )"
         else
-            printf 'commit   %s\n' "$head"
-            printf 'changes  none: the tree matches the commit\n'
+            printf 'commit   not a git repository: no commit to name\n'
+            printf 'changes  not a git repository: nothing to diff\n'
         fi
+    elif [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; then
+        printf 'commit   %s, with changes since that commit\n' "$head"
+        printf 'changes  sha256 %s over git diff HEAD and untracked files\n' \
+            "$( ( cd "$1" && { git diff --binary HEAD
+                git ls-files --others --exclude-standard \
+                    | LC_ALL=C sort | hash_entries
+              } | shasum -a 256 | cut -d' ' -f1 ) )"
     else
-        printf 'commit   not a git repository: no commit to name\n'
-        printf 'changes  not a git repository: nothing to diff\n'
+        printf 'commit   %s\n' "$head"
+        printf 'changes  none: the tree matches the commit\n'
     fi
 }
