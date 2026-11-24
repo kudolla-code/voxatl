@@ -113,12 +113,13 @@ done
 # are what was installed, and a scan that never answered is not a failed
 # install.
 AUVAL_CEILING="${VOXATL_AUVAL_CEILING:-120}"
+case "$AUVAL_CEILING" in ''|*[!0-9]*) AUVAL_CEILING=120 ;; esac
 
-# 0 = validated, 1 = answered and did not validate, 2 = no answer before the
-# ceiling. The report is left in the log either way; on 2 it is what auval had
-# written when it was stopped.
+# 0 = validated, 1 = answered and did not validate, 2 = stopped at the ceiling.
+# A poll, because macOS has no `timeout`: `kill -0` sees a child until bash
+# reaps it, so a run that finishes ends the loop within a second of doing so.
 auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
-    local log="$1" waited=0 pid rc
+    local log="$1" waited=0 pid
     shift
     auval "$@" >"$log" 2>&1 &
     pid=$!
@@ -131,9 +132,8 @@ auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
         wait "$pid" 2>/dev/null
         return 2
     fi
-    wait "$pid"
-    rc=$?
-    [ "$rc" -eq 0 ] && grep -q "AU VALIDATION SUCCEEDED" "$log" && return 0
+    wait "$pid" 2>/dev/null
+    grep -q "AU VALIDATION SUCCEEDED" "$log" && return 0
     return 1
 }
 
@@ -162,13 +162,13 @@ else
             rm -f "$auval_log"
         elif [ "$auval_rc" -eq 2 ]; then
             # Named, because "auval hung" is not a diagnosis, and a first scan
-            # after a registrar restart is the reason this one is slow.
-            say "  auval: gave up after ${AUVAL_CEILING}s — still running:"
-            say "    auval -v aufx Vx01 VxAt"
+            # after a registrar restart is why this one is slow.
+            say "  auval: gave up after ${AUVAL_CEILING}s, still running: auval -v aufx Vx01 VxAt"
             say "  it rescans every Audio Unit on this Mac, and the registrar was"
-            say "  restarted above, so a first scan after a replace can take minutes."
-            say "  The bundle above is copied, compared and verified regardless;"
-            say "  this says nothing about it. Partial report: $auval_log"
+            say "  restarted above, so a first scan after a replace can be minutes."
+            say "  The copy above is compared and verified, so this is not a verdict"
+            say "  on it."
+            rm -f "$auval_log"
         else
             # the whole report is ~1200 lines; what matters is why it stopped
             say "  auval: failed — last lines, whole report in $auval_log:"
