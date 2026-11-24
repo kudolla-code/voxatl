@@ -130,6 +130,13 @@ jobs:
       - name: which pair the installer copies
         run: bash tools/install_choice_test.sh
 
+      # The installer's auval branch, which neither suite beside it reaches: a
+      # stub auval on PATH and a one-second ceiling decide the refusal and the
+      # still-running report here, and killall, codesign and sw_vers are stubs too,
+      # so this Mac's Audio Unit list is never touched.
+      - name: what the installer says when auval answers, refuses or does not
+        run: bash tools/install_auval_test.sh
+
       # The restore a cancelled packaging run owes this Mac: the sandbox drives
       # the real installer with TERM and INT, so it needs no image and no build,
       # and about twenty seconds.

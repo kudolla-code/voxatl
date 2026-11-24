@@ -37,6 +37,8 @@ has_not() { # has_not <what> <text> <line it must not hold>
 }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-auval-step.XXXXXX")"
+# The runs that empty PATH to hide auval still need a shell: this one, by path.
+bash_bin="$(command -v bash)"
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
 
@@ -122,6 +124,57 @@ ceiling() { # ceiling <VOXATL_AUVAL_CEILING> -> what the file settles on
 expect "an unset ceiling is two minutes" 120 "$(ceiling "")"
 expect "the environment sets it" 7 "$(ceiling 7)"
 expect "a value that is not a number falls back to two minutes" 120 "$(ceiling abc)"
+
+# ---- the run's own step, read out of build-dmg.sh -------------------------
+# What the run does with the verdict is three lines inside a 1600-line script, so
+# reaching them costs the whole build. The step body is extracted from the file
+# itself, as packaging_gates_test.sh does with the plist step, and run against the
+# same libs with build-dmg's own say/note/die replaced by shims: the mapping from
+# verdict to a passing check or a dead run is then the run's code, not a copy.
+awk '/^    step "running auval"$/ {on=1} on && /^    # The AU has auval;/ {exit} on' \
+    "$root/tools/build-dmg.sh" > "$work/step.sh"
+if grep -q 'die "\$AUVAL_STEP_PROBLEM"' "$work/step.sh" \
+    && grep -q 'note "auval' "$work/step.sh"; then
+    ok "the run's auval step is where it was: a pass notes, a problem kills the run"
+else
+    fail "the run's auval step is where it was (extracted: $(printf '%s' "$(cat "$work/step.sh")" | tr '\n' '|'))"
+fi
+cat > "$work/run-step.sh" <<'RUN'
+set -u
+root="$1"; rundir="$2"
+. "$root/tools/auval-ceiling.sh"
+. "$root/tools/auval-step.sh"
+install=here
+workdir="$rundir"
+step()    { printf '== %s\n' "$*"; }
+say()     { printf '%s\n' "$*"; }
+note()    { printf 'NOTE %s\n' "$*"; }
+die()     { printf 'error: %s\n' "$*" >&2; exit 1; }
+au_skip() { printf 'SKIP %s\n' "$*"; }
+. "$rundir/step.sh"
+RUN
+run_run() { # run_run <ceiling> <PATH to search auval in>
+    out=""; rc=0
+    out="$(VOXATL_AUVAL_CEILING="$1" PATH="$2" \
+        "$bash_bin" "$work/run-step.sh" "$root" "$work" 2>&1)" || rc=$?
+}
+mkdir -p "$work/no-auval"
+run_run 5 "$work/ok:$PATH"
+expect "the run passes on a validation" 0 "$rc"
+has "and records the check it ran" "$out" "NOTE auval           AU VALIDATION SUCCEEDED"
+has_not "with nothing ending it" "$out" "error:"
+run_run 5 "$work/bad:$PATH"
+expect "the run stops on a refusal" 1 "$rc"
+has "with the step's own sentence as its error" "$out" "error: auval did not validate the Audio Unit"
+has_not "and no check recorded" "$out" "NOTE auval"
+run_run 1 "$work/slow:$PATH"
+expect "the run stops at the ceiling too" 1 "$rc"
+has "with the ceiling named in the error" "$out" \
+    "error: auval did not answer in 1s, so whether macOS can load the Audio Unit is unchecked"
+has "under the report of what it was waiting on" "$out" "still running after 1s, so it was stopped"
+run_run 5 "$work/no-auval"             # no auval on it, and nothing else needed
+expect "a machine with no auval does not fail the run" 0 "$rc"
+has "it records the check as skipped instead" "$out" "SKIP auval auval is not installed"
 
 printf '\nauval step  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]
