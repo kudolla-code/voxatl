@@ -911,8 +911,9 @@ anchored to their logs by `Tools/readme_counts.py`.
 - **No workflow has run on a real runner.** `tools/run_workflow.sh` walks a
   workflow's `run:` bodies on this machine, in file order, with `RUNNER_TEMP`
   set — which is not a runner: no matrix, no secrets, no `github.*` context. A
-  `uses:` step is named and skipped, so `actions/checkout`, the artifact uploads
-  and the two downloads are unexercised here.
+  `uses:` step is named and skipped, or under `--stub-uses` stood in for without
+  doing its work, so `actions/checkout`, the artifact uploads and the two
+  downloads are unexercised here.
 
 ## What was verified, and what could not be
 
@@ -1244,25 +1245,32 @@ anchored to their logs by `Tools/readme_counts.py`.
   they need a runner. A step's condition is reported first, because a runner
   weighs it before it would need the action at all: a conditional `uses:` step
   is skipped by its `if:` rather than for wanting a runner, and is not stubbed
-  for one either. `--stub-uses` stands in for the two that need nothing:
-  `actions/checkout` is this tree already being here, and `actions/cache` is its
+  for one either. `--stub-uses` stands in for the three that need nothing:
+  `actions/checkout` is this tree already being here, `actions/cache` is its
   key, resolved from what an earlier step wrote to `$GITHUB_OUTPUT` and printed
-  rather than restored — which is the whole gate-wiring job walked end to end
-  offline, and re-walked by `tools/gate_wiring_test.sh` on every run so the
-  claim cannot go stale. The key is the one `with:` value read at all. A key
-  naming an output no step wrote fails there, instead of restoring one entry
-  for every pin on a runner. The first failure stops the walk with the job and
-  step named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are
-  fresh per step. No matrix, no secrets, no `github.*` context — a body that
-  reads one fails the way it would with that value missing.
+  rather than restored, and `actions/upload-artifact` is its name and its path
+  list, recorded in the walk's own table and copied nowhere. That is the whole
+  gate-wiring job walked end to end offline — re-walked by
+  `tools/gate_wiring_test.sh` on every run so the claim cannot go stale — and
+  the aax and headless jobs a step further than a skipped upload allowed. A
+  cache key naming an output no step wrote fails there, instead of restoring
+  one entry for every pin on a runner, and an upload naming no path fails too:
+  a step that would keep nothing is a failed run under
+  `if-no-files-found: error`, not one for a stub to wave through. The first
+  failure stops the walk with the job and step named, as a runner would, and
+  `RUNNER_TEMP` and `GITHUB_OUTPUT` are fresh per step. No matrix, no secrets,
+  no `github.*` context — a body that reads one fails the way it would with
+  that value missing.
 - `tools/run_workflow_test.sh`: that walk's own cases, on a fixture workflow —
   `--list` executes nothing, steps run in order with the conditional one
   skipped, a conditional `uses:` step is skipped by its `if:` and says so
-  instead of asking for a runner, a `uses:` step is never handed to bash, the
-  walk stops at the first failure and does not run the step after it, `--only`
-  selects one step, and an unknown workflow or a pattern matching nothing exits
-  2. A workflow whose steps stop reading fails in the wiring test first: it
-  finds no step for the suites that were in it.
+  instead of asking for a runner, an artifact is recorded by name and every
+  path while an upload naming no path fails the walk, a `uses:` step with no
+  stub is still skipped and never handed to bash, the walk stops at the first
+  failure and does not run the step after it, `--only` selects one step, and an
+  unknown workflow or a pattern matching nothing exits 2. A workflow whose
+  steps stop reading fails in the wiring test first: it finds no step for the
+  suites that were in it.
 - `.github/dependabot.yml`: what moves the action pins. It asks for the
   `github-actions` ecosystem at the repository root, weekly, with both actions
   in one group so the pair is reviewed together. Dependabot works off the `# vN`

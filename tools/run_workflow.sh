@@ -15,16 +15,21 @@
 # that is said first, before what the step would otherwise need: a conditional
 # `uses:` step is skipped by its condition, not for wanting a runner.
 #
-# `--stub-uses` stands in for the two actions this tree cannot run itself:
-# `actions/checkout` is the tree already being here, and `actions/cache` is its
-# key, resolved from what earlier steps wrote to `$GITHUB_OUTPUT` and printed
-# rather than restored — the whole gate-wiring job offline. The key is the only
-# `with:` value the walk reads, and a key naming an output no step wrote fails
-# here instead of restoring one entry for every pin on a runner.
+# `--stub-uses` stands in for the three actions this tree cannot run itself:
+# `actions/checkout` is the tree already being here, `actions/cache` is its key,
+# resolved from what earlier steps wrote to `$GITHUB_OUTPUT` and printed rather
+# than restored, and `actions/upload-artifact` is its name and the paths it
+# would keep, recorded and copied nowhere — the whole gate-wiring job offline,
+# and the aax and headless jobs a step further than a skipped upload allowed. A
+# cache key naming an output no step wrote fails here instead of restoring one
+# entry for every pin on a runner, and an upload naming no path fails too: an
+# artifact with nothing to upload is a failed run under
+# `if-no-files-found: error`, not a step for a stub to wave through.
 #
 # What it does not do: no matrix, no service containers, no secrets, no
 # `github.*` context. A body that reads one of those fails here the way it would
-# fail on a runner with the value missing — which is the point.
+# fail on a runner with the value missing — which is the point. A download is
+# still a skip: nothing here was uploaded for it to find.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,7 +43,7 @@ usage: bash tools/run_workflow.sh [options] <workflow name or path>
   --list                print the plan and run nothing
   --only <pattern>      run only steps whose name matches, case-insensitively
   --allow-conditional   run steps carrying an `if:`, instead of skipping them
-  --stub-uses           run checkout and cache as stubs instead of skipping them
+  --stub-uses           run checkout, cache and upload-artifact as stubs
 EOF
     exit 2
 }
@@ -123,6 +128,26 @@ record_outputs() { # record_outputs <id> <GITHUB_OUTPUT file>
         esac
     done < "$2"
 }
+# A `with:` value, which for a block scalar is several lines: the first carries
+# `<key>=`, and the lines after it belong to it until another key starts. Read
+# any other way an artifact's path list collapses to its last line. A value line
+# that itself looks like `<key>=` would start a new key; the keys and paths here
+# have none.
+with_value() { # with_value <with file> <key> -> value
+    awk -v want="$2" '
+        /^[A-Za-z0-9_.-]+=/ {
+            key = $0
+            sub(/=.*/, "", key)
+            if (key == want) {
+                keep = 1; found = 1; sub(/^[^=]*=/, ""); value = $0; next
+            }
+            keep = 0
+            next
+        }
+        keep { value = value "\n" $0 }
+        END { if (found) printf "%s", value }
+    ' "$1"
+}
 resolve() { # resolve <text> -> text; non-zero when a reference has no recorded output
     ruby -e '
         dir, text = ARGV[0], ARGV[1]
@@ -132,14 +157,15 @@ resolve() { # resolve <text> -> text; non-zero when a reference has no recorded 
         }
     ' "$work/outputs" "$1"
 }
-# The two actions this tree cannot run for itself. A checkout is the tree being
-# here, which is what a later step gets to read; a cache is its key, resolved and
-# printed rather than restored. Anything else is still a skip, and says so: a
+# The three actions this tree cannot run for itself. A checkout is the tree
+# being here, which is what a later step gets to read; a cache is its key,
+# resolved and printed rather than restored; an upload is its name and paths,
+# recorded and copied nowhere. Anything else is still a skip, and says so: a
 # stub claiming success for an action it does not model would be the false green
 # this walk exists to avoid. Both counts are the caller's, so a stub never
 # passes for a step.
 stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 failed
-    local label="$1" action="${2%@*}" key resolved
+    local label="$1" action="${2%@*}" key resolved name paths
     case "$action" in
         actions/checkout)
             [ -d "$root/.github/workflows" ] || {
@@ -148,7 +174,7 @@ stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 fail
             }
             printf 'stub  %s  (actions/checkout: the tree is already here)\n' "$label" ;;
         actions/cache)
-            key="$(sed -n 's/^key=//p' "$3")"
+            key="$(with_value "$3" key)"
             [ -n "${key// /}" ] || {
                 printf 'FAIL  %s  the cache step names no key\n' "$label"
                 return 1
@@ -161,6 +187,23 @@ stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 fail
                 return 1
             }
             printf 'stub  %s  (actions/cache: key %s)\n' "$label" "$resolved" ;;
+        actions/upload-artifact)
+            # A no-op: nothing is copied. The name a download step would ask
+            # for, and the paths it would find, are recorded in the walk's own
+            # `artifacts` table, so the list is there to read instead of the
+            # step being passed over. A step naming no path has nothing to
+            # upload, which `if-no-files-found: error` makes a failed run.
+            name="$(with_value "$3" name)"
+            paths="$(with_value "$3" path | tr '\n' ' ')"
+            paths="${paths%"${paths##*[! ]}"}"
+            [ -n "$paths" ] || {
+                printf 'FAIL  %s  the upload names no path\n' "$label"
+                return 1
+            }
+            printf '%s\t%s\n' "${name:-artifact}" "$paths" \
+                >> "$work/artifacts"
+            printf 'stub  %s  (actions/upload-artifact: %s <- %s)\n' \
+                "$label" "${name:-artifact}" "$paths" ;;
         *) printf 'skip  %s  (uses: %s — no stub for that action)\n' "$label" "$2"
            return 0 ;;
     esac
