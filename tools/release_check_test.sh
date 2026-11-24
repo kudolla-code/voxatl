@@ -9,7 +9,10 @@
 # workflow rather than in either builder. This suite covers that seam from both
 # ends: the step body is read out of release-check.yml and run against fabricated
 # image and bundle records, and the two artifacts it downloads are checked to be
-# the ones the producing workflows upload.
+# the ones the producing workflows upload. A bundle has two records — the guard's
+# <bundle>.validated.txt and, when the AAX run signed the bundle, the signer's
+# <bundle>.signed.txt — and the suite holds the step to comparing the signer's
+the moment both are in the directory it downloads.
 #
 # It needs ruby for the YAML and nothing else: no run, no artifact, no network.
 set -u
@@ -78,9 +81,15 @@ if printf '%s\n' "$aax_paths" | grep -qF 'VoxAtl.aaxplugin.validated.txt'; then
 else
     fail "aax.yml's aax-record artifact no longer carries VoxAtl.aaxplugin.validated.txt"
 fi
+if printf '%s\n' "$aax_paths" | grep -qF 'VoxAtl.aaxplugin.signed.txt'; then
+    ok "the AAX run uploads the signer's record beside the guard's"
+else
+    fail "aax.yml's aax-record artifact no longer carries VoxAtl.aaxplugin.signed.txt, so a release would compare the guard's record and never the signature's"
+fi
 # The step names the two paths it downloads to; a rename there and a producer
 # above would still each be green, and the step would read an empty directory.
-for under in image/dist/stage/CHECKS.txt aax/VoxAtl.aaxplugin.validated.txt; do
+for under in image/dist/stage/CHECKS.txt aax/VoxAtl.aaxplugin.validated.txt \
+             aax/VoxAtl.aaxplugin.signed.txt; do
     if grep -qF -- "$under" "$body"; then
         ok "the comparison reads $under"
     else
@@ -128,6 +137,26 @@ run_step "a bundle built from a changed tree" 1 "not from a clean checkout"
 # from, which is the failure mode a download directory can produce.
 rm "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 run_step "no bundle record at all" 1 "is not there"
+
+# A run that signed uploads both records, and the signer's is the one compared:
+# a release points at the signature, so a pair that agrees on the guard's record
+# and disagrees on the signer's is not one source.
+printf 'commit          %s\nchanges         %s\n' "$commit" "$clean" \
+    > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
+printf 'sha256          21b8\ncommit          %s\nchanges         %s\n' \
+    "$commit" "$clean" > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+run_step "a signed bundle from the image's commit" 0 \
+    "comparing VoxAtl.aaxplugin.signed.txt"
+if grep -qF "same source  $commit" "$work/out"; then
+    ok "and the pair passes on the signed record"
+else
+    fail "and the pair passes on the signed record (got: $(tail -1 "$work/out"))"
+fi
+
+printf 'commit          91a0bb3c55de\nchanges         %s\n' "$clean" \
+    > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+run_step "a signed bundle from another commit, beside a guard record that agrees" 1 \
+    "the image names $commit and the bundle 91a0bb3c55de"
 
 summary
 [ "$failures" -eq 0 ]

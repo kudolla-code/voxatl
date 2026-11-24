@@ -198,14 +198,47 @@ jobs:
           fi
           exit 1
 
-      # The record, not the bundle: it is the claim a release compares an image
-      # against, it is a few hundred bytes, and this job does not sign for release.
-      # `release-check.yml` downloads it from here.
-      - name: the record a release compares an image against
+      # Signing is the one thing here no runner does by itself: PACE's wraptool,
+      # the iLok account that owns the wrap configuration, that account's
+      # password, the configuration's GUID and the Developer ID are credentials,
+      # and tools/sign-aax.sh refuses with its own message without each of them.
+      # `vars.PACE_SIGNING` is the switch that says this repository is set up to
+      # supply them — a step's `if` cannot read a secret — and the four secrets
+      # sit on this step rather than the job so no other step's environment
+      # carries one. Unset, as it is for a pull request and for a repository
+      # without the account, this job builds and checks a bundle and uploads the
+      # guard's record; set, it also signs what it built, and the signer's record
+      # is what a release compares, because a release ships a PACE-signed
+      # bundle. tools/sign-aax.sh still signs only a bundle the guard read, by
+      # the hash in the record beside it.
+      - name: sign the bundle a release would ship
+        if: vars.PACE_SIGNING == 'true'
+        env:
+          PACE_ACCOUNT: ${{ secrets.PACE_ACCOUNT }}
+          PACE_PASSWORD: ${{ secrets.PACE_PASSWORD }}
+          PACE_WCGUID: ${{ secrets.PACE_WCGUID }}
+          PACE_SIGNID: ${{ secrets.PACE_SIGNID }}
+        run: |
+          set -euo pipefail
+          bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
+          bash tools/sign-aax.sh "$bundle"
+
+      # The records, not the bundle: they are the claim a release compares an
+      # image against, they are a few hundred bytes, and this job does not ship
+      # the bundle. `release-check.yml` downloads them from here. Both are listed
+      # because a bundle has two records and a release has the second: the guard
+      # writes `.validated.txt` for every build, and `tools/sign-aax.sh` writes
+      # `.signed.txt` beside the bundle it signed — the signature is part of the
+      # bundle, so that record names a different hash. A run that did not sign
+      # uploads the guard's alone, which is why the pair is required rather than
+      # each file.
+      - name: the records a release compares an image against
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: aax-record
-          path: native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin.validated.txt
+          path: |
+            native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin.validated.txt
+            native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin.signed.txt
           if-no-files-found: error
 
       # The verdict above says the guard passed; this says it left the hash it

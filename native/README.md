@@ -196,7 +196,13 @@ the release gate — the same validator without the flag — about that same
 bundle and requires it to refuse the ad-hoc signature by name, so the two
 gates are compared on every run rather than assumed to differ: the build gate
 proves the shape of what was linked, and a bundle still ad-hoc when somebody
-calls it a release fails the strict one.
+calls it a release fails the strict one. It signs that bundle when the
+repository says it can — `vars.PACE_SIGNING`, with PACE's four secrets on the
+step that runs `tools/sign-aax.sh` — and uploads the records a release compares
+as `aax-record`: the guard's `<bundle>.validated.txt`, and the signer's
+`<bundle>.signed.txt` when the run signed. A run without them, which is every
+pull request, uploads the guard's record alone; the release check says which of
+the two it compared rather than letting the weaker one pass as the signature's.
 
 Each bundle carries an x86_64 and an arm64 slice and reports macOS 12.0 as its
 minimum. Both are decided before `project()` in `CMakeLists.txt` — the deployment
@@ -1346,10 +1352,15 @@ exists", or a summary
   unignored file at link time is the one way to make it say otherwise.
   The cross-artefact form runs where both are in hand, which is
   `.github/workflows/release-check.yml`: it takes the ids of a headless proof
-  run and an AAX run, downloads the image's `CHECKS.txt` and the bundle's guard
-  record, and runs the comparison on a dispatch — the step a release waits on.
-  A record path may be passed instead of the bundle it sits beside, since that
-  text file is what a run uploads.
+  run and an AAX run, downloads the image's `CHECKS.txt` and the bundle's record
+  — the signer's `.signed.txt` when that run signed the bundle, the guard's
+  `.validated.txt` otherwise — and runs the comparison on a dispatch, the step a
+  release waits on. The signed record is the one a release points at, since the
+  signature is part of the bundle it names, and the aax run uploads it beside the
+  guard's only when `vars.PACE_SIGNING` is set and PACE's four secrets are
+  supplied; the step prints which of the two it compared. A record path may be
+  passed instead of the bundle it sits beside, since that text file is what a run
+  uploads.
 - `tools/release_check_test.sh`: the release check's own seam. Every other suite
   tests one artefact's record; this one tests the step that holds the two
   together, because nothing else in the tree has both. It reads the comparison
@@ -1360,10 +1371,12 @@ exists", or a summary
   refused, and a missing record is refused rather than
   read as agreement. It also checks the two halves the step depends on — the
   proof's `voxatl-dmg` artifact still carrying `dist/stage/CHECKS.txt`, and
-  `aax.yml` still uploading `aax-record` with the validation record — since a
-  rename there would leave the step reading an empty directory while every
-  producer stayed green. Ruby for the YAML, no run and no artifact;
-  `.github/workflows/gate-wiring.yml` runs it.
+  `aax.yml` still uploading `aax-record` with both of a bundle's records, the
+  guard's and the signer's — since a rename there would leave the step reading an
+  empty directory while every producer stayed green. One case gives the directory
+  a guard record that agrees with the image and a signed record that does not, so
+  the step is held to comparing the signed one whenever it is there. Ruby for the
+  YAML, no run and no artifact; `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on
