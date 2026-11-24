@@ -1350,10 +1350,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   non-zero verdict ends the run, are still only exercised by a packaging run.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
   the command's own status when it finished and `143` when it had to be stopped —
-  is what the run now puts its four `host_test` launches and the Intel pair's own
-  auval through, so a wedged load or a cold list stops within
-  `VOXATL_HOST_CEILING` (600s) or `VOXATL_AUVAL_CEILING` instead of spending the
-  job's timeout.
+  is what the run puts its four `host_test` launches, the Intel pair's own auval
+  and the `arch -x86_64 /usr/bin/true` probe through, so a wedged load, a cold
+  list or a Rosetta dialog nobody is there to answer stops within
+  `VOXATL_HOST_CEILING` (600s), `VOXATL_AUVAL_CEILING` or 30s rather than spending
+  the job's timeout. The Intel installer run is asked to skip its own scan, as an
+  `--install-here` run is: its native auval cannot answer for an Intel copy on
+  Apple Silicon, and the run scans that AU with `arch -x86_64` immediately after.
 - `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
   `CFBundleIconFile` names the icon, the `.icns` is in `Contents/Resources`, and
   it is the drawing in `dist/icon`, byte for byte. Without an argument it uses

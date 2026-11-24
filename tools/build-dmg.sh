@@ -1333,6 +1333,24 @@ fi
 # leave that Intel AU installed in place of the shipped one, with nothing left to
 # put it back. So the restore is armed before dist/legacy goes on and is run from
 # the exit trap at the top of this script, which INT and TERM also exit through.
+# Whether this Mac can execute the Intel build at all, which is a question macOS
+# may answer with a Rosetta dialog and then wait on: bounded, so a run with nobody
+# at the keyboard records a skip here rather than stopping on a prompt, and the
+# reason it gives is the one that happened.
+intel_probe=""
+intel_runs() {
+    local rc=0
+    run_within_ceiling 30 "$workdir/intel-probe.log" arch -x86_64 /usr/bin/true || rc=$?
+    if [ "$rc" -eq 2 ]; then
+        intel_probe="did not answer whether it can run the Intel build in 30s (arch -x86_64 /usr/bin/true, which waits on a Rosetta prompt)"
+        return 1
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        intel_probe="cannot execute the x86_64 build and has no Rosetta"
+        return 1
+    fi
+    return 0
+}
+
 step "loading the Intel 10.11 build before it rides in the image"
 legacy_au=dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl
 legacy_vst=dist/legacy/VoxAtl.vst3
@@ -1345,10 +1363,10 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         rm -rf dist/stage/Plug-Ins-10.11
         say "this run cannot load an installed Audio Unit, so Plug-Ins-10.11 is not staged"
         skip_note "10.11 build" "this run could not load an installed Audio Unit"
-    elif ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+    elif ! intel_runs; then
         rm -rf dist/stage/Plug-Ins-10.11
-        say "this $(uname -m) Mac cannot execute the Intel build and has no Rosetta: Plug-Ins-10.11 is not staged"
-        skip_note "10.11 build" "$(uname -m) cannot execute the x86_64 build"
+        say "this $(uname -m) Mac $intel_probe: Plug-Ins-10.11 is not staged"
+        skip_note "10.11 build" "$intel_probe"
     else
         legacy_installer="dist/stage/Install Plug-Ins.command"
         # armed before the Intel build goes on: from here until the restore below,
@@ -1356,8 +1374,13 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         legacy_swap_arm "$legacy_installer" dist/plugins
         legacy_status=0
         legacy_why=""
-        "$legacy_installer" dist/legacy </dev/null >/tmp/voxatl-legacy-install.log 2>&1 \
-            || legacy_status=$?
+        # One scan, as on an --install-here run: the installer's own is a native
+        # one, and the copy it has just installed is Intel, so on Apple Silicon it
+        # would spend its ceiling answering about the wrong architecture before the
+        # scan below asks in the only way that can be answered. The registrar
+        # restart that scan needs still happens.
+        VOXATL_SKIP_AUVAL=1 "$legacy_installer" dist/legacy </dev/null \
+            >/tmp/voxatl-legacy-install.log 2>&1 || legacy_status=$?
         if [ "$legacy_status" -eq 0 ]; then
             # Bounded like the run's own auval, and for the same reason: this is a
             # scan of an Audio Unit too, of the Intel copy the installer has just

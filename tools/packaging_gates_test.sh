@@ -828,13 +828,15 @@ want "FAIL  the image's auval-ceiling.sh hashes to $tampered_ceiling_hash; the r
 name=build-dmg-auval-left-to-step
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
-skip_call='VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins'
-if grep -Fq -- "$skip_call" tools/build-dmg.sh; then
-    printf '  ok    the run asks the installer to leave auval alone\n'
-else
-    printf 'FAIL  %s: build-dmg.sh does not carry: %s\n' "$name" "$skip_call"
-    problems=$((problems + 1))
-fi
+for skip_call in 'VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins' \
+                 'VOXATL_SKIP_AUVAL=1 "$legacy_installer" dist/legacy'; do
+    if grep -Fq -- "$skip_call" tools/build-dmg.sh; then
+        printf '  ok    the run asks the installer to leave auval alone: %s\n' "$skip_call"
+    else
+        printf 'FAIL  %s: build-dmg.sh does not carry: %s\n' "$name" "$skip_call"
+        problems=$((problems + 1))
+    fi
+done
 
 # 33. every launch in the run waits under a ceiling. The auval and host_test calls
 #     sit inside a build this test cannot run, and each is a place a cold list or a
@@ -861,6 +863,13 @@ if grep -Fq 'host_ceiling="${VOXATL_HOST_CEILING:-600}"' tools/build-dmg.sh \
     printf '  ok    every host_test launch goes through the poll, under its own ceiling\n'
 else
     printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
+    problems=$((problems + 1))
+fi
+if grep -Fq 'run_within_ceiling 30 "$workdir/intel-probe.log" arch -x86_64 /usr/bin/true' tools/build-dmg.sh \
+    && ! grep -Fq 'elif ! arch -x86_64 /usr/bin/true' tools/build-dmg.sh; then
+    printf '  ok    the Rosetta probe waits at most 30s, and a prompt is a skip not a stall\n'
+else
+    printf 'FAIL  %s: the Intel-execution probe is not bounded\n' "$name"
     problems=$((problems + 1))
 fi
 
