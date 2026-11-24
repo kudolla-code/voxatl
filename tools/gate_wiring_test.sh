@@ -277,6 +277,9 @@ if [ "$kinds" = "paths all none" ]; then
 else
     fail "the trigger lookup read '$kinds' for paths, all and none"
 fi
+# The literal below is the negative control, not a usage: it is the string a
+# workflow must not carry, so a grep for `@v4` in this tree finds this line and no
+# action that rides a tag.
 if ! pinned "actions/checkout@v4" \
    && pinned "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"; then
     ok "a tag is not taken for a commit, and a commit is not taken for a tag"
