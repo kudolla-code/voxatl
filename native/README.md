@@ -1413,7 +1413,9 @@ exists", or a summary
   It reads the image's `CHECKS.txt` and `<bundle>.validated.txt` (or
   `.signed.txt`), and its `--commit <12 hex>` `<bundle>` form holds one artefact
   to the checkout that built it — which is how `aax.yml` refuses a bundle built
-  from another commit. Everything the AAX job's build writes — `dist/`, the JUCE
+  from another commit. A record naming a full hash is read too and compared by
+  its first twelve, so the width a writer chose is not a difference between two
+  records; any other length is refused as the shape it is. Everything the AAX job's build writes — `dist/`, the JUCE
   clone, `native/build-aax` and the record beside the bundle — is ignored, so a
   clean checkout's record keeps saying the tree matched its commit; a stray
   unignored file at link time is the one way to make it say otherwise.

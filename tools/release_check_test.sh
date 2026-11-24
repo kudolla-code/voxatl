@@ -9,10 +9,10 @@
 # It fires on a dispatch and when either producer finishes, and this suite covers
 # that seam from both ends: the step body is read out of release-check.yml and run
 # against fabricated image and bundle records, and the two artifacts it downloads
-# are checked to be the ones the producing workflows upload. A bundle has two records — the guard's
-# <bundle>.validated.txt and, when the AAX run signed the bundle, the signer's
-# <bundle>.signed.txt — and the suite holds the step to comparing the signer's
-the moment both are in the directory it downloads.
+# are checked to be the ones the producing workflows upload. A bundle has two
+# records — the guard's <bundle>.validated.txt and, when the AAX run signed the
+# bundle, the signer's <bundle>.signed.txt — and the suite holds the step to
+# comparing the signer's the moment both are in the directory it downloads.
 #
 # The runs are found from one commit, not taken as two ids, so the step that asks
 # GitHub is run here too: against a stub gh, which checks the question it asks
@@ -288,7 +288,7 @@ mkdir -p "$tree/image/dist/stage" "$tree/aax"
 ln -s "$root/tools" "$tree/tools"
 commit=4d2b1c9e77a0
 printf 'commit          %s\n' "$commit" > "$tree/image/dist/stage/CHECKS.txt"
-printf 'commit          %s\ntree_hash       77c0de91\n' "$commit" \
+printf 'commit          %s\nchecks          117, no failures\n' "$commit" \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 
 run_step() { # run_step <label> <exit it must take> <words its output must carry>
@@ -303,7 +303,7 @@ run_step() { # run_step <label> <exit it must take> <words its output must carry
 run_step "two records from one commit" 0 "same source  $commit"
 
 # The seam itself: each record is well formed, and they describe two builds.
-printf 'commit          91a0bb3c55de\ntree_hash       77c0de91\n' \
+printf 'commit          91a0bb3c55de\nchecks          117, no failures\n' \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 run_step "a bundle from another commit" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"

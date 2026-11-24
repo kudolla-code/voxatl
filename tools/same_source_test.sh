@@ -100,6 +100,26 @@ run --commit 0123456789abfedcba987654 "$work/same/VoxAtl.aaxplugin"
 [ "$code" -eq 0 ] && ok "a full hex commit is compared by its first twelve" \
     || fail "a full hex commit is compared by its first twelve (exit $code: $out)"
 
+# A record may name a full hash as well, and then the pair has to agree about
+# the commit rather than about the width it was written in.
+record "$work/full-image.txt" 0123456789abfedcba9876543210fedcba987654
+run "$work/full-image.txt" "$work/same/VoxAtl.aaxplugin"
+[ "$code" -eq 0 ] && ok "a full hash in one record pairs with a short one in the other" \
+    || fail "a full hash in one record pairs with a short one in the other (exit $code: $out)"
+case "$out" in
+    "same source  0123456789ab") ok "and it names the commit, not the width" ;;
+    *) fail "and it names the commit, not the width (got: $out)" ;;
+esac
+
+# Hex of any other length is not a commit this tree writes, and is refused as the
+# shape it is rather than compared.
+record "$work/odd-image.txt" 0123456789abc
+run "$work/odd-image.txt" "$work/same/VoxAtl.aaxplugin"
+[ "$code" -eq 1 ] && ok "a thirteen-character hash is not a commit, and is refused" \
+    || fail "a thirteen-character hash is not a commit, and is refused (got $code)"
+says "the image was built from 0123456789abc, not from a clean checkout" \
+    "and the record is refused for its shape, not its commit"
+
 # A release check downloads the record, not the bundle it was written beside.
 run "$work/same-image.txt" "$work/same/VoxAtl.aaxplugin.validated.txt"
 [ "$code" -eq 0 ] && ok "a record path is read as the bundle's record" \

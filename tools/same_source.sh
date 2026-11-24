@@ -22,9 +22,11 @@
 # mount, and <bundle>.validated.txt beside the bundle (written by
 # tools/aax_validate.py --record; tools/sign-aax.sh carries that line into
 # <bundle>.signed.txt). Both are written from tools/tree_hash.sh's source_state,
-# which leaves the commit bare only when the tree matched it — so "this record can
-# be compared" is the shape of one value rather than a second line that could
-# disagree with it.
+# which leaves the commit bare only when the tree matched it — so "this record
+# can be compared" is the shape of one value rather than a second line that
+# could disagree with it. A commit may be written as the twelve characters that
+# function writes or as a full hash; it is compared by its first twelve either
+# way.
 set -u
 
 usage() {
@@ -34,7 +36,6 @@ usage() {
 }
 refuse() { printf 'same_source: %s\n' "$1" >&2; exit 1; }
 field() { sed -n "s/^$2[[:space:]]*//p" "$1" | head -1; }
-bare() { printf '%s\n' "$1" | grep -qxE '[0-9a-f]{12}'; }
 
 [ "$#" -ge 2 ] || usage
 want=""
@@ -58,11 +59,24 @@ fi
 
 [ -f "$bundle_record" ] \
     || refuse "$bundle_record is not there: nothing says which sources the bundle was built from"
-bundle_commit="$(field "$bundle_record" commit)"
-[ -n "$bundle_commit" ] \
-    || refuse "$bundle_record names no commit: it predates the source state these records write, so nothing ties the bundle to a checkout"
-bare "$bundle_commit" \
-    || refuse "the bundle was built from $bundle_commit, not from a clean checkout, so no commit describes it"
+
+# One rule for both records, so the two cannot come to refuse different shapes: a
+# clean commit is hex and nothing else. Twelve characters is what source_state
+# writes; forty is a full hash another writer may carry, compared by the same
+# first twelve, so the widths cannot disagree about the commit they name. Anything
+# else — the ", with changes since that commit" suffix included — is a tree no
+# commit describes, and a record with no commit line predates the source state.
+clean_commit() { # clean_commit <record> <what: image|bundle> -> its first twelve
+    local value
+    value="$(field "$1" commit)"
+    [ -n "$value" ] \
+        || refuse "$1 names no commit: it predates the source state these records write, so nothing ties the $2 to a checkout"
+    printf '%s\n' "$value" | grep -qxE '[0-9a-f]{12}([0-9a-f]{28})?' \
+        || refuse "the $2 was built from $value, not from a clean checkout, so no commit describes it"
+    printf '%s\n' "${value:0:12}"
+}
+
+bundle_commit="$(clean_commit "$bundle_record" bundle)" || exit 1
 
 if [ -n "$want" ]; then
     [ "$bundle_commit" = "$want" ] \
@@ -72,11 +86,7 @@ if [ -n "$want" ]; then
 fi
 
 [ -f "$first" ] || refuse "$first is not there: no image record to compare"
-image_commit="$(field "$first" commit)"
-[ -n "$image_commit" ] \
-    || refuse "$first names no commit: it is not a record this tree wrote, or it predates the source state"
-bare "$image_commit" \
-    || refuse "the image was built from $image_commit, not from a clean checkout, so no commit describes it"
+image_commit="$(clean_commit "$first" image)" || exit 1
 
 [ "$image_commit" = "$bundle_commit" ] \
     || refuse "the image names $image_commit and the bundle $bundle_commit: they were not built from one checkout"
