@@ -176,11 +176,27 @@ jobs:
         run: |
           set -euo pipefail
           bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
-          if ! bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle"; then
-            echo "::error::the record does not name this clean checkout; what git sees now:"
-            git status --porcelain
-            exit 1
+          head="$(git rev-parse --short=12 HEAD)"
+          if bash tools/same_source.sh --commit "$head" "$bundle"; then
+            exit 0
           fi
+          # Two refusals, and each is fixed in a different place. A commit line
+          # carrying this hash and a suffix was written while the tree had
+          # changed: on a pull request that is this build writing files git does
+          # not ignore, not a commit anybody got wrong, so the entries are named
+          # and the missing rule with them — reading a hash that is in fact the
+          # right one is the surprise this step would otherwise spring. Every
+          # other refusal is the record naming another checkout or carrying no
+          # source state, and same_source's own line above says which.
+          if grep -qE "^commit[[:space:]]+$head," "$bundle.validated.txt" 2>/dev/null; then
+            echo "::error::the tree had changed when this bundle was linked, so its record cannot name a commit: $head is this checkout with the diff below on top of it"
+            git status --porcelain
+            echo "::error::give what this run wrote a .gitignore rule, or stop the build writing it; a looser check would let a bundle no commit describes ship"
+          else
+            echo "::error::the record does not tie this bundle to $head: another checkout wrote it, or it carries no source state"
+            git status --porcelain
+          fi
+          exit 1
 
       # The record, not the bundle: it is the claim a release compares an image
       # against, it is a few hundred bytes, and this job does not sign for release.
