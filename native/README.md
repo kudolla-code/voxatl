@@ -1187,7 +1187,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   names no paths wakes on every pull request and counts as reaching all of them;
   a block that uses `paths-ignore:` or `branches:` is refused instead of read
   that way, since it excludes a set rather than naming one and would be credited
-  with a reach no run gives it. A suite run only by jobs with no `pull_request`
+  with a reach no run gives it; so is a `types:` list that drops `opened`,
+  `synchronize` or `reopened` — `[closed]` alone among them — because a change
+  can reach the base branch without the job ever having run on it. Extra events
+  in the list are fine: another activity cannot make a push go unchecked. A suite run only by jobs with no `pull_request`
   trigger, as on a tag or dispatch, is failed outright, since no commit ever
   reaches it. A paths entry
   whose file is gone fails too, so a rename cannot leave a path that wakes

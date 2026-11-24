@@ -81,7 +81,11 @@ fi
 # and `branches:` says which base branch the run fires for: read as "no paths",
 # either would credit the job with a reach no run gives it, so both are reported
 # as unmodelled and a workflow carrying one is refused by the check below rather
-# than asked the reach question.
+# than asked the reach question. `types:` is modelled where it keeps the events a
+# push fires — `opened`, `synchronize`, `reopened` — because a list without
+# `synchronize` never runs on a push to an open pull request, and `[closed]`
+# alone runs after the merge, which is the post-merge gate this test already
+# refuses for a job woken only by a push to main.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
 cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it will not parse
@@ -106,8 +110,14 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
         # them is the whole answer, so the first line carries them out.
         foreign = pr.is_a?(Hash) ? pr.keys.map(&:to_s) &
             ["paths-ignore", "branches", "branches-ignore"] : []
+        # `types:` is read only for the events a push needs: with any of the
+        # three gone, a change can reach the base branch without this job ever
+        # having run on it, and the activity the list names instead is not one.
+        types = pr.is_a?(Hash) ? Array(pr["types"]).map(&:to_s) : []
+        dropped = types.empty? ? [] : ["opened", "synchronize", "reopened"] - types
+        foreign += ["types without #{dropped.join(", ")}"] unless dropped.empty?
         meta = [if pr.nil? then "none"
-                elsif foreign.any? then "unmodelled:#{foreign.join(",")}"
+                elsif foreign.any? then "unmodelled:#{foreign.join("; ")}"
                 elsif entries.empty? then "all"
                 else "paths" end] + entries
         jobs = w["jobs"]
@@ -399,9 +409,9 @@ for wf in "$root"/.github/workflows/*.yml; do
     esac
 done
 if [ -n "$foreign" ]; then
-    fail "a pull_request trigger this test cannot model:$foreign read as waking on every pull request, which credits a reach the run does not have — read the key in cache() or drop it"
+    fail "a pull_request trigger this test cannot model:$foreign read as waking on every pull request, which credits a reach the run does not have; change the trigger to what the run needs, or teach cache() the key"
 else
-    ok "no pull_request block uses paths-ignore, branches or branches-ignore"
+    ok "no pull_request trigger uses a key this test cannot model, and no types list drops an event a push fires"
 fi
 
 # A path names a file that has to exist. Globs are skipped — `tools/**` cannot be
@@ -627,6 +637,19 @@ unmodelled:branches-ignore" ]; then
     ok "paths-ignore, branches and branches-ignore are named, not read as no paths"
 else
     fail "a trigger this test cannot model read as '$unmodelled': it would credit a reach the run does not have"
+fi
+# `types:` is read for the events a push fires. A list that drops one leaves a
+# change that can reach the base branch with no run on it, and `[closed]` alone
+# is a gate after the merge; all three are the default set and are modelled.
+printf 'on:\n  pull_request:\n    types: [closed]\n' > "$tmp/closed.yml"
+printf 'on:\n  pull_request:\n    types: [opened, synchronize]\n' > "$tmp/noreopen.yml"
+printf 'on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n' > "$tmp/trio.yml"
+cache "$tmp/closed.yml"; cache "$tmp/noreopen.yml"; cache "$tmp/trio.yml"
+shapes="$(trigger_of "$tmp/closed.yml") | $(trigger_of "$tmp/noreopen.yml") | $(trigger_of "$tmp/trio.yml")"
+if [ "$shapes" = "unmodelled:types without opened, synchronize, reopened | unmodelled:types without reopened | all" ]; then
+    ok "a types list is read for the events a push fires, and the three together are no paths"
+else
+    fail "the types reader answered '$shapes': a shortened list would credit a reach the run does not have"
 fi
 # The literal below is the negative control, not a usage: it is the string a
 # workflow must not carry, so a grep for `@v4` in this tree finds this line and no
