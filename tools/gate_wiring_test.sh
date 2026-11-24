@@ -797,6 +797,67 @@ else
     fail "the pin check cannot tell a tag from a commit"
 fi
 
+# The comment beside a pin is a claim about what that commit contains, and the
+# map in .github/action-pins.txt is what makes the claim checkable with no
+# network. A hand edit that moves one and not the other leaves a comment that
+# lies while every check above still passes: the ref is 40 hex and still carries
+# a `# vN`.
+pins_in() { python3 "$root/tools/action_pins.py" --root "$1" 2>&1; }
+pins_out="$(pins_in "$root")"; pins_rc=$?
+if [ "$pins_rc" = 0 ]; then
+    ok "every pinned action is in .github/action-pins.txt at the release its comment names ($(printf '%s' "$pins_out" | tail -1))"
+else
+    fail "a pin and its comment disagree with .github/action-pins.txt: $(printf '%s' "$pins_out" | head -1)"
+fi
+
+# Held on fixtures, because every pin in this tree happens to agree. A major
+# version passes where the map has the full release — `# v4` for v4.2.3, which is
+# what every pin here says — and a comment naming another version does not.
+cache_pin="$(sed -n 's/^actions\/cache@\([0-9a-f]\{40\}\) \([^ ]*\)$/\1 \2/p' "$root/.github/action-pins.txt")"
+if [ -z "$cache_pin" ]; then
+    fail "nothing in this tree pins actions/cache: the fixtures below have no release to hold a comment to"
+else
+    sha="${cache_pin% *}"; release="${cache_pin#* }"; major="${release%%.*}"
+    fx="$tmp/pins"
+    for case in ok lie unmapped stale; do mkdir -p "$fx/$case/.github/workflows"; done
+    printf 'actions/cache@%s %s\n' "$sha" "$release" > "$fx/ok/.github/action-pins.txt"
+    printf 'actions/cache@%s %s\n' "$sha" "$release" > "$fx/lie/.github/action-pins.txt"
+    printf '# no pins yet\n' > "$fx/unmapped/.github/action-pins.txt"
+    printf 'jobs:\n  a:\n    steps:\n      - uses: actions/cache@%s  # %s\n' \
+        "$sha" "$major" > "$fx/ok/.github/workflows/one.yml"
+    printf 'jobs:\n  a:\n    steps:\n      - uses: actions/cache@%s  # v3\n' \
+        "$sha" > "$fx/lie/.github/workflows/one.yml"
+    printf 'jobs:\n  a:\n    steps:\n      - uses: actions/setup-node@%s  # v4\n' \
+        0123456789abcdef0123456789abcdef01234567 > "$fx/unmapped/.github/workflows/one.yml"
+    # A map that carries a pin no workflow uses: the other direction, so a
+    # removed pin cannot leave a line behind claiming something about the tree.
+    printf 'actions/cache@%s %s\nactions/setup-node@%s v4.0.0\n' \
+        "$sha" "$release" 0123456789abcdef0123456789abcdef01234567 \
+        > "$fx/stale/.github/action-pins.txt"
+    printf 'jobs:\n  a:\n    steps:\n      - uses: actions/cache@%s  # %s\n' \
+        "$sha" "$major" > "$fx/stale/.github/workflows/one.yml"
+    out_ok="$(pins_in "$fx/ok")"; rc_ok=$?
+    out_lie="$(pins_in "$fx/lie")"; rc_lie=$?
+    if [ "$rc_ok" = 0 ] && [ "$rc_lie" != 0 ] \
+       && printf '%s' "$out_lie" | grep -qF "the comment says v3 and the commit is $release"; then
+        ok "a major version passes where the map has the release, and a comment naming another version is refused"
+    else
+        fail "$release at $major gave exit $rc_ok and v3 gave exit $rc_lie: $(printf '%s' "$out_lie" | head -1)"
+    fi
+    out_gone="$(pins_in "$fx/unmapped")"; rc_gone=$?
+    if [ "$rc_gone" != 0 ] && printf '%s' "$out_gone" | grep -qF 'is pinned and not in'; then
+        ok "a pin the map does not carry is refused, not waved through on its format"
+    else
+        fail "a pin missing from the map gave exit $rc_gone: $(printf '%s' "$out_gone" | head -1)"
+    fi
+    out_stale="$(pins_in "$fx/stale")"; rc_stale=$?
+    if [ "$rc_stale" != 0 ] && printf '%s' "$out_stale" | grep -qF 'and no workflow uses it'; then
+        ok "a map entry no workflow uses is refused, so a removed pin cannot leave a line behind"
+    else
+        fail "a stale map entry gave exit $rc_stale: $(printf '%s' "$out_stale" | head -1)"
+    fi
+fi
+
 # The refusal, held on files meant to fail: one line per unreadable workflow,
 # naming it and why, where the tree used to answer with a report about every
 # suite the file it could not read runs. Three shapes, because they arrive

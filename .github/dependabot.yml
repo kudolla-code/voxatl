@@ -5,7 +5,9 @@
 # security fix arrives as a reviewable diff instead of the pin ageing quietly.
 # The comment is therefore part of the pin: tools/gate_wiring_test.sh fails a
 # `uses:` line without one, and fails if this file stops asking for the
-# github-actions ecosystem at the repository root.
+# github-actions ecosystem at the repository root. A bump also needs the map
+# refreshed in the same commit — `python3 tools/action_pins.py --refresh` — since
+# the comment is held to the release `.github/action-pins.txt` records.
 version: 2
 
 updates:

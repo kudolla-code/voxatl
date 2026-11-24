@@ -1214,9 +1214,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   only a suite's subjects are mandatory, so deleting an entry for a file read
   solely by a build script — `index.html`, `README.md` — passes. It holds both
   halves of what a workflow may be as well: `uses:` names a commit rather than a
-  tag, and every workflow opens with
+  tag, every workflow opens with
   `permissions: contents: read` and no scope that writes — a block granting
-  `issues: write` beside it is a write token whatever the first line says. A
+  `issues: write` beside it is a write token whatever the first line says — and
+  every pin's version comment is held to `.github/action-pins.txt`, so a SHA
+  moved without its release fails here rather than being approved as a claim. A
   workflow this test cannot read is refused once, by name and reason — the
   parser's own line, or the shape that is not a workflow: a list, a job that is
   not a mapping, a `steps` block that is not a list, each of which reads as no
@@ -1407,6 +1409,15 @@ anchored to their logs by `Tools/readme_counts.py`.
   the message. It also refuses a workflow that keys on the pin but extracts it
   itself, which is the state the three drifted into. No runner, no network, no
   JUCE checkout.
+- `tools/action_pins.py`: the pinned actions and the release each commit is. A
+  `uses:` names a commit and the comment beside it claims a version; dependabot
+  moves both, a hand edit can move one, and a `# v4` over a v3 commit is a claim
+  nobody checked. The map in `.github/action-pins.txt` is the answer and the
+  default mode checks it with no network — every pin present, the comment a
+  prefix of the recorded release (`# v4` for `v4.2.3`), and no entry left that
+  nothing uses. `--refresh` is the deliberate, networked half: it asks each
+  action's tags which release the pinned commit is and rewrites the map, so the
+  bump commit shows the version a reviewer is approving.
 - `tools/legacy_swap_test.sh`: the way back from the Intel build, when a
   packaging run is cancelled between installing `dist/legacy` and putting the
   shipped bundles back. It drives the real `tools/install-plugins.sh` in a

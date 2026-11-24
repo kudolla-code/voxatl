@@ -1,0 +1,20 @@
+# The commit each pinned action is, and the release that commit is.
+#
+# A `uses:` names a commit and the comment beside it says which release that
+# commit contains: `actions/cache@5a3ec84e... # v4`. Dependabot moves both at
+# once, but a hand edit can move one and leave the other, and then the comment
+# is a claim nobody checked. tools/action_pins.py holds every `uses:` line to
+# this file, offline, in tools/gate_wiring_test.sh.
+#
+# Refreshing it needs network and is deliberate: in the commit that moves a pin,
+# run
+#
+#     python3 tools/action_pins.py --refresh
+#
+# which asks each action's tags for the release at the pinned commit and
+# rewrites the lines below. The full release is kept rather than the major tag,
+# so a bump shows which version a reviewer is approving.
+
+actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 v4.2.3
+actions/checkout@11d5960a326750d5838078e36cf38b85af677262 v4.4.0
+actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 v4.6.2

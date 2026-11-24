@@ -25,6 +25,9 @@ on:
       # And to juce_pin_test.sh's: the commit three jobs cache JUCE under is the
       # one this file pins, so a bump has to wake the suite that holds them to it.
       - "native/bootstrap.sh"
+      # The pin map the action check reads: a comment moved without its commit
+      # has to wake the suite that compares the two.
+      - ".github/action-pins.txt"
   pull_request:
     paths:
       - ".github/workflows/**"
@@ -33,6 +36,7 @@ on:
       - "native/README.md"
       - "native/CMakeLists.txt"
       - "native/bootstrap.sh"
+      - ".github/action-pins.txt"
   workflow_dispatch:
 
 concurrency:
