@@ -109,13 +109,15 @@ paths_of() { # paths_of <workflow file> -> its pull_request path entries
 }
 
 # What a suite is about is the files a change would land in: the suite itself,
-# and every script it names under tools/. A suite that reads a script says so,
-# which is why the text is enough — and a sibling test it names is not a subject,
-# or every suite would be about every other one. Names that are not in the tree
-# are prose, not paths.
+# every script it names under tools/, and any workflow it reads a step out of —
+# the three pin suites run the body of a step in the file they name. A suite
+# that reads one says so, which is why the text is enough — and a sibling test it
+# names is not a subject, or every suite would be about every other one. Names
+# that are not in the tree are prose, not paths.
 about_of() { # about_of <suite> -> one path per line
     { printf 'tools/%s\n' "$1"
       grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
+      grep -oE '\.github/workflows/[A-Za-z0-9_.-]+' "$root/tools/$1"
     } | sort -u | while IFS= read -r path; do
         case "$path" in *_test.sh) continue ;; esac
         [ -e "$root/$path" ] && printf '%s\n' "$path"

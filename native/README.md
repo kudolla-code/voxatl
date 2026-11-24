@@ -1102,9 +1102,10 @@ the tool takes the logs only:
   out of each job's `run:` text, so a `pull_request.paths` entry or a comment
   naming the file is not one. It then asks whether that job could ever fire on
   what the suite guards: a suite's subjects are the files it names under
-  `tools/`, read from its own text, and a workflow that lists paths has to
-  reach every one — the failure names the suite and the file. A job whose
-  `pull_request` names no paths wakes on every pull request and counts as
+  `tools/` or `.github/workflows/`, read from its own text, and a workflow that
+  lists paths has to reach every one — the failure names the suite and the
+  file. A job whose `pull_request` names no paths wakes on every pull request
+  and counts as
   reaching all of them. A paths entry whose file is gone fails too, so a rename
   cannot leave a path that wakes nothing. It holds both halves of what a
   workflow may be as well: `uses:` names a commit rather than a tag, and every

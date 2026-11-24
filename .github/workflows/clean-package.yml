@@ -29,6 +29,10 @@ on:
     branches: [main]
   pull_request:
     paths:
+      # Its own file, not the directory: two of the gates run a step body read out
+      # of this workflow, so an edit here has to run them, and nothing else in
+      # .github/workflows does.
+      - ".github/workflows/clean-package.yml"
       - "packaging/**"
       - "native/**"
       - "tools/**"
