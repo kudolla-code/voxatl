@@ -1318,6 +1318,18 @@ anchored to their logs by `Tools/readme_counts.py`.
   pair and says it will not load there. The version is a `sw_vers` on `PATH` and
   the signature a stub, so nothing about the machine running it decides the
   answer.
+- `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
+  The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
+  the run ends with — because reaching that branch inside `tools/build-dmg.sh`
+  means CMake, JUCE and a bundle first; the ceiling it waits on is
+  `tools/auval-ceiling.sh`, the file the image's installer reads too. A stub
+  `auval` on `PATH` and a one-second `VOXATL_AUVAL_CEILING` give the three
+  answers: it validates, it refuses and prints its last lines, and the first
+  scan after the registrar restart is still running at the ceiling — which has to
+  stop it in a second or two rather than after the scan, leave nothing of the
+  process it started, and name the command it was waiting on. What it cannot
+  reach is the run around the step: that `build-dmg.sh` calls it, and that a
+  non-zero verdict ends the run, are still only exercised by a packaging run.
 - `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
   `CFBundleIconFile` names the icon, the `.icns` is in `Contents/Resources`, and
   it is the drawing in `dist/icon`, byte for byte. Without an argument it uses

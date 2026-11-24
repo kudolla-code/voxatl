@@ -212,10 +212,13 @@ record_file="$workdir/record"
 # the hashing rule is part of what produced the record, so it is named like any
 # other script this run used and can be checked back by tools/verify-image.sh
 printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
-# the ceiling the auval step below waits on: the same file the image's installer
-# reads, so one implementation bounds both
+# the ceiling the auval step below waits on, and the step itself: the ceiling is the
+# same file the image's installer reads, so one implementation bounds both, and the
+# verdict, its diagnosis and the sentence the run dies with are the step's own so
+# tools/auval_step_test.sh can drive them with a stub auval and no build
 . "$root/tools/auval-ceiling.sh"
-printf '%s\n' tools/auval-ceiling.sh >> "$tools_ran"
+. "$root/tools/auval-step.sh"
+printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
 legacy_swap_traps 'rm -rf "$workdir"'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
@@ -856,22 +859,12 @@ step "checking the plug-ins were built from the editor sources in this tree"
         # the run asks whether macOS can load the AU: a scan that never answers is
         # a check that did not run, and with --install-here the skip budget fails
         # the run over one anyway. Saying so in seconds beats holding the run.
-        auval_log="$workdir/auval.log"
         auval_rc=0
-        auval_within_ceiling "$auval_log" -v aufx Vx01 VxAt || auval_rc=$?
+        auval_step "$workdir/auval.log" || auval_rc=$?
         if [ "$auval_rc" -eq 0 ]; then
-            say "auval: AU VALIDATION SUCCEEDED"
             note "auval           AU VALIDATION SUCCEEDED"
-        elif [ "$auval_rc" -eq 2 ]; then
-            say "auval: still running after ${AUVAL_CEILING}s, so it was stopped:"
-            say "  auval -v aufx Vx01 VxAt"
-            say "  the installer restarts AudioComponentRegistrar, and the first scan"
-            say "  after that rebuilds this Mac's Audio Unit list; it can take minutes"
-            say "  once. VOXATL_AUVAL_CEILING raises the ceiling."
-            die "auval did not answer in ${AUVAL_CEILING}s, so whether macOS can load the Audio Unit is unchecked"
         else
-            tail -20 "$auval_log"
-            die "auval did not validate the Audio Unit"
+            die "$AUVAL_STEP_PROBLEM"
         fi
     else
         say "auval is not installed; skipped"

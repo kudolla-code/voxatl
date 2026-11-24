@@ -79,6 +79,13 @@ jobs:
       - name: the pin three jobs key on
         run: bash tools/juce_pin_test.sh
 
+      # The packaging run's auval step, which no other suite can reach: it drives
+      # tools/auval-step.sh with a stub auval on PATH and a one-second ceiling, so
+      # the refusal and the still-running-at-the-ceiling verdict are decided
+      # without CMake, a bundle or an Audio Unit.
+      - name: the packaging run's auval step
+        run: bash tools/auval_step_test.sh
+
   # Every suite above is bash, and the thing most of them run is the shell the
   # macOS jobs really have: 3.2, where a construct from 4.x — `mapfile`, `${x,,}`,
   # `declare -A` — passes on the ubuntu copy and fails the step it was written
@@ -105,3 +112,6 @@ jobs:
 
       - name: the pin three jobs key on
         run: bash tools/juce_pin_test.sh
+
+      - name: the packaging run's auval step
+        run: bash tools/auval_step_test.sh
