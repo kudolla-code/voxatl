@@ -59,6 +59,14 @@ fi
 [ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
 [ "$(uname -s)" = "Darwin" ] || die "these are macOS plug-ins"
 
+# The AU check at the end waits on a ceiling, and that ceiling is one file — read
+# here and by tools/build-dmg.sh, so the image carries it at the root beside this
+# script. Ask for it here, before anything is said or copied: an install that
+# stopped after replacing the plug-ins would be a failure a person has to undo.
+[ -f "$HERE/auval-ceiling.sh" ] \
+    || die "auval-ceiling.sh is missing beside $SELF: the image carries it, and the check needs its ceiling"
+. "$HERE/auval-ceiling.sh"
+
 # A Mac on 10.11 through 11 cannot load the bundles in Plug-Ins: their floor is
 # 12.0, and the image carries the Intel pair beside them for those systems. Only
 # one set is copied, because both use the same two names in the same two folders.
@@ -77,14 +85,6 @@ if [ -n "$os_version" ] && [ "${os_version%%.*}" -lt 12 ] 2>/dev/null; then
         say "  until macOS 12"
     fi
 fi
-
-# The ceiling for the AU check at the end is one file, read here and by
-# tools/build-dmg.sh, so the image carries it at the root beside this script. Ask
-# for it before anything is copied: an install that then stopped would leave the
-# plug-ins replaced and the check it promised unrun.
-[ -f "$HERE/auval-ceiling.sh" ] \
-    || die "auval-ceiling.sh is missing beside $SELF: the image carries both files, and the check needs its ceiling"
-. "$HERE/auval-ceiling.sh"
 
 say ""
 say "VoxAtl — installing the plug-ins from:"

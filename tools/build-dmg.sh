@@ -859,9 +859,7 @@ step "checking the plug-ins were built from the editor sources in this tree"
         # the run asks whether macOS can load the AU: a scan that never answers is
         # a check that did not run, and with --install-here the skip budget fails
         # the run over one anyway. Saying so in seconds beats holding the run.
-        auval_rc=0
-        auval_step "$workdir/auval.log" || auval_rc=$?
-        if [ "$auval_rc" -eq 0 ]; then
+        if auval_step "$workdir/auval.log"; then
             note "auval           AU VALIDATION SUCCEEDED"
         else
             die "$AUVAL_STEP_PROBLEM"
