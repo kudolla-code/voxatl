@@ -900,9 +900,9 @@ anchored to their logs by `Tools/readme_counts.py`.
 - **The failure upload has no test.** `clean-package.yml`'s
   `clean-package-record` artifact parses as YAML and nothing more; no failed run
   has produced one.
-- **Ruby is assumed.** Six suites read the workflows with it —
-  `tools/gate_wiring_test.sh`, `verdict_pin_test.sh`, `guard_pin_test.sh`,
-  `release_check_test.sh`, `release_gate_test.sh` and `skip_pin_test.sh` — as
+- **Ruby is assumed.** Three suites read the workflows with it —
+  `tools/gate_wiring_test.sh`, `tools/step_bodies_test.sh` and
+  `tools/release_check_test.sh` — as
   does `tools/run_workflow.sh`, and each of them refuses with its own message
   when it is missing, so a job without ruby fails naming ruby rather than the
   workflows. No job's "tools the run needs" step installs or asserts it, and no
@@ -1351,59 +1351,25 @@ anchored to their logs by `Tools/readme_counts.py`.
   PACE's wraptool making a real signature: that still needs the iLok account the
   script documents. It runs in CI beside the proof's own test, which needs no
   more than this one does.
-- `tools/release_gate_test.sh`: the release-gate step in `.github/workflows/aax.yml`,
-  held to its own refusals. That step aims at the one situation it exists for —
-  the validator refusing the ad-hoc bundle this job built — so an exit test
-  loosened to "anything non-zero", or the message grep dropped, would keep CI
-  green: the real validator refuses correctly and the step's passing line is all a
-  run ever prints. The body is read out of the workflow rather than copied into
-  the test, and run against a stub validator that answers 0, 2 and a refusal that
-  does not name the ad-hoc signature; each has to fail the step in its own words,
-  while a refusal that does name it passes. The stub records what it was asked, so
-  the test also holds the step to running the validator with no flag and about the
-  bundle this job built. It builds nothing and signs nothing.
-- `tools/verdict_pin_test.sh`: the verdict step in
-  `.github/workflows/clean-package.yml`, held to its own refusals. That step
-  counts one passing `verify` summary in the packaging log, and three weakenings
-  would leave the job green with the claim unchecked: a regex that stops naming
-  the image, a count loosened until any pass does, and a pattern that reads a
-  failing line as a pass. Each is one case here and fails the suite on the
-  change that makes it, where the packaging run that would expose it takes an
-  hour. The body is read out of the workflow rather than copied into the test,
-  and the line it must accept is rendered from `tools/verify-image.sh`'s own
-  summary text, so the verifier's spelling and the step's reader are held
-  together. It needs ruby for the YAML, no image and no mount, so
-  `.github/workflows/gate-wiring.yml` runs it rather than the packaging job it
-  reads the body out of: the body is a file, not a build.
-- `tools/skip_pin_test.sh`: the verifier-summary pin in
-  `.github/workflows/headless-proof.yml`. That job runs on a Mac with a console,
-  so `tools/verify-image.sh` really does skip its AU half there and its summary
-  carries a `, N skipped` tail — which is why the clean-checkout pin's tail-free
-  rule cannot be used, and the two jobs do not share a step. This pin refuses
-  anything but one passing summary naming `dist/VoxAtl.dmg`, and allows a tail
-  only when the verifier's own `budget  N skipped, M explained by …` line
-  explains at least that many: without that, a check that stopped running would
-  ride out on a count nobody compared. The cases are an explained tail passing,
-  an over-explained one passing, a tail with no budget line and one
-  under-explained by it, another image, two summaries and a failing line.
-  Body read from the workflow, summary and tail rendered from
-  `tools/verify-image.sh`; `.github/workflows/gate-wiring.yml` runs it, since
-  that job already wakes on the file it reads.
-- `tools/guard_pin_test.sh`: the guard-verdict step in
-  `.github/workflows/aax.yml`, held to its own refusals. That step counts one
-  passing `aax` summary in the
-  build log, and every branch of it fires only when the log is wrong: the guard
-  never ran, its verdict was about another bundle or named none, it passed
-  twice, or the line carries failures. A regex loosened to "a passing line
-exists", or a summary
-  reworded until it stops naming the bundle, leaves the job green over a claim
-  nothing checks — and the link that would exercise it needs the AAX SDK and
-  minutes, so a release would find it rather than CI. The body is read out of
-  the workflow rather than copied into the test, and the log lines it is given
-  are rendered from `tools/aax_validate.py`'s own summary format, so the
-  validator's spelling and the step's reader are held together here. It needs
-  ruby for the YAML, no bundle and no link; aax.yml runs it before anything is
-  built.
+- `tools/step_bodies_test.sh`: the four `run:` bodies CI reads and runs — the
+  guard verdict and the release gate in `.github/workflows/aax.yml`, the
+  verifier-summary pin in `.github/workflows/headless-proof.yml`, and the verdict
+  step in `.github/workflows/clean-package.yml`. Each counts one passing summary
+  in a log or reads one validator answer, and every branch fires only when what
+  it reads is wrong: a guard that never ran, a verdict about another bundle or
+  naming none, a pass counted twice, a line carrying failures, a skip tail the
+  verifier's budget does not explain, an exit test loosened to "anything
+  non-zero", a message grep dropped. A weakened branch keeps every job green, and
+  the runs that would expose them need an AAX SDK or a console and minutes to an
+  hour — which is why one suite drives all four, reading each body out of the
+  workflow rather than copying it, and rendering the lines it must accept from
+  `tools/aax_validate.py`'s summary format and `tools/verify-image.sh`'s summary
+  and skip tail, so a reworded tool fails here instead of leaving a step matching
+  nothing. The release gate's stub records what it was asked, which is how that
+  step is held to running the validator with no flag and about the bundle the job
+  built. It needs ruby for the YAML and nothing else — no bundle, no image, no
+  mount — so `.github/workflows/gate-wiring.yml` runs it on every change to the
+  files it reads, and the packaging and AAX jobs no longer carry it.
 - `tools/legacy_swap_test.sh`: the way back from the Intel build, when a
   packaging run is cancelled between installing `dist/legacy` and putting the
   shipped bundles back. It drives the real `tools/install-plugins.sh` in a
@@ -1532,7 +1498,7 @@ worth keeping:
   `tools/verify-image.sh` again: a second mount passes on its own while the
   run's gate is gone, so it never ties the claim to the run that wrote the
   image. The line it reads is that run's summary, it names the file the
-  verifier read, and `tools/verdict_pin_test.sh` holds the step to it.
+  verifier read, and `tools/step_bodies_test.sh` holds the step to it.
 - The checksum is read back in `publish_hash`, not in a workflow step. The
   function that writes the sidecar is the only place that can read it back
   before anything else touches the image, and it is what a local run uses too;

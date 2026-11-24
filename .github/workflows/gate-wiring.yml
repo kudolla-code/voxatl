@@ -48,19 +48,13 @@ jobs:
       - name: every suite is wired, and no action rides a tag
         run: bash tools/gate_wiring_test.sh
 
-      # A step body that lives in another workflow file, tested where a change to
-      # that file already wakes this job: the headless job's verifier summary,
-      # which allows a skip tail only when the verifier's budget explains it.
-      - name: the headless verifier's summary, skips and all
-        run: bash tools/skip_pin_test.sh
-
-      # Another body that lives in a workflow this job already wakes on: the
-      # verdict step in clean-package.yml, held to the three weakenings that
-      # would leave a packaging run green with its claim unchecked. It reads that
-      # file and tools/verify-image.sh's summary text and needs ruby, so there is
-      # nothing about it that wants a Mac or an image.
-      - name: the verdict step refuses what it must
-        run: bash tools/verdict_pin_test.sh
+      # The step bodies CI reads and runs, held to their own refusals: the guard
+      # verdict and the release gate in aax.yml, the verifier-summary pin in the
+      # headless job, and the verdict step in clean-package.yml. Each reads a log
+      # or a validator's answer and the tools that print the lines it matches, so
+      # they are files to read rather than builds to run.
+      - name: the step bodies refuse what they must
+        run: bash tools/step_bodies_test.sh
 
       # The release check's seam: the step that compares the image's record with
       # the bundle's, and the two artifacts it downloads them from.

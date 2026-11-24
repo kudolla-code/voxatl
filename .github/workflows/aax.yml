@@ -42,8 +42,6 @@ on:
       - "tools/aax_validate_test.sh"
       - "tools/sign-aax.sh"
       - "tools/sign_aax_test.sh"
-      - "tools/release_gate_test.sh"
-      - "tools/guard_pin_test.sh"
       - "tools/same_source.sh"
       - "tools/same_source_test.sh"
       - "tools/tree_hash.sh"   # sourced by sign_aax_test.sh and the records
@@ -90,22 +88,6 @@ jobs:
       # rather than printing a FAIL line into a green run.
       - name: the signing script's refusals
         run: bash tools/sign_aax_test.sh
-
-      # The release gate's own refusals, before anything is built: the step body is
-      # read out of this file and run against a validator stub that answers 0, 2 and
-      # a refusal for another reason. Its branches only fire when the situation it
-      # exists for occurs, so a weakened one would keep every run green; this costs
-      # a second and needs no bundle.
-      - name: the release-gate step's own refusals
-        run: bash tools/release_gate_test.sh
-
-      # The verdict step after the build, on logs a failed link could leave: its
-      # body is read out of this file and run, so a regex loosened until any
-      # pass counts, or a summary reworded until it stops naming the bundle,
-      # fails here rather than in a green run that guards nothing. Ruby, and a
-      # second.
-      - name: the guard step refuses what it must
-        run: bash tools/guard_pin_test.sh
 
       # The source-state check's own refusals, on records written the way the two
       # builders write them: a second, and no bundle of this run needed.

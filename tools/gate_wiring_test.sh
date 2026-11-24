@@ -15,7 +15,7 @@
 #
 # The third question needs both halves at once: a suite wired into a job is a
 # gate only on the changes that job's `pull_request.paths` let through, so a job
-# that runs `guard_pin_test.sh` and lists every suite but not `aax_validate.py`
+# that runs `step_bodies_test.sh` and lists every suite but not `aax_validate.py`
 # never fires when the parser it guards changes. What a suite is about is read
 # from its own text — its own file, the files it names under tools/, under .github/
 # (a workflow whose step it reads, the Dependabot config it parses) and anywhere
