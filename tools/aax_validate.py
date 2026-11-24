@@ -310,47 +310,37 @@ def check_constants(path):
 def facts(bundle):
     """The bundle's hash and the source state above it, from tree_hash.sh.
 
-    One call, because that file holds both rules: the hash of a directory, and
-    the two lines saying whether the tree the bundle sits in still matched its
-    commit. Asking it twice would take two answers from two moments of a build,
-    and spelling either rule out here is how this record and the image's would
-    come to disagree about what was built.
+    One call, because that file holds both facts: the hash of a directory, and
+    the two record lines saying which commit the tree was at and whether it
+    still matched. Asking twice would take two answers from two moments of a
+    build, and spelling either out here is how this record and the image's
+    would come to disagree about what was built — so the lines are carried as
+    that file writes them, columns included, rather than parsed and re-spaced.
 
-    The repository is found by walking up from the bundle rather than assumed. A
-    bundle outside one still gets its hash and says it has no commit to name: a
-    record claiming a commit it could not see would be worse than one that
-    admits it has none.
+    The repository is found by walking up from the bundle rather than assumed,
+    because git reports changes under the directory it is asked about: a bundle
+    two levels down would not see a dirty file at the top of the tree. A bundle
+    outside every repository is asked about where it sits, and its record says
+    it has no commit to name: signing a copy away from its build tree starts
+    with that record, so refusing to write one would lose the only tie between
+    the copy and a gate that read it.
     """
-    nothing = ["commit          not a git repository: no commit to name",
-               "changes         not a git repository: nothing to diff"]
     tool = pathlib.Path(__file__).resolve().parent / "tree_hash.sh"
     root = next((parent for parent in [bundle, *bundle.parents]
                  if (parent / ".git").exists()), None)
     if not tool.is_file() or shutil.which("bash") is None:
-        return None, nothing
-    script = '. "$1" && tree_hash "$2"'
-    arguments = ["bash", "-c", script, "_", str(tool), str(bundle)]
-    if root is not None:
-        arguments[2] = script + '; source_state "$3"'
-        arguments.append(str(root))
+        return None, []
+    script = '. "$1" && tree_hash "$2"; source_state "$3"'
     try:
-        finished = subprocess.run(arguments, capture_output=True, text=True,
-                                  timeout=300)
+        finished = subprocess.run(
+            ["bash", "-c", script, "_", str(tool), str(bundle),
+             str(root or bundle)], capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
-        return None, nothing
+        return None, []
     lines = finished.stdout.splitlines()
-    if finished.returncode != 0 or not lines:
-        return None, nothing
-    digest = lines[0].strip()
-    if root is None:
-        return digest, nothing
-    state = []
-    for line in lines[1:]:
-        key, _, value = line.partition(" ")
-        state.append("%-15s %s" % (key, value.strip()))
-    if not digest or len(state) < 2:
-        return None, nothing
-    return digest, state
+    if finished.returncode != 0 or len(lines) < 3:
+        return None, []
+    return lines[0].strip(), lines[1:]
 
 
 def record_beside(bundle, checks, allow_adhoc):

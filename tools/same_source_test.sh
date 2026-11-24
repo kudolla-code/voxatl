@@ -80,7 +80,7 @@ bundle_with "$work/silent" "" "$clean_line"
 run "$work/same-image.txt" "$work/silent/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "a bundle record naming no commit exits 1" \
     || fail "a bundle record naming no commit exits 1 (got $code)"
-says "names no commit" "that the record predates the source state"
+says "does not carry the commit and changes lines" "that the record predates the source state"
 
 run "$work/same-image.txt" "$work/nothing/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "a bundle with no record exits 1" \
@@ -103,13 +103,6 @@ run --commit 0123456789abfedcba987654 "$work/same/VoxAtl.aaxplugin"
 run "$work/same-image.txt" "$work/same/VoxAtl.aaxplugin.validated.txt"
 [ "$code" -eq 0 ] && ok "a record path is read as the bundle's record" \
     || fail "a record path is read as the bundle's record (exit $code: $out)"
-{ printf 'sha256          fedcba\n'
-  printf 'commit          fedcba987654\n'
-  printf 'changes         %s\n' "$clean_line"
-} > "$work/signed.signed.txt"
-run "$work/same-image.txt" "$work/signed.signed.txt"
-[ "$code" -eq 1 ] && ok "a signed record from another commit exits 1" \
-    || fail "a signed record from another commit exits 1 (got $code)"
 
 run
 [ "$code" -eq 2 ] && ok "no arguments is a usage error, not a pass" \

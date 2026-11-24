@@ -169,34 +169,20 @@ jobs:
       # makes it say "with changes since that commit", and that is refused
       # rather than tolerated: the record carries only a hash of the diff, so
       # no commit describes the bundle, and release-check.yml would refuse the
-      # same record after the build. The status line names the entries, since
-      # the record cannot; the fix is a .gitignore rule or a clean checkout,
-      # never a looser commit match.
+      # same record after the build. The fix is a .gitignore rule or a clean
+      # checkout, never a looser commit match, and the failure lists the entries
+      # because the record cannot: same_source's line above names the field it
+      # refused, and on a dirty tree the hash in that field is the right one, so
+      # the entries are what turn a look at the commit into a rule to add.
       - name: the bundle's record names this commit
         run: |
           set -euo pipefail
           bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
-          head="$(git rev-parse --short=12 HEAD)"
-          if bash tools/same_source.sh --commit "$head" "$bundle"; then
-            exit 0
-          fi
-          # Two refusals, and each is fixed in a different place. A commit line
-          # carrying this hash and a suffix was written while the tree had
-          # changed: on a pull request that is this build writing files git does
-          # not ignore, not a commit anybody got wrong, so the entries are named
-          # and the missing rule with them — reading a hash that is in fact the
-          # right one is the surprise this step would otherwise spring. Every
-          # other refusal is the record naming another checkout or carrying no
-          # source state, and same_source's own line above says which.
-          if grep -qE "^commit[[:space:]]+$head," "$bundle.validated.txt" 2>/dev/null; then
-            echo "::error::the tree had changed when this bundle was linked, so its record cannot name a commit: $head is this checkout with the diff below on top of it"
+          bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle" || {
+            echo "::error::the record does not tie this bundle to this checkout, and the line above names why; what git does not ignore now, where anything this run's build wrote needs a .gitignore rule:"
             git status --porcelain
-            echo "::error::give what this run wrote a .gitignore rule, or stop the build writing it; a looser check would let a bundle no commit describes ship"
-          else
-            echo "::error::the record does not tie this bundle to $head: another checkout wrote it, or it carries no source state"
-            git status --porcelain
-          fi
-          exit 1
+            exit 1
+          }
 
       # Signing is the one thing here no runner does by itself: PACE's wraptool,
       # the iLok account that owns the wrap configuration, that account's

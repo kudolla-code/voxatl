@@ -1449,10 +1449,6 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # every untracked file, so two calls are twice the work and can answer from two
 # moments of the build.
 record_state="$(source_state "$root")"
-record_commit="$(printf '%s\n' "$record_state" \
-    | sed -n 's/^commit[[:space:]]*//p')"
-record_changes="$(printf '%s\n' "$record_state" \
-    | sed -n 's/^changes[[:space:]]*//p')"
 
 record_juce="native/third_party/JUCE is not a git checkout"
 if git -C "$root/native/third_party/JUCE" rev-parse --git-dir >/dev/null 2>&1; then
@@ -1503,8 +1499,7 @@ record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
     printf 'signature       %s\n' "$signature"
     printf 'gatekeeper      %s\n' "$record_gatekeeper"
     printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
-    printf 'commit          %s\n' "$record_commit"
-    printf 'changes         %s\n' "$record_changes"
+    printf '%s\n' "$record_state"
     printf 'juce            %s\n' "$record_juce"
     printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$record_stage" "$stage_files"
     printf 'icon            dist/icon/VoxAtl.icns sha256 %s\n' "$record_icon"

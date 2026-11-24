@@ -57,9 +57,8 @@ fi
     || refuse "$bundle_record is not there: nothing says which sources the bundle was built from"
 bundle_commit="$(field "$bundle_record" commit)"
 bundle_changes="$(field "$bundle_record" changes)"
-[ -n "$bundle_commit" ] \
-    || refuse "$bundle_record names no commit: it predates the source state these records carry, so the bundle cannot be tied to a checkout"
-[ -n "$bundle_changes" ] || refuse "$bundle_record names no changes state"
+[ -n "$bundle_commit" ] && [ -n "$bundle_changes" ] \
+    || refuse "$bundle_record does not carry the commit and changes lines: it predates the source state these records write, so nothing ties the bundle to a checkout"
 clean "$bundle_changes" \
     || refuse "the bundle was built from $bundle_changes, not from a clean checkout, so no commit describes it"
 
@@ -73,9 +72,8 @@ fi
 [ -f "$first" ] || refuse "$first is not there: no image record to compare"
 image_commit="$(field "$first" commit)"
 image_changes="$(field "$first" changes)"
-[ -n "$image_commit" ] \
-    || refuse "$first names no commit: it is not a record this tree wrote, or it predates the source state"
-[ -n "$image_changes" ] || refuse "$first names no changes state"
+[ -n "$image_commit" ] && [ -n "$image_changes" ] \
+    || refuse "$first does not carry the commit and changes lines: it is not a record this tree wrote, or it predates the source state"
 clean "$image_changes" \
     || refuse "the image was built from $image_changes, not from a clean checkout, so no commit describes it"
 
