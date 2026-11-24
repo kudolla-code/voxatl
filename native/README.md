@@ -1245,32 +1245,26 @@ anchored to their logs by `Tools/readme_counts.py`.
   they need a runner. A step's condition is reported first, because a runner
   weighs it before it would need the action at all: a conditional `uses:` step
   is skipped by its `if:` rather than for wanting a runner, and is not stubbed
-  for one either. `--stub-uses` stands in for the three that need nothing:
-  `actions/checkout` is this tree already being here, `actions/cache` is its
-  key, resolved from what an earlier step wrote to `$GITHUB_OUTPUT` and printed
-  rather than restored, and `actions/upload-artifact` is its name and its path
-  list, recorded in the walk's own table and copied nowhere. That is the whole
-  gate-wiring job walked end to end offline — re-walked by
-  `tools/gate_wiring_test.sh` on every run so the claim cannot go stale — and
-  the aax and headless jobs a step further than a skipped upload allowed. A
-  cache key naming an output no step wrote fails there, instead of restoring
-  one entry for every pin on a runner, and an upload naming no path fails too:
-  a step that would keep nothing is a failed run under
-  `if-no-files-found: error`, not one for a stub to wave through. The first
-  failure stops the walk with the job and step named, as a runner would, and
-  `RUNNER_TEMP` and `GITHUB_OUTPUT` are fresh per step. No matrix, no secrets,
-  no `github.*` context — a body that reads one fails the way it would with
-  that value missing.
+  for one either. `--stub-uses` stands in for `actions/checkout` alone: the
+  tree being here is what a later step reads, and it is all gate-wiring.yml's
+  steps ask for, so that job is walked end to end offline — and re-walked by
+  `tools/gate_wiring_test.sh` on every run so the claim cannot go stale.
+  Nothing else is stubbed, because nothing else could be stubbed honestly: the
+  cache step is never reached with a key this walk could resolve, and an action
+  it does not model is a skip that says so rather than a green. A step's
+  `with:` map is not read at all. The first failure stops the walk with the job
+  and step named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are
+  fresh per step. No matrix, no secrets, no `github.*` context — a body that
+  reads one fails the way it would with that value missing.
 - `tools/run_workflow_test.sh`: that walk's own cases, on a fixture workflow —
   `--list` executes nothing, steps run in order with the conditional one
   skipped, a conditional `uses:` step is skipped by its `if:` and says so
-  instead of asking for a runner, an artifact is recorded by name and every
-  path while an upload naming no path fails the walk, a `uses:` step with no
-  stub is still skipped and never handed to bash, the walk stops at the first
-  failure and does not run the step after it, `--only` selects one step, and an
-  unknown workflow or a pattern matching nothing exits 2. A workflow whose
-  steps stop reading fails in the wiring test first: it finds no step for the
-  suites that were in it.
+  instead of asking for a runner, a `uses:` step with no stub is still skipped
+  and never handed to bash, a body that writes `$GITHUB_OUTPUT` is still given
+  one, the walk stops at the first failure and does not run the step after it,
+  `--only` selects one step, and an unknown workflow or a pattern matching
+  nothing exits 2. A workflow whose steps stop reading fails in the wiring test
+  first: it finds no step for the suites that were in it.
 - `.github/dependabot.yml`: what moves the action pins. It asks for the
   `github-actions` ecosystem at the repository root, weekly, with both actions
   in one group so the pair is reviewed together. Dependabot works off the `# vN`
