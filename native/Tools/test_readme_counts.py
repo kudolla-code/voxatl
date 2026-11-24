@@ -107,6 +107,37 @@ class UnanchoredFigureTest(unittest.TestCase):
         self.assertIn("READ ME FIRST.txt: parameters: the README says 7 parameters",
                       errors)
 
+    def test_the_figures_a_note_quotes_come_from_the_same_table(self):
+        """print_counts reads the READMEs through the suite table, not a copy."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = readme_counts.print_counts(ROOT)
+
+        self.assertEqual(0, status)
+        printed = out.getvalue().splitlines()
+        self.assertEqual(len(self.suites), len(printed))
+        for suite, line in zip(self.suites, printed):
+            self.assertTrue(line.startswith("counts  %s  " % suite["name"]), line)
+            self.assertIn(suite["readme"], line)
+
+    def test_a_figure_a_note_quotes_is_refused_when_the_sentence_is_gone(self):
+        """A note cannot quote a README that stopped stating the figure."""
+        suite = next(one for one in readme_counts.SUITES
+                     if one["name"] == "panel self-test")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name, text in self.texts.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(suite["sentence"].sub("measures some checks", text))
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                status = readme_counts.print_counts(root)
+
+        self.assertEqual(1, status)
+        self.assertIn("no longer states panel self-test", errors.getvalue())
+
     def test_four_logs_are_rejected(self):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):

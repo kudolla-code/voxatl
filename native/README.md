@@ -853,6 +853,15 @@ the tool takes the logs only:
         /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log \
         /tmp/voxatl-host_state.log /tmp/voxatl-selftest_panel.log
 
+The figures, the gate list and the commit are printed from the tree by
+`tools/state_at_head.sh`, so a note about the state at HEAD is regenerated
+rather than remembered: the state line is the one a build record carries, the
+gate list is `tools/run_workflow.sh --list` for each workflow, and the figures
+come through `native/Tools/readme_counts.py --counts`, which reads them out of
+the READMEs with the table above instead of a second copy. `tools/build-dmg.sh`
+prints it from the step that holds those figures to a run's logs, and fails if it
+cannot: the note is produced by a run that checked what it quotes.
+
 ## What the gates do not cover yet
 
 Everything above is what a run on this machine or a hosted runner has actually

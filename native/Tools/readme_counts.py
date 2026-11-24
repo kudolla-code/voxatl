@@ -232,6 +232,39 @@ def uncovered(text, covered):
     return found
 
 
+def print_counts(root):
+    """The figures the READMEs state, for a note that quotes them.
+
+    No log is read: this prints what the READMEs claim, and the check below is
+    what holds a claim to the run that produced it. `tools/state_at_head.sh`
+    prints these through this function, so a note it helps write cannot read the
+    figures out of the READMEs a second way and drift from the ones checked here.
+    """
+    texts = {}
+    problems = []
+    for suite in SUITES:
+        name = suite["readme"]
+        if name not in texts:
+            try:
+                texts[name] = (root / name).read_text()
+            except OSError:
+                texts[name] = None
+        text = texts[name]
+        if text is None:
+            problems.append("%s cannot be read" % name)
+            continue
+        match = suite["sentence"].search(text)
+        if match is None:
+            problems.append("%s no longer states %s" % (name, suite["name"]))
+            continue
+        said = tuple(int(group) for group in match.groups())
+        print("counts  %s  %s  (%s)"
+              % (suite["name"], describe(said, suite["unit"]), name))
+    for line in problems:
+        sys.stderr.write("readme   %s\n" % line)
+    return 1 if problems else 0
+
+
 def main(argv):
     rest = list(argv[1:])
     # the READMEs are the ones this repository ships, so they are addressed from
@@ -246,6 +279,8 @@ def main(argv):
             return 2
         root = pathlib.Path(rest[at + 1])
         del rest[at:at + 2]
+    if rest == ["--counts"]:
+        return print_counts(root)
     # Five logs, in this order: the state and self-test slots are passed together,
     # with `-` for one that did not run; a log is never guessed at from position.
     names = ("chain", "preset", "host", "state", "selftest")

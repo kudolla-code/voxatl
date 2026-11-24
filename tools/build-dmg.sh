@@ -1265,6 +1265,19 @@ step "checking the plug-ins were built from the editor sources in this tree"
         say "$counts_out"
         note "readme counts   $(printf '%s' "$counts_out" | sed 's/^readme   //; s/ \xe2\x80\x94 .*//')"
     fi
+
+    # The facts a "state at HEAD" note is made of: the commit and whether this
+    # tree still matches it, the gates each workflow runs, and the figures the
+    # READMEs state — as the check above has just held them to this run's logs.
+    # Printed here rather than remembered in a note, so the note is regenerated
+    # by a run that checked the numbers it quotes; a print that breaks fails the
+    # run instead of leaving the note to be guessed.
+    state_out="$(bash tools/state_at_head.sh 2>&1)" || {
+        printf '%s\n' "$state_out"
+        die "tools/state_at_head.sh could not print the state at HEAD"
+    }
+    printf '%s\n' "$state_out"
+    note "state at HEAD   the gate list, the commit and the READMEs' counts, printed by tools/state_at_head.sh"
 fi
 
 # ---- the Intel build, loaded before it ships -------------------------------
