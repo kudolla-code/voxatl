@@ -41,14 +41,16 @@ flag for exactly that reason). A bundle with no signature at all fails either wa
 and a PACE-wrapped one passes only when codesign names the authority it carries.
 
 With --record, a run that passed also writes what it read beside the bundle, as
-<bundle>.validated.txt: the bundle's hash, how many checks passed, the time and
-the validator that wrote it. The build's guard passes it, so the bundle a build
-leaves says which one was read, and tools/sign-aax.sh — the step that gives it
-the PACE signature — refuses a bundle with no such record or one that no longer
-hashes to it. That is the tie between the two: a bundle rebuilt, or already
-signed, after the guard ran would otherwise carry a signature nothing here
-earned. The hash is tools/tree_hash.sh's, asked of that file rather than spelled
-out again, so the two sides cannot hash one bundle two ways.
+<bundle>.validated.txt: the bundle's hash, the source state the tree was in,
+how many checks passed, the time and the validator that wrote it. The build's
+guard passes it, so the bundle a build leaves says which one was read, and
+tools/sign-aax.sh — the step that gives it the PACE signature — refuses a bundle
+with no such record or one that no longer hashes to it. That is the tie between
+the two: a bundle rebuilt, or already signed, after the guard ran would otherwise
+carry a signature nothing here earned. The hash is tools/tree_hash.sh's, asked of
+that file rather than spelled out again, so the two sides cannot hash one bundle
+two ways, and so is the state line, which is the build's own when it exported one
+(VOXATL_SOURCE_STATE) and this run's otherwise.
 
 Exit 0 when every check passed, 1 when one failed, 2 when there is nothing to check
 or a value could not be asked (no defines, no codesign) — the same shape as
@@ -57,6 +59,7 @@ or a value could not be asked (no defines, no codesign) — the same shape as
 import argparse
 import datetime
 import hashlib
+import os
 import pathlib
 import plistlib
 import re
@@ -307,6 +310,34 @@ def check_constants(path):
     return 1 if failures else 0
 
 
+def captured_state():
+    """The source state a build recorded before it linked, if it recorded one.
+
+    A workflow build exports VOXATL_SOURCE_STATE naming a file that holds the
+    line tools/tree_hash.sh's source_state wrote before the build ran. The record
+    is about what the bundle was built from, and a file the build itself writes
+    is not part of that: taken after the link, the line would call the sources
+    changed for something the build had just produced. A build with no capture —
+    a person's, or a suite's — states the tree as the record is written, which is
+    the same line unless something has touched the tree since.
+
+    A capture that does not hold that one line is the caller's bug rather than a
+    state to record, so it raises: the run writes no record and the build that
+    asked for one fails, instead of shipping a claim nothing supports.
+    """
+    path = os.environ.get("VOXATL_SOURCE_STATE")
+    if not path:
+        return None
+    try:
+        lines = pathlib.Path(path).read_text().splitlines()
+    except OSError:
+        lines = []
+    if len(lines) == 1 and lines[0].startswith("commit  "):
+        return lines
+    raise ValueError("VOXATL_SOURCE_STATE names %s, which does not hold one "
+                     "source_state line, so there is no tree to record" % path)
+
+
 def facts(bundle):
     """The bundle's hash and the source state above it, from tree_hash.sh.
 
@@ -316,6 +347,9 @@ def facts(bundle):
     this record and the image's would come to disagree about what was built — so
     the line is carried as that file writes it, columns included, rather than
     parsed and re-spaced.
+
+    The state is the build's own when it captured one, and the walk that would
+    take it here is skipped rather than made redundant: see captured_state.
 
     The repository is found by walking up from the bundle rather than assumed,
     because git reports changes under the directory it is asked about: a bundle
@@ -330,7 +364,14 @@ def facts(bundle):
                  if (parent / ".git").exists()), None)
     if not tool.is_file() or shutil.which("bash") is None:
         return None, []
-    script = '. "$1" && tree_hash "$2"; source_state "$3"'
+    try:
+        captured = captured_state()
+    except ValueError as problem:
+        sys.stderr.write("aax   %s\n" % problem)
+        return None, []
+    script = '. "$1" && tree_hash "$2"'
+    if captured is None:
+        script += '; source_state "$3"'
     try:
         finished = subprocess.run(
             ["bash", "-c", script, "_", str(tool), str(bundle),
@@ -338,7 +379,11 @@ def facts(bundle):
     except (OSError, subprocess.SubprocessError):
         return None, []
     lines = finished.stdout.splitlines()
-    if finished.returncode != 0 or len(lines) < 2:
+    if finished.returncode != 0 or not lines:
+        return None, []
+    if captured is not None:
+        return lines[0].strip(), captured
+    if len(lines) < 2:
         return None, []
     return lines[0].strip(), lines[1:]
 

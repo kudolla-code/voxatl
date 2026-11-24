@@ -126,9 +126,17 @@ jobs:
       # The guard rides the link, so this is the command that means "build the
       # AAX plug-in" and nothing else — the one a person types — and it is the
       # one whose failure the check has to cause, not only the aggregate target.
+      #
+      # The tree is recorded here, before the build, because the guard writes its
+      # record during the link: a file the build itself writes is not something the
+      # bundle was built from, and a line taken afterwards would call the sources
+      # changed for it. What is in this line now — an edit, a stray file, an output
+      # directory with no rule — is still refused by the step below.
       - name: build the AAX bundle, which checks it
         run: |
           set -euo pipefail
+          ( . tools/tree_hash.sh; source_state "$PWD" ) > "$RUNNER_TEMP/source-state.txt"
+          export VOXATL_SOURCE_STATE="$RUNNER_TEMP/source-state.txt"
           python3 -m cmake --build native/build-aax --target VoxAtl_AAX \
             -j "$(sysctl -n hw.ncpu)" | tee "$RUNNER_TEMP/aax-build.log"
 
@@ -163,16 +171,17 @@ jobs:
       #
       # A build of this job writes nothing git reports: dist/, the JUCE clone,
       # native/build-aax and the record beside the bundle each sit under a
-      # .gitignore rule, so the record's commit line is this checkout's hash and
-      # nothing else. Anything else present at link time — an uncommitted edit, a
+      # .gitignore rule. The line the record carries is the one taken before the
+      # build above, so a checkout that was clean then states this commit and
+      # nothing else, and anything present at that moment — an uncommitted edit, a
       # stray file, an output directory with no rule — puts ", with changes since
-      # that commit" after it, and that is refused rather than tolerated: no
-      # commit describes the bundle, and release-check.yml would refuse the
-      # same record after the build. The fix is a .gitignore rule or a clean
-      # checkout, never a looser commit match, and the failure lists the entries
-      # because the record cannot: same_source's line above names the field it
-      # refused, and on a dirty tree the hash in that field is the right one, so
-      # the entries are what turn a look at the commit into a rule to add.
+      # that commit" after it. That is refused rather than tolerated: no commit
+      # describes the bundle, and release-check.yml would refuse the same record.
+      # The fix is a .gitignore rule or a clean checkout, never a looser commit
+      # match, and the failure lists what git does not ignore now, because the
+      # record cannot: same_source's line names the field it refused, and on a dirty
+      # tree the hash in that field is the right one, so the entries are what turn a
+      # look at the commit into a rule to add.
       - name: the bundle's record names this commit
         run: |
           set -euo pipefail
@@ -182,6 +191,14 @@ jobs:
             git status --porcelain
             exit 1
           }
+          # What the build wrote that git does not ignore. The record states the
+          # tree as the build found it, so this cannot make the record wrong and is
+          # not a failure — but the checkout is gone when the job ends, so a rule
+          # that starts writing into it is worth one line here rather than nowhere.
+          strays="$(git status --porcelain)"
+          if [ -n "$strays" ]; then
+            echo "::warning::this run's build left entries git does not ignore: $(printf '%s' "$strays" | tr '\n' ' ')"
+          fi
 
       # Signing is the one thing here no runner does by itself: PACE's wraptool,
       # the iLok account that owns the wrap configuration, that account's

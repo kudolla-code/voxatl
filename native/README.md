@@ -111,7 +111,11 @@ been read, passing `--allow-adhoc` for the signature a build leaves. A bundle
 meant for Pro Tools is checked without that flag. The guard also passes
 `--record`, which writes the hash it read beside the bundle as
 `VoxAtl.aaxplugin.validated.txt` — the line `tools/sign-aax.sh` holds the bundle
-it signs to, so a signature cannot land on a bundle nothing read.
+it signs to, so a signature cannot land on a bundle nothing read. The record also
+carries the source state, the same line the image's record has and what
+`tools/same_source.sh` compares, and the AAX job records it before it builds: a
+file the build itself writes is not something the bundle was built from, and a
+line taken after the link would call the sources changed for it.
 
 It exits 2 rather than 0 when the bundle has been copied away from its build
 tree, because the category is a number the wrapper makes at run time and no
@@ -1263,6 +1267,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   hash a passing run read beside the bundle and leaves nothing for a run that
   failed or could not ask every value: a record beside a bundle is what
   `tools/sign-aax.sh` reads as "this one was checked", so it has to mean that.
+  The state line in it is the build's own when a build recorded one —
+  `VOXATL_SOURCE_STATE`, which `.github/workflows/aax.yml` writes before it
+  builds — so the suite asks for it both ways: a captured changed tree is carried
+  verbatim, a captured clean tree stays clean with an untracked file beside it, and
+  a capture holding nothing of that shape writes no record at all.
   The validator also asks its own question about the build:
   `--check-constants` reads `AAX_IDENTIFIER`, `AAX_CATEGORY`,
   `CMAKE_OSX_ARCHITECTURES`, `CMAKE_OSX_DEPLOYMENT_TARGET` and

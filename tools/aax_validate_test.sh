@@ -96,6 +96,15 @@ run() {
     else fail "$label names one failure (got $fails)"; fi
 }
 
+run_state() { # run_state <state file> <label> <expected exit> [arguments…]
+    # The variable a workflow build exports: local to this function, exported to
+    # the validator, and gone again for the next case.
+    local VOXATL_SOURCE_STATE="$1"
+    export VOXATL_SOURCE_STATE
+    shift
+    run "$@"
+}
+
 # ---- the fixture ------------------------------------------------------------
 # A universal binary exporting the four entry points and carrying the identifier,
 # which is what a correct build leaves in Contents/MacOS/VoxAtl. Compiled here
@@ -244,6 +253,41 @@ if command -v git > /dev/null 2>&1; then
     # moved since, and this fixture's tree had not.
     record_matches "inside one the record names the commit it was built from" \
         "^commit          [0-9a-f]{12}$"
+
+    # The state the build recorded itself wins over one taken at record time: a
+    # file the build wrote is not something it was built from, and a line taken
+    # after the link would call the sources changed because of it. The capture is
+    # carried verbatim in both directions, so a build that started from a changed
+    # tree still says so.
+    head="$(git -C "$work/repo" rev-parse --short=12 HEAD)"
+    printf 'commit          %s, with changes since that commit\n' "$head" \
+        > "$work/captured-dirty.txt"
+    run_state "$work/captured-dirty.txt" "a build that recorded a changed tree" 0 \
+        --allow-adhoc --record "$bundle"
+    record="$bundle.validated.txt"
+    record_has "the recorded line is the one the record carries" \
+        "commit          $head, with changes since that commit"
+
+    printf 'commit          %s\n' "$head" > "$work/captured-clean.txt"
+    : > "$work/repo/a-file-the-build-left"
+    run_state "$work/captured-clean.txt" "a build that recorded a clean tree, on one that moved since" 0 \
+        --allow-adhoc --record "$bundle"
+    record="$bundle.validated.txt"
+    record_matches "and the file the build left does not enter the record" \
+        "^commit          [0-9a-f]{12}$"
+    rm -f "$work/repo/a-file-the-build-left"
+
+    # A capture that is not a state line is a caller's bug: no record, and the
+    # build that asked for one fails rather than logging a claim nothing supports.
+    printf 'not a state\n' > "$work/captured-bad.txt"
+    run_state "$work/captured-bad.txt" "a capture holding no state line" 1 \
+        --allow-adhoc --record "$bundle"
+    contains "and the variable it names is the one reported" \
+        "VOXATL_SOURCE_STATE names $work/captured-bad.txt"
+
+    # The check after this block reads a passing run's output, so one is left in
+    # it: a build with no capture at all, which is the path a person's takes.
+    run "a build that recorded no state" 0 --allow-adhoc --record "$bundle"
 else
     skip "the record's source state" "git is not on PATH"
 fi
