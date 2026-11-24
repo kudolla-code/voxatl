@@ -172,6 +172,7 @@ chmod +x "$stub/codesign" "$stub/spctl" "$stub/xcrun"
 record_team="TEAM123456"
 dev_id="Developer ID Application: Test Person ($record_team)"
 installer_hash="$(shasum -a 256 tools/install-plugins.sh | cut -c1-12)"
+ceiling_hash="$(shasum -a 256 tools/auval-ceiling.sh | cut -c1-12)"
 editor_prefix="0123456789ab"
 editor_sha="${editor_prefix}$(printf '0%.0s' $(seq 1 52))"
 . "$root/tools/tree_hash.sh"
@@ -194,6 +195,7 @@ mkdir -p "$mnt/VoxAtl.app/Contents/Resources/app" "$mnt/Plug-Ins"
 # reads are the ones a real image carries; the cases that break them edit this copy.
 cp packaging/stage/VoxAtl.app/Contents/Info.plist "$mnt/VoxAtl.app/Contents/Info.plist"
 cp tools/install-plugins.sh "$mnt/Install Plug-Ins.command"
+cp tools/auval-ceiling.sh "$mnt/auval-ceiling.sh"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
 ditto "$au_src" "$mnt/Plug-Ins/VoxAtl.component"
 ditto "$vst_src" "$mnt/Plug-Ins/VoxAtl.vst3"
@@ -214,6 +216,7 @@ record() {
         printf '  editor hash     the app carries (%s...) in this fixture\n' "$editor_prefix"
         printf '\ntools           every script this build ran, by content hash\n'
         printf '  tools/install-plugins.sh             %s\n' "$installer_hash"
+        printf '  tools/auval-ceiling.sh               %s\n' "$ceiling_hash"
     } > "$file"
 }
 
@@ -794,6 +797,19 @@ cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
 want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plist is a plist in the image that this script does not read, so nothing holds its version and floor to the record"
+
+# 31. a ceiling file changed after the record was written: the second file the
+#     image's installer reads is held to its fingerprint too, so a swap that would
+#     change how long the image's own installer waits does not pass unread
+begin tampered-ceiling
+volume
+printf '#!/bin/bash\nAUVAL_CEILING=1\n' > "$vol/auval-ceiling.sh"
+tampered_ceiling_hash="$(shasum -a 256 "$vol/auval-ceiling.sh" | cut -c1-12)"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the image's ceiling file hashes to $tampered_ceiling_hash; the record names tools/auval-ceiling.sh@$ceiling_hash"
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"

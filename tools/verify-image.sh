@@ -45,9 +45,9 @@
 # no developer tools cannot be asked, and says so as a skip instead of answering.
 # Every expectation is read from the record — nothing here names an architecture,
 # a macOS version or a project version — and the record's own hashes are among
-# them: the installer the image carries is held to the fingerprint the record
-# gives tools/install-plugins.sh, and the stage and the other tools are held to
-# this checkout when it is here.
+# them: the two files the packaging run puts in the volume's root are held to the
+# fingerprints the record gives tools/install-plugins.sh and tools/auval-ceiling.sh,
+# and the stage and the other tools are held to this checkout when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
@@ -578,16 +578,17 @@ fi
 
 # ---- the hashes of what made the image -------------------------------------
 # The record names the stage it was built from and every tool it ran, by content
-# hash. A hash nobody reads back is decoration, so two of those are read here:
-# the installer the image carries is one of the named tools — the packaging run
-# copies tools/install-plugins.sh into the volume — and is held to its fingerprint
-# from the image alone; the stage and the rest of the tools are held to this
-# checkout, when the checkout is here.
+# hash. A hash nobody reads back is decoration, so two of those are read here: the
+# files the packaging run copies into the volume's root — tools/install-plugins.sh
+# as "Install Plug-Ins.command", and tools/auval-ceiling.sh, the ceiling that
+# installer reads — are held to their fingerprints from the image alone; the stage
+# and the rest of the tools are held to this checkout, when the checkout is here.
 
 tools_seen=0
 tree_ok=0
 tree_missing=0
 installer_checked=0
+ceiling_checked=0
 
 stage_line="$(sed -n 's/^stage  *//p' "$record" 2>/dev/null | head -1 || true)"
 stage_want=""
@@ -621,15 +622,27 @@ while IFS=' ' read -r tool want; do
     [ -n "$tool" ] || continue
     tools_seen=$((tools_seen + 1))
     case "$tool" in
-        tools/install-plugins.sh)
-            if [ -f "$vol/Install Plug-Ins.command" ]; then
-                got="$(shasum -a 256 "$vol/Install Plug-Ins.command" | cut -c1-12)"
+        tools/install-plugins.sh|tools/auval-ceiling.sh)
+            # The two files the packaging run puts in the volume's root, under the
+            # names it gives them there.
+            if [ "$tool" = "tools/install-plugins.sh" ]; then
+                in_image="$vol/Install Plug-Ins.command"
+                what="installer"
                 installer_checked=1
+            else
+                in_image="$vol/auval-ceiling.sh"
+                what="ceiling file"
+                ceiling_checked=1
+            fi
+            if [ -f "$in_image" ]; then
+                got="$(shasum -a 256 "$in_image" | cut -c1-12)"
                 if [ "$got" = "$want" ]; then
-                    ok "the image's installer is $tool@$want, the one the record names"
+                    ok "the image's $what is $tool@$want, the one the record names"
                 else
-                    fail "the image's installer hashes to $got; the record names $tool@$want"
+                    fail "the image's $what hashes to $got; the record names $tool@$want"
                 fi
+            elif [ "$what" = "ceiling file" ]; then
+                fail "the image carries no auval-ceiling.sh, and the record names $tool@$want"
             fi ;;
         *)
             if [ -f "$root/$tool" ]; then
@@ -650,6 +663,9 @@ if [ "$tools_seen" -eq 0 ]; then
 else
     if [ "$installer_checked" -eq 0 ]; then
         fail "the record names no fingerprint for tools/install-plugins.sh, so the image's installer is unchecked"
+    fi
+    if [ "$ceiling_checked" -eq 0 ]; then
+        fail "the record names no fingerprint for tools/auval-ceiling.sh, so the image's ceiling file is unchecked"
     fi
     if [ "$tree_ok" -gt 0 ]; then
         ok "the record's fingerprints are this checkout's for $tree_ok tools"

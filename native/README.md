@@ -1725,7 +1725,8 @@ The headless proof, and why this Mac cannot show it:
     plist the verifier does not read, an AAX planted at the volume root, beside
     the AU and nested inside the app, an app plist naming another version, one
     claiming a floor the tree does not build, a record stating no version at all,
-    an installer whose bytes are not the ones the record fingerprints, a
+    an installer — and an `auval-ceiling.sh` — whose bytes are not the ones the
+    record fingerprints, a
     `packaging/stage` that moved since
     the record was written, a machine with no checkout, where the stage hash and
     the tool fingerprints are skips, and a checkout that has lost
