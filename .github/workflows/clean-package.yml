@@ -7,12 +7,11 @@ permissions:
 # dist/stage someone had seeded by hand and packaging/icon next to it, so a
 # fresh clone could not package at all — and the counts gate sat behind a
 # build that never ran. This job starts from a checkout with no dist/, no
-# build tree and no fetched JUCE, runs the gates' own tests first — the README
-# counts, the bundle rule, the floor rule, the checksum, the verdict step, the
-# stamp name, the cancelled install's restore and the installer's pair — then
-# packages, and afterwards builds one format to show a configure keeps the
-# icon, reads the run's own verifier verdict out of its log rather than
-# mounting the image again, and prints the record the gates' suites are held to.
+# build tree and no fetched JUCE, runs the suites that guard the run before it
+# builds anything, then packages, and afterwards builds one format to show a
+# configure keeps the icon, reads the run's own verifier verdict out of its log
+# rather than mounting the image again, and prints the record the gates' suites
+# are held to.
 # The wiring test is not here: it reads files, so it runs in `gate wiring`,
 # which wakes on the workflows and tools it guards without packaging anything.
 # A change that weakens a gate, or reintroduces a hand-prepared input, fails on
