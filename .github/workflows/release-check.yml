@@ -4,38 +4,40 @@ permissions:
   contents: read
   actions: read
 
-# The one place both artefacts are in hand. Give it the packaging run that wrote
-# the image and the AAX run that built the bundle, and it refuses a pair built
-# from different commits, or from a tree that had changed when either was built.
-# tools/same_source.sh says what "same source" means and does the comparing; this
-# job is the plumbing that gets the two records to it, because nothing else in
-# the tree has both — the image comes from one workflow and the bundle from
-# another.
+# The one place both artefacts are in hand, for one commit. Give it a commit —
+# the one this dispatch was started on, unless another is named — and it finds
+# the newest successful run of each workflow for it: the headless proof that
+# wrote dist/VoxAtl.dmg, and the AAX run that built the bundle. It downloads the
+# image's CHECKS.txt and the bundle's records, and runs tools/same_source.sh on
+# them, which refuses a pair whose commits differ or whose tree had changed.
 #
-# The image's record needs no mount: the headless proof uploads
-# dist/stage/CHECKS.txt beside the image, and that file is the one the image
-# carries (clean-package ships no image on a green run, so a run of that job
-# cannot feed this one). The AAX run uploads its records: the guard's
-# <bundle>.validated.txt, and <bundle>.signed.txt when that run signed the
-# bundle. The signed one is compared when it is there, because that is the record
-# a release points at — it names the signature and the bundle carrying it — and
-# the step prints which of the two it read rather than leaving that to whoever
-# scrolls back. Both carry the commit line tools/tree_hash.sh's source_state
-# writes — bare only where the tree matched it — so they are comparable line for
-# line.
+# The runs are found from the commit rather than taken as two ids because the ids
+# are the mistake this exists to catch: two ids typed from memory can name runs
+# of different commits, and nothing would say so until the records were compared.
+# Found this way, both runs started at one commit before anything is downloaded,
+# and the comparison is still made afterwards because a record is what the build
+# saw while a run's SHA is only where it began.
+#
+# The image's record needs no mount: the proof uploads dist/stage/CHECKS.txt
+# beside the image, and that file is the one the image carries (clean-package
+# ships no image on a green run, so a run of that job cannot feed this one). The
+# AAX run uploads its records: the guard's <bundle>.validated.txt, and
+# <bundle>.signed.txt when that run signed the bundle. The signed one is compared
+# when it is there, because that is the record a release points at — it names the
+# signature and the bundle carrying it — and the step prints which of the two it
+# read rather than leaving that to whoever scrolls back. Both carry the commit
+# line tools/tree_hash.sh's source_state writes, bare only where the tree matched
+# it, so they are comparable line for line.
 #
 # Two scopes and no more: `contents: read` for the checkout, and `actions: read`
-# for `gh run download`, which is the only other thing this job asks the token
+# for `gh run list` and `gh run download`, the only things this job asks the token
 # for. Nothing here writes anywhere.
 on:
   workflow_dispatch:
     inputs:
-      image-run:
-        description: "run id of the headless proof that wrote dist/VoxAtl.dmg"
-        required: true
-      aax-run:
-        description: "run id of the AAX run that built the bundle"
-        required: true
+      commit:
+        description: "the commit both artefacts must come from (default: this dispatch's)"
+        required: false
 
 jobs:
   same-source:
@@ -44,14 +46,41 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
-      # gh is on the runner, and the token is the `actions: read` above: the
-      # image's record, read out of the artifact that proof uploaded.
+      # Both runs, by commit: a successful one of each, because a release pairs
+      # two artefacts that both passed their own gates. An empty answer is a
+      # refusal with the workflow named — a dispatch started while the proof is
+      # still building is the ordinary way to meet it.
+      - name: the two runs that built this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          sha="${WANT:-$GITHUB_SHA}"
+          run_of() { # run_of <workflow file>: the newest successful run of it for $sha
+            gh run list --workflow "$1" --commit "$sha" --status success \
+              --limit 1 --json databaseId --jq '.[0].databaseId'
+          }
+          image_run="$(run_of headless-proof.yml)"
+          if [ -z "$image_run" ]; then
+            echo "::error::no successful headless-proof.yml run for $sha: an image has to be built from this commit before it can be paired with a bundle"
+            exit 1
+          fi
+          aax_run="$(run_of aax.yml)"
+          if [ -z "$aax_run" ]; then
+            echo "::error::no successful aax.yml run for $sha: the bundle's record has to come from this commit too, and the proof's run is $image_run"
+            exit 1
+          fi
+          echo "image $image_run, aax $aax_run, both of $sha"
+          echo "IMAGE_RUN=$image_run" >> "$GITHUB_ENV"
+          echo "AAX_RUN=$aax_run" >> "$GITHUB_ENV"
+
       - name: the packaging run's record
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download "${{ inputs.image-run }}" -n voxatl-dmg -D image
+          gh run download "$IMAGE_RUN" -n voxatl-dmg -D image
           test -f image/dist/stage/CHECKS.txt
 
       # Both records the AAX run uploaded, into the same directory, so the step
@@ -61,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download "${{ inputs.aax-run }}" -n aax-record -D aax
+          gh run download "$AAX_RUN" -n aax-record -D aax
           test -f aax/VoxAtl.aaxplugin.validated.txt
 
       # The signer's record is compared when the run uploaded one: a release ships

@@ -1393,11 +1393,18 @@ exists", or a summary
   clean checkout's record keeps saying the tree matched its commit; a stray
   unignored file at link time is the one way to make it say otherwise.
   The cross-artefact form runs where both are in hand, which is
-  `.github/workflows/release-check.yml`: it takes the ids of a headless proof
-  run and an AAX run, downloads the image's `CHECKS.txt` and the bundle's record
+  `.github/workflows/release-check.yml`: it takes a commit — the dispatch's own
+  unless another is named — finds the newest successful run of the proof
+  workflow and of the AAX workflow for that commit, downloads the image's
+  `CHECKS.txt` and the bundle's record
   — the signer's `.signed.txt` when that run signed the bundle, the guard's
-  `.validated.txt` otherwise — and runs the comparison on a dispatch, the step a
-  release waits on. The signed record is the one a release points at, since the
+  `.validated.txt` otherwise — and runs the comparison on a dispatch, before a
+  release is assembled. Finding the runs from the commit is the point: two ids
+  typed from memory can name runs of different commits, and nothing would say so
+  until the records were compared. The comparison is still made afterwards,
+  because a record says what the build saw while a run's SHA only says where it
+  began, and a workflow with no successful run for that commit is a refusal that
+  names it. The signed record is the one a release points at, since the
   signature is part of the bundle it names, and the aax run uploads it beside the
   guard's only when `vars.PACE_SIGNING` is set and PACE's four secrets are
   supplied; the step prints which of the two it compared. A record path may be
@@ -1415,14 +1422,18 @@ exists", or a summary
   proof's `voxatl-dmg` artifact still carrying `dist/stage/CHECKS.txt`, and
   `aax.yml` still uploading `aax-record` with both of a bundle's records, the
   guard's and the signer's — since a rename there would leave the step reading an
-  empty directory while every producer stayed green. One case gives the directory
+  empty directory while every producer stayed green. The step that finds the runs
+  is run too, against a stub `gh`: both workflows are asked for the one commit,
+  successful runs only, the ids reach the steps that download them, and a commit
+  with no AAX run is refused by the workflow's name. One case gives the directory
   a guard record that agrees with the image and a signed record that does not, so
   the step is held to comparing the signed one whenever it is there. Ruby for the
-  YAML, no run and no artifact; `.github/workflows/gate-wiring.yml` runs it.
+  YAML, a stub `gh` for the lookup, no run and no artifact;
+  `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on
-  either side is refused with the diff hash it names, a record with no commit
+  either side is refused as not from a clean checkout, a record with no commit
   line is refused as predating the source state, and no arguments is a usage
   error, not a pass.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none

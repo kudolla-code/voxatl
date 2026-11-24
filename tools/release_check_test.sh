@@ -14,7 +14,14 @@
 # <bundle>.signed.txt — and the suite holds the step to comparing the signer's
 the moment both are in the directory it downloads.
 #
+# The runs are found from one commit, not taken as two ids, so the step that asks
+# GitHub is run here too: against a stub gh, which checks the question it asks
+# (both workflows, one commit, successful runs) and that it refuses, naming the
+# workflow, when one of them has no run for that commit.
+#
 # It needs ruby for the YAML and nothing else: no run, no artifact, no network.
+# The lookup step runs against a stub gh, so no token is read and nothing leaves
+# the machine.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,19 +40,20 @@ if ! command -v ruby >/dev/null 2>&1; then
     exit 1
 fi
 
-# ---- the step that compares -------------------------------------------------
-body="$work/compare.sh"
-if ruby -ryaml -e '
-    job = nil
-    (YAML.load_file(ARGV[0])["jobs"] || {}).each do |n, e|
-        Array(e.is_a?(Hash) ? e["steps"] : nil).each do |s|
-            job = s if s.is_a?(Hash) && s["run"].to_s.include?("same_source.sh")
+# ---- the steps, read out of the workflow ------------------------------------
+step_body() { # step_body <text its run: block carries> -> that step's script
+    ruby -ryaml -e '
+        needle = ARGV[1]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
+                print s["run"].to_s if s.is_a?(Hash) && s["run"].to_s.include?(needle)
+            end
         end
-    end
-    abort("no step runs same_source.sh") if job.nil?
-    print job["run"]
-' "$root/.github/workflows/release-check.yml" > "$body" 2> "$work/ruby.log" \
-    && [ -s "$body" ]; then
+    ' "$root/.github/workflows/release-check.yml" "$1"
+}
+
+body="$work/compare.sh"
+if step_body same_source.sh > "$body" 2> "$work/ruby.log" && [ -s "$body" ]; then
     ok "release-check.yml has a step that compares the two records"
 else
     fail "release-check.yml has no step running same_source.sh: $(tail -1 "$work/ruby.log")"
@@ -96,6 +104,107 @@ for under in image/dist/stage/CHECKS.txt aax/VoxAtl.aaxplugin.validated.txt \
         fail "the comparison does not name $under (a rename in either workflow would go unnoticed)"
     fi
 done
+
+# ---- the two runs come from one commit --------------------------------------
+# Two ids typed from memory can name runs of different commits, which is the
+# mistake this job exists to catch, so the step asks GitHub for the newest
+# successful run of each workflow at one commit instead. Its body is run here
+# against a stub gh: the question it asks is checked, and so is its refusal when
+# one workflow has no run for that commit.
+lookup="$work/lookup.sh"
+if step_body 'gh run list' > "$lookup" && [ -s "$lookup" ]; then
+    ok "a step finds both runs from the commit"
+else
+    fail "release-check.yml has no step that looks the runs up by commit"
+fi
+
+# The dispatch takes a commit, and no longer takes run ids.
+inputs="$(ruby -ryaml -e '
+    doc = YAML.load_file(ARGV[0])
+    dispatch = ((doc["on"] || doc[true]) || {})["workflow_dispatch"] || {}
+    print((dispatch["inputs"] || {}).keys.join(" "))
+' "$root/.github/workflows/release-check.yml" 2>/dev/null)"
+case " $inputs " in
+    *" commit "*) ok "the dispatch takes a commit" ;;
+    *) fail "the dispatch takes no commit (inputs: ${inputs:-none})" ;;
+esac
+case " $inputs " in
+    *"-run "*) fail "the dispatch still takes run ids ($inputs): a pair of typed ids is the mistake the check exists to catch" ;;
+    *) ok "and no run ids to type from memory" ;;
+esac
+
+stub="$work/bin"
+mkdir -p "$stub"
+cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_CALLS"
+case "$*" in
+    *headless-proof.yml*) [ -z "${STUB_IMAGE:-}" ] || printf '%s\n' "$STUB_IMAGE" ;;
+    *aax.yml*) [ -z "${STUB_AAX:-}" ] || printf '%s\n' "$STUB_AAX" ;;
+esac
+STUB
+chmod +x "$stub/gh"
+
+sha=0123456789abcdef0123456789abcdef01234567
+run_lookup() { # run_lookup <image id or empty> <aax id or empty> <commit to ask for>
+    rc=0
+    : > "$work/calls"
+    : > "$work/env"
+    ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
+        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="$3" \
+        STUB_IMAGE="$1" STUB_AAX="$2" bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
+}
+
+run_lookup 4111 4222 ""
+if [ "$rc" -eq 0 ]; then
+    ok "a successful run of each workflow exits 0"
+else
+    fail "a successful run of each workflow exits 0 (got $rc: $(tail -1 "$work/out"))"
+fi
+if grep -qx 'IMAGE_RUN=4111' "$work/env" && grep -qx 'AAX_RUN=4222' "$work/env"; then
+    ok "and hands both ids to the steps that download them"
+else
+    fail "and hands both ids on (env: $(tr '\n' ' ' < "$work/env"))"
+fi
+for asked in headless-proof.yml aax.yml "--commit $sha" "--status success"; do
+    if grep -qF -- "$asked" "$work/calls"; then
+        ok "it asks for $asked"
+    else
+        fail "it does not ask for $asked (calls: $(tr '\n' ' ' < "$work/calls"))"
+    fi
+done
+
+# A run of each has to be the thing the downloads use: an id found and then not
+# passed on is the same as no lookup at all.
+downloads="$(step_body 'gh run download')"
+if printf '%s\n' "$downloads" | grep -qF '"$IMAGE_RUN"' \
+        && printf '%s\n' "$downloads" | grep -qF '"$AAX_RUN"'; then
+    ok "the downloads take the ids the lookup found"
+else
+    fail "the downloads do not take the ids the lookup found"
+fi
+
+# One workflow with no successful run for the commit is a refusal that names it:
+# the ordinary way to meet it is dispatching while the proof is still building.
+run_lookup 4111 "" ""
+if [ "$rc" -eq 1 ]; then
+    ok "no AAX run for the commit exits 1"
+else
+    fail "no AAX run for the commit exits 1 (got $rc)"
+fi
+if grep -qF 'no successful aax.yml run' "$work/out"; then
+    ok "and names the workflow it could not find"
+else
+    fail "and names the workflow it could not find ($(tail -1 "$work/out"))"
+fi
+
+# A named commit is the one asked about, not the dispatch's own.
+run_lookup 4111 4222 91a0bb3c55de
+if grep -qF -- '--commit 91a0bb3c55de' "$work/calls"; then
+    ok "a named commit is the one asked about"
+else
+    fail "a named commit is the one asked about (calls: $(tr '\n' ' ' < "$work/calls"))"
+fi
 
 # ---- the refusals, on records laid out as the downloads leave them ----------
 # same_source.sh is called by relative path, so the stub tree stands where the
