@@ -1398,7 +1398,10 @@ anchored to their logs by `Tools/readme_counts.py`.
 - `tools/juce_pin.sh`: the JUCE pin, read out of `native/bootstrap.sh` — the
   commit the three jobs key their `actions/cache` entry on, which is also the
   commit `bootstrap.sh` refuses the clone without, and `--tag` for the tag it is
-  fetched by. One reader, where each workflow used to carry its own sed: a bump
+  fetched by. `--verify` asks upstream whether that tag still points at that
+  commit — the question `bootstrap.sh` otherwise answers after a clone, ninety
+  minutes into a packaging run. It is the one mode that needs network, which is
+  why it is run by hand before a bump rather than in CI. One reader, where each workflow used to carry its own sed: a bump
   moves every key or none, and a pin line that stops parsing fails the job that
   needed the key instead of writing `juce-` into it — a key every pin would then
   share, so nothing would ever miss the cache again.
@@ -1406,9 +1409,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   prints is `native/bootstrap.sh`'s, read there by python rather than by the same
   parser; a bump to both lines moves the key and the tag with no other edit; and
   a missing, doubled or short pin line is refused with the count or the value in
-  the message. It also refuses a workflow that keys on the pin but extracts it
-  itself, which is the state the three drifted into. No runner, no network, no
-  JUCE checkout.
+  the message. `--verify` is held against a local repository holding a
+  lightweight tag and an annotated one — the second only to read through to a
+  commit that is not its tag object, since JUCE tags 8.0.4 lightweight and that
+  branch would otherwise never run. It also refuses a workflow that keys on the
+  pin but extracts it itself, which is the state the three drifted into. No
+  runner, no network, no JUCE checkout.
 - `tools/action_pins.py`: the pinned actions and the release each commit is. A
   `uses:` names a commit and the comment beside it claims a version; dependabot
   moves both, a hand edit can move one, and a `# v4` over a v3 commit is a claim

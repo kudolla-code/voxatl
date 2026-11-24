@@ -86,6 +86,64 @@ refuses "a pin that is not a commit" "$work/short.sh" "not a 40-hex commit"
 
 refuses "a file that is not there" "$work/absent.sh" "no such file"
 
+# `--verify` asks upstream whether the tag still points at the pin, which is the
+# question that costs a packaging run to answer the other way. A local repository
+# stands in for github here: the mode takes `--remote`, so the answer is tested
+# without network, and the network is only where a person points it.
+if ! command -v git >/dev/null 2>&1; then
+    fail "git is needed to build the remote fixture, and is not on PATH"
+else
+    remote="$work/remote"
+    git -c init.defaultBranch=main init -q "$remote"
+    git -C "$remote" -c user.name=test -c user.email=test@example.com \
+        commit -q --allow-empty -m "the commit the tag points at"
+    git -C "$remote" tag 8.0.4
+    at_tag="$(git -C "$remote" rev-parse HEAD)"
+
+    printf 'juce_tag="8.0.4"\njuce_commit="%s"\n' "$at_tag" > "$work/at-tag.sh"
+    out="$(pin --verify --remote "$remote" "$work/at-tag.sh" 2>&1)"; rc=$?
+    if [ "$rc" = 0 ] && printf '%s' "$out" | grep -qF "tag 8.0.4 is $at_tag"; then
+        ok "a tag that still points at the pinned commit verifies against a remote"
+    else
+        fail "a tag at the pinned commit gave exit $rc: $out"
+    fi
+
+    printf 'juce_tag="8.0.4"\njuce_commit="0123456789abcdef0123456789abcdef01234567"\n' \
+        > "$work/moved.sh"
+    out="$(pin --verify --remote "$remote" "$work/moved.sh" 2>&1)"; rc=$?
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -qF "not the pinned 0123456789abcdef0123456789abcdef01234567"; then
+        ok "a tag that moved off the pinned commit is refused, naming both commits"
+    else
+        fail "a moved tag gave exit $rc: $out"
+    fi
+
+    # JUCE tags 8.0.4 lightweight, so the peeled branch would otherwise never run:
+    # an annotated tag answers with its tag object first, whose sha is not the
+    # commit, and reading it without peeling would refuse every annotated pin.
+    git -C "$remote" -c user.name=test -c user.email=test@example.com \
+        commit -q --allow-empty -m "a second commit"
+    git -C "$remote" -c user.name=test -c user.email=test@example.com \
+        tag -a 8.0.5 -m "annotated upstream"
+    annotated="$(git -C "$remote" rev-parse HEAD)"
+    tag_object="$(git -C "$remote" rev-parse refs/tags/8.0.5)"
+    printf 'juce_tag="8.0.5"\njuce_commit="%s"\n' "$annotated" > "$work/annotated.sh"
+    out="$(pin --verify --remote "$remote" "$work/annotated.sh" 2>&1)"; rc=$?
+    if [ "$rc" = 0 ] && [ "$tag_object" != "$annotated" ] \
+       && printf '%s' "$out" | grep -qF "is $annotated"; then
+        ok "an annotated tag is read through to its commit, not taken at its tag object"
+    else
+        fail "an annotated tag gave exit $rc: $out"
+    fi
+
+    printf 'juce_tag="9.9.9"\njuce_commit="%s"\n' "$at_tag" > "$work/no-tag.sh"
+    out="$(pin --verify --remote "$remote" "$work/no-tag.sh" 2>&1)"; rc=$?
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -qF "has no tag 9.9.9"; then
+        ok "a tag the remote does not have is refused, rather than read as a missing pin"
+    else
+        fail "an absent tag gave exit $rc: $out"
+    fi
+fi
+
 # One home: every job whose cache key is this pin reads it from the tool, and
 # none keeps its own extraction beside it — the state that let the three drift.
 keyed=0
