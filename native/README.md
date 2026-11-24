@@ -1214,12 +1214,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   tag, and every workflow opens with
   `permissions: contents: read` and no scope that writes — a block granting
   `issues: write` beside it is a write token whatever the first line says. A
-  workflow that does not parse is refused once, by name and with the parser's
-  own line, and so is one that parses into something a workflow is not — a list,
-  a job that is not a mapping, a `steps` block that is not a list — since each of
-  those reads as no steps and blames every suite. One line, where the alternative
-  was a wall of "run by no step" over a file nobody could read: the file is the
-  failure, not the wiring. It
+  workflow this test cannot read is refused once, by name and reason — the
+  parser's own line, or the shape that is not a workflow: a list, a job that is
+  not a mapping, a `steps` block that is not a list, each of which reads as no
+  steps and blames every suite. One line rather than a wall of "run by no step"
+  over a file nobody could read: the file is the failure, not the wiring. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build. A second job in that file runs

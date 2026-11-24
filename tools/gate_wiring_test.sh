@@ -90,22 +90,25 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
 cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it will not parse
     ruby -ryaml -e '
+        # One line on stderr, no backtrace, exit 2: the loader and the shape
+        # checks below share it, so a file that is not a workflow reads the same
+        # way whichever way it is not one.
+        def refuse(message)
+            warn message
+            exit 2
+        end
         w = begin
               YAML.load_file(ARGV[0])
             rescue StandardError => e
-              # One line, no backtrace, and without the (path): prefix the
-              # parser puts on it: bash names the workflow already.
-              warn e.message.to_s.split("\n").first.sub(/\A\([^)]*\): /, "")
-              exit 2
+              # Without the (path): prefix the parser puts on it — bash names
+              # the workflow already.
+              refuse e.message.to_s.split("\n").first.sub(/\A\([^)]*\): /, "")
             end
         # A file that parses into something else is the same wall by another
         # door: a list, a job that is not a mapping or a steps block that is not
         # a list reads as "no steps", and every suite is then reported as run by
-        # nothing. Named here, once, beside the errors the loader reports.
-        unless w.is_a?(Hash)
-            warn "the file holds #{w.class}, not a workflow mapping"
-            exit 2
-        end
+        # nothing.
+        refuse "the file holds #{w.class}, not a workflow mapping" unless w.is_a?(Hash)
         on = w["on"] || w[true]
         pr = nil
         if on.is_a?(Hash) && on.key?("pull_request")
@@ -129,23 +132,16 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it wil
                 elsif entries.empty? then "all"
                 else "paths" end] + entries
         jobs = w["jobs"]
-        unless jobs.nil? || jobs.is_a?(Hash)
-            warn "the file holds #{jobs.class} where the jobs mapping belongs"
-            exit 2
-        end
+        refuse "the file holds #{jobs.class} where the jobs mapping belongs" \
+            unless jobs.nil? || jobs.is_a?(Hash)
         (jobs || {}).each do |who, job|
-            unless job.is_a?(Hash)
-                warn "job \"#{who}\" is not a mapping"
-                exit 2
-            end
+            refuse "job \"#{who}\" is not a mapping" unless job.is_a?(Hash)
             steps = job["steps"]
-            unless steps.nil? || steps.is_a?(Array)
-                warn "job \"#{who}\" has steps that are not a list"
-                exit 2
-            end
+            refuse "job \"#{who}\" has steps that are not a list" \
+                unless steps.nil? || steps.is_a?(Array)
         end
         runs = []
-        (jobs.is_a?(Hash) ? jobs : {}).each_value do |job|
+        (jobs || {}).each_value do |job|
             Array(job["steps"]).each do |step|
                 runs << step["run"] if step.is_a?(Hash) && step["run"]
             end
@@ -743,10 +739,17 @@ printf 'name: "unterminated\n' > "$tmp/refuse/broken.yml"
 printf -- '- one\n- two\n' > "$tmp/refuse/listed.yml"
 printf 'jobs:\n  a:\n    steps: oops\n' > "$tmp/refuse/steps.yml"
 refusals="$(unparsable_in "$tmp/refuse")"
-refused="$(printf '%s' "$refusals" | tr ';' '\n' | grep -c . || true)"
-if [ "$refused" = 3 ] \
-   && printf '%s' "$refusals" | grep -qF 'broken.yml (found unexpected end of stream' \
-   && printf '%s' "$refusals" | grep -qF 'listed.yml (the file holds Array' \
+entries="$(printf '%s' "$refusals" | tr -cd ';' | wc -c | tr -d ' ')"
+lines="$(printf '%s' "$refusals" | wc -l | tr -d ' ')"
+# The parser is not quoted: the runner has another psych, and the claim is a
+# named file with a reason, not that reason word for word. What is held is the
+# shape — one entry per file on one line, with a reason rather than a ruby frame
+# — and the two messages this tree writes itself.
+if [ "$entries" = 3 ] && [ "$lines" = 0 ] \
+   && printf '%s' "$refusals" | grep -qF 'broken.yml (' \
+   && ! printf '%s' "$refusals" | grep -qF '()' \
+   && ! printf '%s' "$refusals" | grep -qF '(-e:' \
+   && printf '%s' "$refusals" | grep -qF 'listed.yml (the file holds Array, not a workflow mapping)' \
    && printf '%s' "$refusals" | grep -qF 'steps.yml (job "a" has steps that are not a list)'; then
     ok "an unreadable workflow is refused once, by name and reason, not as suites no step runs"
 else
