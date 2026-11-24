@@ -28,9 +28,9 @@ on:
     branches: [main]
   pull_request:
     paths:
-      # Its own file, not the directory: verdict_pin_test.sh reads this workflow's
-      # verdict step out of it and runs the body, so an edit here has to wake that
-      # suite. No other file under .github/workflows is a suite's subject.
+      # Its own file, not the directory: this job is the only thing that executes
+      # these steps, so an edit here has to wake it. The suites that read the
+      # bodies out of it run in gate-wiring.yml, which wakes on the directory.
       - ".github/workflows/clean-package.yml"
       - "packaging/**"
       - "native/**"
@@ -116,13 +116,6 @@ jobs:
       # second, and the file it describes is the only thing it needs.
       - name: the checksum beside the image
         run: bash tools/publish_hash_test.sh
-
-      # The step this job reads the verdict with, on logs a run could leave: it
-      # is taken out of this file and run, so a regex loosened until any passing
-      # line counts, or a verifier summary reworded until none does, fails here
-      # rather than in a run that guards nothing. Ruby, and a second.
-      - name: the verdict step refuses what it must
-        run: bash tools/verdict_pin_test.sh
 
       # The file a --no-checks run leaves: its name is read out of build-dmg.sh,
       # an image is made holding it, and the verifier has to refuse that image by

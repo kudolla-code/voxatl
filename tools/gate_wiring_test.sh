@@ -232,6 +232,11 @@ reads_of() { # reads_of <workflow file> -> one path per line
     : > "$walked"
     { for suite in $(suites_of "$1"); do about_of "$suite"; done
       named_paths "$runs/$name" names
+      # A workflow is read by the runner that executes it, and nothing in the
+      # job's own text says so: its file is the read behind the entry that wakes
+      # the job when one of its steps is edited — the only job that runs them —
+      # so it counts here the way `git status` reads `.gitignore` below.
+      printf '.github/workflows/%s\n' "$name"
       grep -q 'git status' "$runs/$name" && printf '.gitignore\n'
       true
     } > "$reads"

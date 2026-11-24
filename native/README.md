@@ -1372,8 +1372,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   hour. The body is read out of the workflow rather than copied into the test,
   and the line it must accept is rendered from `tools/verify-image.sh`'s own
   summary text, so the verifier's spelling and the step's reader are held
-  together. It needs ruby for the YAML, no image and no mount;
-  `.github/workflows/clean-package.yml` runs it before the package.
+  together. It needs ruby for the YAML, no image and no mount, so
+  `.github/workflows/gate-wiring.yml` runs it rather than the packaging job it
+  reads the body out of: the body is a file, not a build.
 - `tools/skip_pin_test.sh`: the verifier-summary pin in
   `.github/workflows/headless-proof.yml`. That job runs on a Mac with a console,
   so `tools/verify-image.sh` really does skip its AU half there and its summary
