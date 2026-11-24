@@ -1170,7 +1170,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   Dependabot config it parses — and any other path it names that git tracks,
   which is how `aax_validate_test.sh` is about `native/CMakeLists.txt`, the file
   its constants check reads; a path it only built (`dist/`, `native/build`) is not
-  one, since no commit changes it and a fresh clone does not carry it. Read from
+  one, since no commit changes it and a fresh clone does not carry it. That file
+  is asked for by name, because a subject exists only while its file does: a
+  deleted CMake file would otherwise fall out of the set and shrink what the job
+  has to list rather than fail anything. Read from
   its own text, each job that lists paths has to reach every one of them, not
   some: one reached and two missed is two changes nobody answers for, and a
   suite two jobs run is only as covered as the job whose list is narrower. The

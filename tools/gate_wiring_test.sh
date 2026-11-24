@@ -485,11 +485,17 @@ fi
 # is reached by nothing and a job without that tree in its paths passes here. A
 # build's own output stays out for the opposite reason: no commit can change it,
 # and a fresh clone does not carry it.
-beyond="$(about_of aax_validate_test.sh | grep -vE '^(tools|\.github)/' | head -1)"
-if [ -n "$beyond" ]; then
-    ok "a suite's subjects reach past tools/ and .github/ ($beyond)"
+# The file asked for here is named, not merely "somewhere outside tools/". A
+# subject is read from a suite's own text and kept only while the file exists, so
+# a deleted file stops being a subject and the requirement shrinks to whatever is
+# left: nothing fails, the paths that answered for the CMake constants are no
+# longer demanded, and the hole only widens when the suite gains another subject
+# outside tools/ for the generic question to rest on.
+cmake="$(about_of aax_validate_test.sh | grep -xF 'native/CMakeLists.txt')"
+if [ -n "$cmake" ]; then
+    ok "aax_validate_test.sh is about $cmake, so deleting it fails here rather than narrowing the list"
 else
-    fail "aax_validate_test.sh is about no committed file outside tools/: its constants check would be unguarded"
+    fail "native/CMakeLists.txt is no subject of aax_validate_test.sh: the file is gone, or the suite stopped naming the one its constants check reads, and no paths list answers for it"
 fi
 if tracked tools/gate_wiring_test.sh \
    && ! tracked native/build/host_test_artefacts/Release/host_test; then

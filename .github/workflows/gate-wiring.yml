@@ -17,12 +17,16 @@ on:
       - ".github/dependabot.yml"   # this test reads the config that moves the pins
       - "tools/**"
       - "native/README.md"
+      # Held to aax_validate_test.sh's subject set by name: a deletion or a move
+      # has to wake the test that asks for it, or the requirement shrinks here.
+      - "native/CMakeLists.txt"
   pull_request:
     paths:
       - ".github/workflows/**"
       - ".github/dependabot.yml"
       - "tools/**"
       - "native/README.md"
+      - "native/CMakeLists.txt"
   workflow_dispatch:
 
 concurrency:
