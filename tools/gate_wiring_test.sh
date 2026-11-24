@@ -119,9 +119,9 @@ paths_of() { # paths_of <workflow file> -> its pull_request path entries
 # What a suite is about is the files a change would land in: the suite itself,
 # every script it names under tools/, and any workflow it reads a step out of —
 # the three pin suites run the body of a step in the file they name. A suite
-# that reads one says so, which is why the text is enough — and a sibling test it
-# names is not a subject, or every suite would be about every other one. Names
-# that are not in the tree are prose, not paths.
+# that reads one says so, which is why the text is enough — and a sibling test
+# it names is not a subject, or every suite would be about every other one.
+# Names that are not in the tree are prose, not paths.
 about_of() { # about_of <suite> -> one path per line
     { printf 'tools/%s\n' "$1"
       grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
@@ -247,6 +247,12 @@ action_of() { # action_of <uses line>
     printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/^- //' \
         -e 's/^uses:[[:space:]]*//' -e 's/[[:space:]]*#.*$//'
 }
+# Dependabot rewrites the version in the same-line comment as it moves a SHA, and
+# nothing else: a pin without one is bumped without a reviewer being told which
+# release it moved to. The comment is part of the pin for that reason.
+version_of() { # version_of <uses line> -> v4.1.2, when the comment names one
+    printf '%s\n' "$1" | sed -n 's/^[^#]*#[[:space:]]*\(v[0-9][0-9.]*\).*$/\1/p'
+}
 for wf in "$root"/.github/workflows/*.yml; do
     w="$(basename "$wf")"
     while IFS= read -r found; do
@@ -254,6 +260,12 @@ for wf in "$root"/.github/workflows/*.yml; do
         text="$(action_of "${found#*:}")"
         if pinned "$text"; then
             ok "$w pins $text by commit"
+            ver="$(version_of "${found#*:}")"
+            if [ -n "$ver" ]; then
+                ok "$w's $text names $ver for Dependabot and the reviewer"
+            else
+                fail "$w pins $text with no # vN comment, so nothing says which release it is and Dependabot has no version to move"
+            fi
         else
             fail "$w takes $text by tag, so what runs can change under this commit"
         fi
@@ -283,6 +295,20 @@ if [ "$entries" -gt 0 ]; then
 else
     fail "no pull_request path entries were read: the scan is not looking where the paths are"
 fi
+# Something has to move the pins: a SHA nobody bumps is a dependency that silently
+# stops receiving fixes, and the config that bumps it is a file like any other.
+dep="$root/.github/dependabot.yml"
+if [ -f "$dep" ] && ruby -ryaml -e '
+    c = YAML.load_file(ARGV[0])
+    e = Array(c["updates"]).find { |u| u.is_a?(Hash) && u["package-ecosystem"] == "github-actions" }
+    abort("no github-actions entry") if e.nil?
+    abort("directory is #{e["directory"].inspect}") unless e["directory"].to_s == "/"
+' "$dep" 2> /dev/null; then
+    ok "dependabot.yml asks for github-actions at the repository root"
+else
+    fail "no .github/dependabot.yml asking for github-actions on /, so the pins are never bumped"
+fi
+
 # The reach check is only worth its lines if it can say no as well as yes, on
 # YAML it has not seen: one entry, asked for a file under it and one beside it,
 # and the three trigger shapes that decide whether the question is asked at all.

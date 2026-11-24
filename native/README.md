@@ -1114,6 +1114,14 @@ the tool takes the logs only:
   `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build.
+- `.github/dependabot.yml`: what moves the action pins. It asks for the
+  `github-actions` ecosystem at the repository root, weekly, with both actions
+  in one group so the pair is reviewed together. Dependabot works off the `# vN`
+  comment on each `uses:` line and rewrites SHA and comment in the same diff,
+  so a security release upstream arrives with its version visible instead of a
+  pin ageing unseen — which is why `tools/gate_wiring_test.sh` fails a pinned
+  line with no comment, and fails if this file stops asking for that ecosystem
+  at `/`.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.

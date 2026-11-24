@@ -1,0 +1,21 @@
+# The pins in .github/workflows are what runs; this is what moves them.
+#
+# Dependabot reads the `# vN` comment on each `uses:` line and, when a newer
+# release lands, bumps the commit SHA and that comment together — so an action
+# security fix arrives as a reviewable diff instead of the pin ageing quietly.
+# The comment is therefore part of the pin: tools/gate_wiring_test.sh fails a
+# `uses:` line without one, and fails if this file stops asking for the
+# github-actions ecosystem at the repository root.
+version: 2
+
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # One pull request for all of them: two actions, reviewed together, rather
+    # than a PR per line arriving on the same morning.
+    groups:
+      github-actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
