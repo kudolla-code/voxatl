@@ -60,6 +60,10 @@ summary() { printf '\ngate_wiring  %d checks, %d failures\n' "$checks" "$failure
 # the workflows rather than the missing interpreter. It is the suite that would
 # report "nothing is wired" for a reason nobody expected, so it refuses first,
 # with the message the other YAML-reading suites give.
+# A workflow that does not parse is the same failure one layer down: it has no
+# steps and no paths to read either, so every last suite reports as unwired and
+# no message names the file that broke. It is refused once, by name and with the
+# parser's own line, before any of the scans run.
 if ! command -v ruby >/dev/null 2>&1; then
     fail "ruby is needed to read the workflows' steps and paths, and is not on PATH"
     summary
@@ -80,9 +84,16 @@ fi
 # than asked the reach question.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
-cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>
+cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it will not parse
     ruby -ryaml -e '
-        w = YAML.load_file(ARGV[0])
+        w = begin
+              YAML.load_file(ARGV[0])
+            rescue StandardError => e
+              # One line, no backtrace, and without the (path): prefix the
+              # parser puts on it: bash names the workflow already.
+              warn e.message.to_s.split("\n").first.sub(/\A\([^)]*\): /, "")
+              exit 2
+            end
         on = w["on"] || w[true]
         pr = nil
         if on.is_a?(Hash) && on.key?("pull_request")
@@ -108,9 +119,21 @@ cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>
         end
         File.write(ARGV[1], meta.join("\n") + "\n")
         File.write(ARGV[2], runs.join("\n") + "\n")
-    ' "$1" "$prs/$(basename "$1")" "$runs/$(basename "$1")"
+    ' "$1" "$prs/$(basename "$1")" "$runs/$(basename "$1")" \
+        2> "$tmp/parse.$(basename "$1").log" || return 1
 }
-for wf in "$root"/.github/workflows/*.yml; do cache "$wf"; done
+# One refusal for the whole scan, so the failure is the YAML and not twenty
+# reports about a tree this suite could not read.
+unparsed=""
+for wf in "$root"/.github/workflows/*.yml; do
+    cache "$wf" \
+        || unparsed="$unparsed $(basename "$wf") ($(head -1 "$tmp/parse.$(basename "$wf").log"));"
+done
+if [ -n "$unparsed" ]; then
+    fail "a workflow this test cannot parse:$unparsed no suite is run by a file that will not load, so every check below would blame the wiring for the YAML"
+    summary
+    exit 1
+fi
 trigger_of() { head -n 1 "$prs/$(basename "$1")"; }
 paths_of() { tail -n +2 "$prs/$(basename "$1")"; }
 

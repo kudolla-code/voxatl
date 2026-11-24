@@ -1206,7 +1206,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   halves of what a workflow may be as well: `uses:` names a commit rather than a
   tag, and every workflow opens with
   `permissions: contents: read` and no scope that writes — a block granting
-  `issues: write` beside it is a write token whatever the first line says. It
+  `issues: write` beside it is a write token whatever the first line says. A
+  workflow that does not parse is refused once, by name and with the parser's
+  own line, instead of as a wall of suites run by no step: the YAML is the
+  failure, not the wiring. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build.
