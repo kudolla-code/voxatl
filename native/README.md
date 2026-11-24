@@ -1346,8 +1346,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   scan after the registrar restart is still running at the ceiling — which has to
   stop it in a second or two rather than after the scan, leave nothing of the
   process it started, and name the command it was waiting on. What it cannot
-  reach is the run around the step: that `build-dmg.sh` calls it, and that a
-  non-zero verdict ends the run, are still only exercised by a packaging run.
+  reach is running it from the run: the caller is pinned where it is written —
+  the call, its log, and the die on a verdict — so a rename or a dropped branch
+  fails here, while a packaging run is still the only thing that executes the
+  branch against a built AU.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
   the command's own status when it finished and `143` when it had to be stopped —
   is what the run puts its four `host_test` launches, the Intel pair's own auval

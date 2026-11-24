@@ -11,9 +11,11 @@
 # running when the ceiling arrives — are decided here instead of by whatever this
 # Mac's registrar happens to be doing.
 #
-# What it cannot reach is the run around the step: that build-dmg.sh calls it at
-# all, and that a non-zero verdict ends the run, are still exercised only by a
-# packaging run. Nothing here needs a Mac, an Audio Unit, or auval itself.
+# What it cannot reach is running the step from the run: the caller is pinned
+# where it is written — the call, its log, and the die on a verdict — so a rename
+# or a dropped branch fails here, but a packaging run is still the only thing that
+# executes the branch against a built AU. Nothing here needs a Mac, an Audio Unit,
+# or auval itself.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -138,6 +140,17 @@ if grep -q 'die "\$AUVAL_STEP_PROBLEM"' "$work/step.sh" \
     ok "the run's auval step is where it was: a pass notes, a problem kills the run"
 else
     fail "the run's auval step is where it was (extracted: $(printf '%s' "$(cat "$work/step.sh")" | tr '\n' '|'))"
+fi
+# The body above is found by its text, so a run that stopped calling the step, or
+# called it and ignored the answer, would leave a body this suite still proves.
+# The caller itself is one line in build-dmg.sh, and it is read here rather than
+# extracted: a rename, another log, or a verdict nothing dies on fails this.
+caller="$root/tools/build-dmg.sh"
+if grep -Fq 'if auval_step "$workdir/auval.log"; then' "$caller" \
+    && grep -Fq 'die "$AUVAL_STEP_PROBLEM"' "$caller"; then
+    ok "build-dmg.sh still calls the step and dies on a verdict it did not like"
+else
+    fail "build-dmg.sh still calls the step and dies on a verdict it did not like (needs 'if auval_step \"\$workdir/auval.log\"; then' and 'die \"\$AUVAL_STEP_PROBLEM\"')"
 fi
 cat > "$work/run-step.sh" <<'RUN'
 set -u
