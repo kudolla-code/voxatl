@@ -894,9 +894,13 @@ anchored to their logs by `Tools/readme_counts.py`.
 - **The failure upload has no test.** `clean-package.yml`'s
   `clean-package-record` artifact parses as YAML and nothing more; no failed run
   has produced one.
-- **Ruby is assumed.** `tools/gate_wiring_test.sh`, `verdict_pin_test.sh`,
-  `guard_pin_test.sh`, `release_check_test.sh` and `skip_pin_test.sh` read the
-  workflows with it, and the jobs' "tools the run needs" steps do not assert it.
+- **Ruby is assumed.** Six suites read the workflows with it —
+  `tools/gate_wiring_test.sh`, `verdict_pin_test.sh`, `guard_pin_test.sh`,
+  `release_check_test.sh`, `release_gate_test.sh` and `skip_pin_test.sh` — as
+  does `tools/run_workflow.sh`, and each of them refuses with its own message
+  when it is missing, so a job without ruby fails naming ruby rather than the
+  workflows. No job's "tools the run needs" step installs or asserts it, and no
+  runner image has been checked for it.
 - **No workflow has run on a real runner.** `tools/run_workflow.sh` walks a
   workflow's `run:` bodies on this machine, in file order, with `RUNNER_TEMP`
   set — which is not a runner: no matrix, no secrets, no `github.*` context. A

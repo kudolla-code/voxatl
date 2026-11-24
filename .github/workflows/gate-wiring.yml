@@ -37,7 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
-      # Ruby reads the paths lists out of the YAML; the rest is grep and sed.
+      # Ruby reads the steps and the paths out of the YAML; the rest is grep and
+      # sed. The suite refuses with its own message when it is missing, rather
+      # than reporting every suite as run by no step.
       - name: every suite is wired, and no action rides a tag
         run: bash tools/gate_wiring_test.sh
 

@@ -42,6 +42,18 @@ ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 summary() { printf '\ngate_wiring  %d checks, %d failures\n' "$checks" "$failures"; }
 
+# Ruby is what reads the steps and the paths out of the YAML. Without it every
+# workflow parses as empty and the suite fails twenty-five times — every suite
+# "run by no step", every paths list "not looking where the paths are" — naming
+# the workflows rather than the missing interpreter. It is the suite that would
+# report "nothing is wired" for a reason nobody expected, so it refuses first,
+# with the message the other YAML-reading suites give.
+if ! command -v ruby >/dev/null 2>&1; then
+    fail "ruby is needed to read the workflows' steps and paths, and is not on PATH"
+    summary
+    exit 1
+fi
+
 # One parse per workflow answers both questions: what its pull_request trigger
 # says, and what each step runs. A workflow named in a comment is not a step,
 # and the YAML is the only place that knows which strings the job executes.
