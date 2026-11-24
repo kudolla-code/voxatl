@@ -1280,15 +1280,21 @@ exists", or a summary
   answer, no evidence at all. It runs on a hosted runner, so a change to what the
   proof records or excuses is caught while no headless Mac is online.
 - `tools/same_source.sh`: the release check that refuses an image and an AAX
-  bundle built from different source states. "Same source" means the same commit
-  with both records saying the tree matched it — not a shared hash, since the
-  image's hashes cover what it staged and the bundle's cover the bundle, and not
-  a date either. A record saying "with changes since that commit" is refused
-  rather than compared: two dirty trees are not one source even at one commit.
-  It reads the image's `CHECKS.txt` and `<bundle>.validated.txt`, both written
-  from `tools/tree_hash.sh`'s `source_state`, and its `--commit <12 hex>`
-  `<bundle>` form holds one artefact to the checkout that built it — which is
-  how `aax.yml` refuses a bundle built from another commit. The cross-artefact
+  bundle built from different source states. "Same source" means the same
+  commit, with both records saying the tree matched it. The bundle's record
+  carries a `tree_hash` of its own, and the image's record carries hashes of
+  what it staged; none of those is compared, because each names files the
+  other build never touched. What both records do name — written by
+  `tools/tree_hash.sh`'s `source_state` — is the commit and whether the tree
+  matched it, which is the
+  claim a release makes and one a person can check with `git`. Not a shared
+  hash, and not a date either. A record saying "with changes since that commit"
+  is refused rather than compared: two dirty trees are not one source even at
+  one commit.
+  It reads the image's `CHECKS.txt` and `<bundle>.validated.txt` (or
+  `.signed.txt`), and its `--commit <12 hex>` `<bundle>` form holds one artefact
+  to the checkout that built it — which is how `aax.yml` refuses a bundle built
+  from another commit. The cross-artefact
   form runs where both are in hand, which is
   `.github/workflows/release-check.yml`: it takes the ids of a headless proof
   run and an AAX run, downloads the image's `CHECKS.txt` and the bundle's guard
