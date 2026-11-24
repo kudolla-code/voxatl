@@ -28,8 +28,9 @@ record() { # record <file> <commit value>
     } > "$1"
 }
 bundle_with() { # bundle_with <dir> <commit value>
+    # The directory is there to be passed as a bundle, which is how a person runs
+    # this; nothing in it is read, because the record sits beside it.
     mkdir -p "$1/VoxAtl.aaxplugin"
-    : > "$1/VoxAtl.aaxplugin/Contents-MAC"
     record "$1/VoxAtl.aaxplugin.validated.txt" "$2"
 }
 run() { # run <arguments...> -> sets code and out

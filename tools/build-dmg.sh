@@ -378,6 +378,14 @@ printf '%s\n' native/bootstrap.sh >> "$tools_ran"
 bash native/bootstrap.sh
 
 # ---- plug-ins -------------------------------------------------------------
+# The tree as this build finds it, before anything is compiled. The record names
+# the sources the image was built from, and a file the build itself writes is not
+# one of those: taken at the end, `git status` would report the run's own output
+# and the record would say the sources had moved. What is in this line now — an
+# edit, a stray file already there — is still said, which is what
+# tools/same_source.sh refuses.
+record_state="$(source_state "$root")"
+
 step "building the AU and VST3"
 if [ ! -f native/build/CMakeCache.txt ]; then
     python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
@@ -1445,10 +1453,6 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # hashed. It is a file rather than two functions here because
 # tools/verify-image.sh reads these hashes back and has to recompute them the same
 # way.
-
-# Asked once: each call walks git status, so two calls are twice the walk and can
-# answer from two moments of the build.
-record_state="$(source_state "$root")"
 
 record_juce="native/third_party/JUCE is not a git checkout"
 if git -C "$root/native/third_party/JUCE" rev-parse --git-dir >/dev/null 2>&1; then

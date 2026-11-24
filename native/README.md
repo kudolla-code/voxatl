@@ -1393,8 +1393,11 @@ exists", or a summary
   `tools/tree_hash.sh`'s `source_state` — is the commit, bare when the tree
   matched it and with `, with changes since that commit` after it when it did
   not, which is the claim a release makes and one a person can check with `git`.
-  One line rather than a commit and a separate clean-or-dirty line, because two
-  halves of one fact can be read two ways. Not a shared hash, not a file
+  Each writer takes that line before it compiles anything, so a file a build
+  writes cannot make its own record say the sources moved, while an edit or a
+  stray file already there is still said. One line rather than a commit and a
+  separate clean-or-dirty line, because two halves of one fact can be read two
+  ways. Not a shared hash, not a file
   manifest (each record carries one hash, not a list), and not a date either. A
   record saying "with changes since that commit" is refused rather than
   compared: two dirty trees are not one source even at one commit.
