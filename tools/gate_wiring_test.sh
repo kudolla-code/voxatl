@@ -40,7 +40,38 @@ summary() { printf '\ngate_wiring  %d checks, %d failures\n' "$checks" "$failure
 # named in a comment is not a step, and the YAML is the only place that knows
 # which strings the job actually executes.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-runs="$tmp/runs"; paths="$tmp/paths"; mkdir -p "$runs" "$paths"
+# A job's pull_request trigger has three answers, and the reach question needs
+# all three: no trigger, a trigger that names no paths (wakes on every pull
+# request), and a trigger that names paths. The first line of each cache file is
+# the answer, the rest are the entries.
+pr_of() { # pr_of <workflow file> -> none | all | paths, then its entries
+    ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        on = w["on"] || w[true]
+        pr = nil
+        if on.is_a?(Hash) && on.key?("pull_request")
+            pr = on["pull_request"] || {}
+        elsif on.is_a?(Array) && on.include?("pull_request")
+            pr = {}
+        end
+        if pr.nil?
+            puts "none"
+        else
+            entries = Array(pr.is_a?(Hash) ? pr["paths"] : nil)
+            puts(entries.empty? ? "all" : "paths")
+            entries.each { |e| puts e }
+        end
+    ' "$1"
+}
+trigger_of() { # trigger_of <workflow file> -> none | all | paths
+    if [ -f "$prs/$(basename "$1")" ]; then
+        head -n 1 "$prs/$(basename "$1")"
+    else
+        pr_of "$1" | head -n 1
+    fi
+}
+prs="$tmp/prs"
+runs="$tmp/runs"; mkdir -p "$runs" "$prs"
 for wf in "$root"/.github/workflows/*.yml; do
     ruby -ryaml -e '
         w = YAML.load_file(ARGV[0])
@@ -51,12 +82,7 @@ for wf in "$root"/.github/workflows/*.yml; do
             end
         end
     ' "$wf" > "$runs/$(basename "$wf")"
-    ruby -ryaml -e '
-        w = YAML.load_file(ARGV[0])
-        on = w["on"] || w[true]
-        pr = on.is_a?(Hash) ? on["pull_request"] : nil
-        Array(pr.is_a?(Hash) ? pr["paths"] : nil).each { |p| puts p }
-    ' "$wf" > "$paths/$(basename "$wf")"
+    pr_of "$wf" > "$prs/$(basename "$wf")"
 done
 
 # The command has to start the line, after indentation: a comment that mentions
@@ -75,16 +101,11 @@ named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
 paths_of() { # paths_of <workflow file> -> its pull_request path entries
-    if [ -f "$paths/$(basename "$1")" ]; then
-        cat "$paths/$(basename "$1")"
-        return 0
+    if [ -f "$prs/$(basename "$1")" ]; then
+        tail -n +2 "$prs/$(basename "$1")"
+    else
+        pr_of "$1" | tail -n +2
     fi
-    ruby -ryaml -e '
-        w = YAML.load_file(ARGV[0])
-        on = w["on"] || w[true]
-        pr = on.is_a?(Hash) ? on["pull_request"] : nil
-        Array(pr.is_a?(Hash) ? pr["paths"] : nil).each { |p| puts p }
-    ' "$1"
 }
 
 # What a suite is about is the files a change would land in: the suite itself,
@@ -134,16 +155,18 @@ for suite in "$root"/tools/*_test.sh; do
     fi
     # The same question one step further out: a suite wired into a job whose
     # paths miss the files it guards never fires on the change it exists for.
-    # Only a job that lists paths can miss one, so a suite run solely by jobs
-    # that do not (no pull_request trigger, or no paths) is asked nothing — and
-    # every job that runs it is asked, since one of them reaching the file is
-    # enough to wake something.
+    # A job that names no paths wakes on every pull request, so one of those is
+    # enough; otherwise every job that lists paths is asked, and one of them
+    # reaching the file is enough, since that is the change that would fire it.
+    fires_always=0
     listing=""
     for wf in $(step_in "$name"); do
-        [ -n "$(paths_of "$root/.github/workflows/$wf")" ] \
-            && listing="$listing $wf"
+        case "$(trigger_of "$root/.github/workflows/$wf")" in
+            all) fires_always=1 ;;
+            paths) listing="$listing $wf" ;;
+        esac
     done
-    if [ -n "$listing" ]; then
+    if [ "$fires_always" -eq 0 ] && [ -n "$listing" ]; then
         missing=""
         about="$(about_of "$name")"
         while IFS= read -r subject; do
@@ -235,13 +258,22 @@ else
     fail "no pull_request path entries were read: the scan is not looking where the paths are"
 fi
 # The reach check is only worth its lines if it can say no as well as yes, on
-# YAML it has not seen: one entry, asked for a file under it and one beside it.
+# YAML it has not seen: one entry, asked for a file under it and one beside it,
+# and the three trigger shapes that decide whether the question is asked at all.
 printf 'on:\n  pull_request:\n    paths: ["native/**"]\n' > "$tmp/one.yml"
+printf 'on:\n  pull_request:\n' > "$tmp/every.yml"
 if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
    && ! wakes_on "$tmp/one.yml" tools/verify-image.sh > /dev/null; then
     ok "a job listing native/** is reached by native/README.md and not by a tool"
 else
     fail "the reach check answers the same for a covered file and an uncovered one"
+fi
+kinds="$(trigger_of "$tmp/one.yml") $(trigger_of "$tmp/every.yml") \
+$(trigger_of "$root/.github/workflows/headless-proof.yml")"
+if [ "$kinds" = "paths all none" ]; then
+    ok "a pull_request with paths, with none, and absent are told apart"
+else
+    fail "the trigger lookup read '$kinds' for paths, all and none"
 fi
 if ! pinned "actions/checkout@v4" \
    && pinned "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"; then

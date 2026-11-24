@@ -1103,10 +1103,12 @@ the tool takes the logs only:
   naming the file is not one. It then asks whether that job could ever fire on
   what the suite guards: a suite's subjects are the files it names under
   `tools/`, read from its own text, and a workflow that lists paths has to
-  reach every one — the failure names the suite and the file. A paths entry
-  whose file is gone fails too, so a rename cannot leave a path that wakes
-  nothing. It holds both halves of what a workflow may be as well: `uses:`
-  names a commit rather than a tag, and every workflow opens with
+  reach every one — the failure names the suite and the file. A job whose
+  `pull_request` names no paths wakes on every pull request and counts as
+  reaching all of them. A paths entry whose file is gone fails too, so a rename
+  cannot leave a path that wakes nothing. It holds both halves of what a
+  workflow may be as well: `uses:` names a commit rather than a tag, and every
+  workflow opens with
   `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build.
