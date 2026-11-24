@@ -160,11 +160,27 @@ jobs:
       # the commit this job checked out, so a release holding both artefacts can see
       # they came from one checkout (tools/same_source.sh). It runs before the
       # signing step, since a bundle from another commit is not worth signing.
+      #
+      # A build of this job writes nothing git reports: dist/, the JUCE clone,
+      # native/build-aax and the record beside the bundle each sit under a
+      # .gitignore rule, so the record says "none: the tree matches the commit"
+      # from a clean checkout. Anything else present at link time — an
+      # uncommitted edit, a stray file, an output directory with no rule —
+      # makes it say "with changes since that commit", and that is refused
+      # rather than tolerated: the record carries only a hash of the diff, so
+      # no commit describes the bundle, and release-check.yml would refuse the
+      # same record after the build. The status line names the entries, since
+      # the record cannot; the fix is a .gitignore rule or a clean checkout,
+      # never a looser commit match.
       - name: the bundle's record names this commit
         run: |
           set -euo pipefail
           bundle="$PWD/native/build-aax/VoxAtl_artefacts/Release/AAX/VoxAtl.aaxplugin"
-          bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle"
+          if ! bash tools/same_source.sh --commit "$(git rev-parse --short=12 HEAD)" "$bundle"; then
+            echo "::error::the record does not name this clean checkout; what git sees now:"
+            git status --porcelain
+            exit 1
+          fi
 
       # The record, not the bundle: it is the claim a release compares an image
       # against, it is a few hundred bytes, and this job does not sign for release.
