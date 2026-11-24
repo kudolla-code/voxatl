@@ -1762,10 +1762,10 @@ The headless proof, and why this Mac cannot show it:
     the AU and nested inside the app, an app plist naming another version, one
     claiming a floor the tree does not build, a record stating no version at all,
     an installer — and an `auval-ceiling.sh` — whose bytes are not the ones the
-    record fingerprints, a
-    `packaging/stage` that moved since
-    the record was written, a machine with no checkout, where the stage hash and
-    the tool fingerprints are skips, and a checkout that has lost
+    record fingerprints, a ceiling file the image does not carry and a record
+    naming no fingerprint for the one it does, a `packaging/stage` that moved
+    since the record was written, a machine with no checkout, where the stage hash
+    and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
     allowance. Three further cases read the packaging run's script rather than

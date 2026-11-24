@@ -280,6 +280,16 @@ want_not() {
 expect_rc() {
     [ "$rc" -eq "$1" ] || { printf 'FAIL  %s: exit %d, expected %d\n' "$name" "$rc" "$1"; problems=$((problems + 1)); }
 }
+expect_one_failure() {
+    # Exactly one, so a branch that fires twice, or whose case drags a neighbour
+    # in, is visible: the cases below remove one thing each, and the verifier
+    # should say one thing about it.
+    local count
+    count="$(grep -c '^FAIL  ' "$log" || true)"
+    [ "$count" -eq 1 ] \
+        || { printf 'FAIL  %s: expected 1 failure, got %s: %s\n' "$name" "$count" \
+               "$(grep '^FAIL  ' "$log" | paste -sd'; ' -)"; problems=$((problems + 1)); }
+}
 expect_zero_failures() {
     # The summary names the image it read, so a passing case has to carry this
     # case's own file: a verifier that stopped naming it would let a verdict
@@ -853,6 +863,37 @@ else
     printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
     problems=$((problems + 1))
 fi
+
+# 34. the record fingerprints a ceiling file the image does not carry. The two
+#     files in the volume's root are held to the record alike, so a missing one
+#     cannot fall through the loop as "not here to check": the bound the image's
+#     installer would wait under is what the missing file is, and the check says
+#     so rather than passing the image.
+begin missing-ceiling-file
+volume
+rm -f "$vol/auval-ceiling.sh"
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the image carries no auval-ceiling.sh, and the record names tools/auval-ceiling.sh@$ceiling_hash"
+expect_one_failure
+
+# 35. the record names no fingerprint for a ceiling file the image does carry: a
+#     hash nobody reads back is decoration, and so is a file nobody holds to one,
+#     so the missing line is its own failure — while the installer's line beside it
+#     still counts, which is what keeps this from being a record with no tools in it.
+begin unnamed-ceiling
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+grep -v '^  tools/auval-ceiling\.sh ' "$vol/CHECKS.txt" > "$vol/CHECKS.txt.without"
+mv "$vol/CHECKS.txt.without" "$vol/CHECKS.txt"
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish
+expect_rc 1
+want "FAIL  the record names no fingerprint for tools/auval-ceiling.sh, so the image's ceiling file is unchecked"
+want_not "the record names no fingerprint for tools/install-plugins.sh"
+expect_one_failure
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
