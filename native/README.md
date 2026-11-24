@@ -1316,6 +1316,20 @@ exists", or a summary
   record, and runs the comparison on a dispatch — the step a release waits on.
   A record path may be passed instead of the bundle it sits beside, since that
   text file is what a run uploads.
+- `tools/release_check_test.sh`: the release check's own seam. Every other suite
+  tests one artefact's record; this one tests the step that holds the two
+  together, because nothing else in the tree has both. It reads the comparison
+  step out of `.github/workflows/release-check.yml` and runs it against
+  fabricated `image/dist/stage/CHECKS.txt` and
+  `aax/VoxAtl.aaxplugin.validated.txt`: one commit passes, a bundle from
+  another commit is refused by name, a bundle built from a changed tree is
+  refused, and a missing record is refused rather than
+  read as agreement. It also checks the two halves the step depends on — the
+  proof's `voxatl-dmg` artifact still carrying `dist/stage/CHECKS.txt`, and
+  `aax.yml` still uploading `aax-record` with the validation record — since a
+  rename there would leave the step reading an empty directory while every
+  producer stayed green. Ruby for the YAML, no run and no artifact;
+  `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on

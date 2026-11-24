@@ -43,3 +43,8 @@ jobs:
       # which allows a skip tail only when the verifier's budget explains it.
       - name: the headless verifier's summary, skips and all
         run: bash tools/skip_pin_test.sh
+
+      # The release check's seam: the step that compares the image's record with
+      # the bundle's, and the two artifacts it downloads them from.
+      - name: the pair a release refuses
+        run: bash tools/release_check_test.sh
