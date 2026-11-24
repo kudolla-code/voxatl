@@ -82,7 +82,7 @@ command -v ruby > /dev/null 2>&1 || refuse "ruby is needed to read the workflow,
 # lines — then the working directory, the action and the step id. Bodies are
 # written out rather than echoed so a multi-line run survives as YAML held it.
 plan="$work/plan"
-mkdir -p "$work/bodies" "$work/outputs" "$work/tmp"
+mkdir -p "$work/bodies" "$work/tmp"
 ruby -ryaml -e '
     w = YAML.load_file(ARGV[0])
     dir = ARGV[1]
@@ -107,9 +107,9 @@ ruby -ryaml -e '
 ' "$file" "$work/bodies" > "$plan" || refuse "could not read $file"
 [ -s "$plan" ] || refuse "$file has no steps this runner can read"
 
-selected() {
+selected() { # selected <step name>
     [ -z "$only" ] && return 0
-    printf '%s\n' "$2" | grep -qiF -- "$only"
+    printf '%s\n' "$1" | grep -qiF -- "$only"
 }
 
 # What a step writes to `$GITHUB_OUTPUT`, kept per step id so that a `with:`
@@ -162,8 +162,8 @@ resolve() { # resolve <text> -> text; non-zero when a reference has no recorded 
 # resolved and printed rather than restored; an upload is its name and paths,
 # recorded and copied nowhere. Anything else is still a skip, and says so: a
 # stub claiming success for an action it does not model would be the false green
-# this walk exists to avoid. Both counts are the caller's, so a stub never
-# passes for a step.
+# this walk exists to avoid. Both counts are bumped at the bottom, so a stub
+# becomes a stub only once its work is done.
 stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 failed
     local label="$1" action="${2%@*}" key resolved name paths
     case "$action" in
@@ -188,22 +188,21 @@ stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 fail
             }
             printf 'stub  %s  (actions/cache: key %s)\n' "$label" "$resolved" ;;
         actions/upload-artifact)
-            # A no-op: nothing is copied. The name a download step would ask
-            # for, and the paths it would find, are recorded in the walk's own
-            # `artifacts` table, so the list is there to read instead of the
-            # step being passed over. A step naming no path has nothing to
+            # A no-op: nothing is copied. The name and the paths a download
+            # would ask for are recorded in the walk's `artifacts` table rather
+            # than the step passed over. A step naming no path has nothing to
             # upload, which `if-no-files-found: error` makes a failed run.
             name="$(with_value "$3" name)"
             paths="$(with_value "$3" path | tr '\n' ' ')"
-            paths="${paths%"${paths##*[! ]}"}"
+            paths="${paths%"${paths##*[! ]}"}"   # tr left a trailing space
             [ -n "$paths" ] || {
                 printf 'FAIL  %s  the upload names no path\n' "$label"
                 return 1
             }
-            printf '%s\t%s\n' "${name:-artifact}" "$paths" \
-                >> "$work/artifacts"
+            name="${name:-artifact}"
+            printf '%s\t%s\n' "$name" "$paths" >> "$work/artifacts"
             printf 'stub  %s  (actions/upload-artifact: %s <- %s)\n' \
-                "$label" "${name:-artifact}" "$paths" ;;
+                "$label" "$name" "$paths" ;;
         *) printf 'skip  %s  (uses: %s — no stub for that action)\n' "$label" "$2"
            return 0 ;;
     esac
@@ -227,26 +226,28 @@ while IFS="$(printf '\037')" read -r job name kind cond path where ref id; do
             "$label" "$ref"
         continue
     fi
-    if ! selected "$name" "$name"; then
+    if ! selected "$name"; then
+        continue
+    fi
+    # One place decides the plan row, so `--list` cannot run a stub by mistake.
+    if [ "$list" -eq 1 ]; then
+        if [ "$kind" = "run" ]; then printf 'plan  %s\n' "$label"
+        else printf 'plan  %s  (stub: %s)\n' "$label" "$ref"; fi
         continue
     fi
     if [ "$kind" != "run" ]; then
-        if [ "$list" -eq 1 ]; then
-            printf 'plan  %s  (stub: %s)\n' "$label" "$ref"
-        elif ! stub_step "$label" "$ref" "$path"; then
+        stub_step "$label" "$ref" "$path" || {
             printf 'FAIL  %s — the walk stops here, as a runner would\n' "$label"
             exit 1
-        fi
-        continue
-    fi
-    if [ "$list" -eq 1 ]; then
-        printf 'plan  %s\n' "$label"
+        }
         continue
     fi
     printf 'run   %s\n' "$label"
     rc=0
     (
-        cd "${where:-$root}" 2> /dev/null || cd "$root"
+        # No fallback to the root: a working-directory that is not there fails
+        # the step, as a runner would, rather than borrowing another directory.
+        cd "${where:-$root}" || exit 1
         RUNNER_TEMP="$work/tmp" GITHUB_WORKSPACE="$root" GITHUB_OUTPUT="$path.out" \
             bash -e "$path"
     ) || rc=$?
