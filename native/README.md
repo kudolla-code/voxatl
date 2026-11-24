@@ -1171,16 +1171,28 @@ anchored to their logs by `Tools/readme_counts.py`.
   which is how `aax_validate_test.sh` is about `native/CMakeLists.txt`, the file
   its constants check reads; a path it only built (`dist/`, `native/build`) is not
   one, since no commit changes it and a fresh clone does not carry it. Read from
-  its own text, a workflow that lists paths has to reach every one, not some: one
-  reached and two missed is two changes nobody answers for. The failure names the
-  suite and the file. A
-  job whose `pull_request` names no paths wakes on every pull request and counts
-  as reaching all of them; a suite run only by jobs with no
-  `pull_request` trigger, as on a tag or dispatch, is failed outright, since no
-  commit ever reaches it. A paths entry whose file is gone fails too, so a
-  rename cannot leave a path that wakes nothing. It holds both halves of what a
-  workflow may be as well: `uses:` names a commit rather than a tag, and every
-  workflow opens with
+  its own text, each job that lists paths has to reach every one of them, not
+  some: one reached and two missed is two changes nobody answers for, and a
+  suite two jobs run is only as covered as the job whose list is narrower. The
+  failure names the job, the suite and the file. A job whose `pull_request`
+  names no paths wakes on every pull request and counts as reaching all of them;
+  a suite run only by jobs with no `pull_request` trigger, as on a tag or
+  dispatch, is failed outright, since no commit ever reaches it. A paths entry
+  whose file is gone fails too, so a rename cannot leave a path that wakes
+  nothing.
+  The question is asked in both directions. An entry that reaches nothing the
+  job reads is decorative — a line left by a renamed suite or a tree that moved,
+  which fails nothing on its own because a path that wakes no gate looks exactly
+  like one that does. What a job reads is wider than what its suites are about:
+  a step runs `tools/build-dmg.sh`, which reads the panel's `index.html` and,
+  through the counts script, the root `README.md`, so the check follows the
+  scripts a step runs to the end of the chain; `.gitignore` counts as read by any
+  step that asserts a clean `git status`, since the ignore rules are consulted
+  without the file being named. The check is one-sided in one way worth knowing:
+  only a suite's subjects are mandatory, so deleting an entry for a file read
+  solely by a build script — `index.html`, `README.md` — passes. It holds both
+  halves of what a workflow may be as well: `uses:` names a commit rather than a
+  tag, and every workflow opens with
   `permissions: contents: read` and no scope that writes — a block granting
   `issues: write` beside it is a write token whatever the first line says. It
   runs in `.github/workflows/gate-wiring.yml`

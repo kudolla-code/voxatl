@@ -20,13 +20,25 @@
 # from its own text — its own file, the files it names under tools/, under .github/
 # (a workflow whose step it reads, the Dependabot config it parses) and anywhere
 # else the tree has committed a file it names, which is why the one suite holding
-# the validator's constants to the CMake file is about that file — and every one
-# of them has to be reached by some entry of a workflow that runs
-# it: one reached and two missed leaves two changes nobody answers for. Only a
-# job that lists paths can miss one,
-# and a job with no pull_request trigger misses every commit: a suite run only
-# by one is unwired however its paths read. A suite no runner may execute says
-# so with `# MANUAL:` in its own header, which is the only way out.
+# the validator's constants to the CMake file is about that file — and every job
+# with a `pull_request.paths` list that runs it has to reach every one of them:
+# one reached and two missed leaves two changes nobody answers for, and a suite
+# two jobs run is only as covered as the job whose list is narrower. A job with
+# no `pull_request` trigger misses every commit, so a suite run only by one is
+# unwired however its paths read. A suite no runner may execute says so with
+# `# MANUAL:` in its own header, which is the only way out.
+#
+# The reach check answers one direction of the path question. The other is the
+# entry that reaches nothing: a `pull_request.paths` line no change needs, left
+# behind by a renamed suite or a tree that moved, fails nothing by itself, since
+# a path that wakes no gate looks exactly like one that does. So every entry has
+# to reach a file the job reads, and what a job reads is wider than what its
+# suites are about: a step runs `tools/build-dmg.sh`, which reads the panel's
+# `index.html` and, through the counts script it runs, the root `README.md`.
+# The read set therefore follows the scripts a step runs to the end of the chain,
+# each visited once. `.gitignore` is the one read with no text behind it: a `git
+# status` assertion consults the ignore rules without naming the file, so the
+# step that makes one reads them.
 #
 # None of these mistakes is visible from any one workflow, which is why this
 # reads all of them. Each step's `run:` text is read out of the YAML and grepped
@@ -91,16 +103,23 @@ trigger_of() { head -n 1 "$prs/$(basename "$1")"; }
 paths_of() { tail -n +2 "$prs/$(basename "$1")"; }
 
 # The command has to start the line, after indentation: a comment that mentions
-# it, or an `echo` of it, is not a step that runs it.
+# it, or an `echo` of it, is not a step that runs it. Asked of the step text once,
+# so the two directions — which workflow runs this suite, which suites this
+# workflow runs — read the rule from one place and cannot disagree about it.
+suite_names_in() { # suite_names_in <runs file> -> tools/*_test.sh names
+    awk '
+        { sub(/^[[:space:]]+/, "")
+          if (index($0, "bash tools/") != 1) next
+          name = substr($0, 12)
+          sub(/[ \t|].*$/, "", name)
+          if (name ~ /^[A-Za-z0-9_.-]+_test\.sh$/) print name }
+    ' "$1" | sort -u
+}
 step_in() { # step_in <tools/name.sh> -> each workflow whose step runs it
     for f in "$runs"/*; do
-        awk -v cmd="bash tools/$1" '
-            { sub(/^[[:space:]]+/, "")
-              if ($0 == cmd || index($0, cmd " ") == 1 \
-                  || index($0, cmd "|") == 1) { found = 1; exit } }
-            END { exit !found }
-        ' "$f" && basename "$f"
+        suite_names_in "$f" | grep -qxF "$1" && basename "$f"
     done
+    true
 }
 # A suite that no runner may execute says so in its own header. This is the only
 # way out of the reach check — a list here would be a place to hide — and the
@@ -121,36 +140,113 @@ named_in() { # named_in <tools/name.sh>
 }
 
 
+# A built path is not one of the files a change lands in. `dist/icon/VoxAtl.icns`
+# and the host test binary under native/build sit in a checkout that has been
+# built and in none that has not, no commit can change them, and demanding a
+# paths entry for one would fail a fresh clone for a file it does not even have.
+# So a path outside tools/ and .github/ counts only when git tracks it, which is
+# what tells the two kinds apart. Bare names are read only where the reader is a
+# build script that names its own inputs — `index.html` in tools/build-dmg.sh —
+# since a suite's prose is full of words that look like file names.
+named_paths() { # named_paths <file> [names] -> one path per line
+    local cand="$tmp/named"
+    { grep -oE 'tools/[A-Za-z0-9_.-]+' "$1"
+      grep -oE '\.github/(workflows/)?[A-Za-z0-9_.-]+' "$1"
+      grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' "$1"
+      [ "${2:-}" = names ] \
+          && grep -oE '[A-Za-z0-9_.-]+\.(md|html|ya?ml|json|txt|plist)' "$1"
+      true
+    } | sed 's/[.,;:)]*$//' | grep -v '://' | sort -u > "$cand"
+    # The tree's own files, in one comparison rather than one per name: the two
+    # trees are taken as they come, and anything else has to be a commit's file.
+    { grep -E '^(tools|\.github)/' "$cand"
+      grep -vE '^(tools|\.github)/' "$cand" | comm -12 - "$tmp/tracked"
+      true
+    } | sort -u | while IFS= read -r path; do
+        # A file, so a directory it names — `.github/workflows` — is not one.
+        [ -f "$root/$path" ] && printf '%s\n' "$path"
+    done
+}
+
 # What a suite is about is the files a change would land in: the suite itself,
 # every script it names under tools/, any workflow it reads a step out of — the
 # three pin suites run the body of a step in the file they name — and any other
 # path it names that the tree has committed, the CMake file aax_validate_test.sh
 # holds the validator's constants to being the one that matters: a job running
 # that suite without native/ in its paths never fires when the constants change.
-# A built path is not one of those. `dist/icon/VoxAtl.icns` and the host test
-# binary under native/build sit in a checkout that has been built and in none that
-# has not, no commit can change them, and demanding a paths entry for one would
-# fail a fresh clone for a file it does not even have. So a path outside tools/
-# and .github/ counts only when git tracks it, which is what tells the two kinds
-# apart. A suite that reads one says so, which is why the text is enough — and a
-# sibling test it names is not a subject, or every suite would be about every
-# other one.
+# A sibling test it names is not a subject, or every suite would be about every
+# other one; its own file is one.
 about_of() { # about_of <suite> -> one path per line
-    { printf 'tools/%s\n' "$1"
-      grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
-      grep -oE '\.github/(workflows/)?[A-Za-z0-9_.-]+' "$root/tools/$1"
-      grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' "$root/tools/$1"
-    } | sed 's/[.,;:)]*$//' | sort -u | while IFS= read -r path; do
-        case "$path" in
-            "tools/$1") ;;            # the suite's own file is one of its subjects
-            *_test.sh) continue ;;    # a sibling it mentions in passing is not
-            *://*) continue ;;        # a URL is prose, not a path
-            tools/*|.github/*) ;;     # the two trees above, by the same rule as before
-            *) tracked "$path" || continue ;;
-        esac
-        # A file, so a directory it names — `.github/workflows` — is not one.
-        [ -f "$root/$path" ] && printf '%s\n' "$path"
+    local cached="$tmp/about.$1"
+    if [ ! -f "$cached" ]; then
+        { printf 'tools/%s\n' "$1"
+          named_paths "$root/tools/$1"
+        } | sort -u | while IFS= read -r path; do
+            case "$path" in
+                "tools/$1") printf '%s\n' "$path" ;;  # its own file is one of its subjects
+                *_test.sh) ;;                          # a sibling it mentions passing is not
+                *) printf '%s\n' "$path" ;;
+            esac
+        done > "$cached"
+    fi
+    cat "$cached"
+}
+
+# The suites a job runs, asked the other way round: step_in names the workflows
+# for a suite, and this names the suites for a workflow.
+suites_of() { # suites_of <workflow file> -> tools/*_test.sh its steps run
+    suite_names_in "$runs/$(basename "$1")"
+}
+
+# The scripts a text runs: a .sh or .py under the trees that hold them, in this
+# checkout, so a name nothing has any more and a URL both fall out.
+scripts_in() { # scripts_in <file> -> one path per line
+    grep -oE '(tools|native|packaging)/[A-Za-z0-9_./-]+\.(sh|py)' "$1" \
+        | sed 's/[.,;:)]*$//' | sort -u | while IFS= read -r script; do
+        tracked "$script" && [ -f "$root/$script" ] && printf '%s\n' "$script"
     done
+    true
+}
+
+# What a job's steps read: the subjects of the suites those steps run, the paths
+# the step bodies themselves name, and the paths named by each script a step
+# runs, followed to the end of the chain — build-dmg.sh names readme_counts.py,
+# and that names the README the figures live in. Every script is walked once,
+# which is what stops a cycle rather than a bound on the depth.
+reads_of() { # reads_of <workflow file> -> one path per line
+    local name next reads found walked
+    name="$(basename "$1")"
+    reads="$tmp/reads.$name"; found="$tmp/found.$name"; walked="$tmp/walked.$name"
+    : > "$walked"
+    { for suite in $(suites_of "$1"); do about_of "$suite"; done
+      named_paths "$runs/$name" names
+      grep -q 'git status' "$runs/$name" && printf '.gitignore\n'
+      true
+    } > "$reads"
+    scripts_in "$runs/$name" > "$found"
+    while :; do
+        if [ -s "$walked" ]; then
+            next="$(grep -vxF -f "$walked" "$found" | head -1)"
+        else
+            next="$(head -1 "$found")"
+        fi
+        [ -n "$next" ] || break
+        printf '%s\n' "$next" >> "$walked"
+        named_paths "$root/$next" names >> "$reads"
+        scripts_in "$root/$next" >> "$found"
+    done
+    sort -u "$reads"
+}
+
+# Whether an entry reaches one of the paths a job reads, asked once here so the
+# fixtures below and the scan above ask it the same way.
+reaches_read() { # reaches_read <entry> <paths> -> 0 when it matches one
+    local path
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        covers "$1" "$path" && return 0
+    done <<< "$2"
+    return 1
 }
 
 # A paths entry is a glob: `tools/**` reaches tools/verify-image.sh and
@@ -234,17 +330,18 @@ for suite in "$root"/tools/*_test.sh; do
     fi
     if [ "$fires_always" -eq 0 ] && [ -n "$listing" ]; then
         about="$(about_of "$name")"
-        files=""
+        count="$(printf '%s\n' "$about" | wc -l | tr -d ' ')"
+        # Each job's own list, not the union of every job that runs the suite: a
+        # suite two jobs run is only as covered as the job whose list is narrower,
+        # and a job that cannot see a subject never gates the change to it.
         for wf in $listing; do
-            files="$files $root/.github/workflows/$wf"
+            missing="$(unreached "$root/.github/workflows/$wf" "$about")"
+            if [ -z "$missing" ]; then
+                ok "$wf's paths reach all $count file(s) $name is about"
+            else
+                fail "$wf runs $name, and its own pull_request paths reach none of $missing: a change there wakes the suite nowhere"
+            fi
         done
-        missing="$(unreached "$files" "$about")"
-        if [ -z "$missing" ]; then
-            ok "${listing# }'s paths reach all $(printf '%s\n' "$about" \
-                | wc -l | tr -d ' ') file(s) $name is about"
-        else
-            fail "${listing# } runs $name, and no pull_request path reaches $missing: a change there wakes the suite nowhere"
-        fi
     fi
 done
 
@@ -271,6 +368,28 @@ elif [ -n "$stale" ]; then
 else
     ok "read $entries pull_request path entries, every tools/ one a file in the tree"
 fi
+
+# The other direction, per job: an entry that reaches nothing the job reads is a
+# line no change needs. It is not the mirror of the reach check, because an entry
+# need not be a subject — `README.md` is no suite's subject and every figure
+# check reads it — only a file something the job runs reads.
+for wf in "$root"/.github/workflows/*.yml; do
+    [ "$(trigger_of "$wf")" = paths ] || continue
+    w="$(basename "$wf")"
+    listed=0
+    dead=""
+    reads="$(reads_of "$wf")"
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        listed=$((listed + 1))
+        reaches_read "$entry" "$reads" || dead="$dead $entry"
+    done <<< "$(paths_of "$wf")"
+    if [ -n "$dead" ]; then
+        fail "$w wakes on$dead, and no step, suite or script of that job reads anything under it: the entry is decorative"
+    else
+        ok "$w's $listed paths each reach a file its steps read"
+    fi
+done
 
 # An action named by a tag can change under a commit that was reviewed, so every
 # `uses:` names a commit. The token is the other half of the same question: with
@@ -384,7 +503,12 @@ fi
 # and the three trigger shapes that decide whether the question is asked at all.
 printf 'on:\n  pull_request:\n    paths: ["native/**"]\n' > "$tmp/one.yml"
 printf 'on:\n  pull_request:\n' > "$tmp/every.yml"
+# And the decorative half, on a job that runs one script: an entry over the tree
+# the script is in is alive, and one over a tree nothing in the job names is not.
+printf 'on:\n  pull_request:\n    paths: ["docs/**"]\njobs:\n  j:\n    steps:\n      - run: bash tools/verify-image.sh\n' > "$tmp/inert.yml"
+printf 'on:\n  pull_request:\n    paths: ["tools/**"]\njobs:\n  j:\n    steps:\n      - run: bash tools/verify-image.sh\n' > "$tmp/alive.yml"
 cache "$tmp/one.yml"; cache "$tmp/every.yml"
+cache "$tmp/inert.yml"; cache "$tmp/alive.yml"
 if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
    && ! wakes_on "$tmp/one.yml" tools/verify-image.sh > /dev/null; then
     ok "a job listing native/** is reached by native/README.md and not by a tool"
@@ -400,6 +524,12 @@ if [ "$half" = "tools/verify-image.sh" ] \
     ok "a paths list holding half a suite's files names the other half"
 else
     fail "the reach check cannot say which of two files a paths list misses (got '$half')"
+fi
+if ! reaches_read "docs/**" "$(reads_of "$tmp/inert.yml")" \
+   && reaches_read "tools/**" "$(reads_of "$tmp/alive.yml")"; then
+    ok "an entry over a tree its step reads nothing in is decorative, and one over the script it runs is not"
+else
+    fail "the decorative check answers the same for an entry nothing reads and one the step runs"
 fi
 # A write scope is the half that "contents: read is present" cannot see, so it is
 # asked of a fixture that grants one beside it.
