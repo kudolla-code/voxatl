@@ -16,9 +16,9 @@
 # `--stub-uses` stands in for the two actions this tree cannot run itself:
 # `actions/checkout` is the tree already being here, and `actions/cache` is its
 # key, resolved from what earlier steps wrote to `$GITHUB_OUTPUT` and printed
-# rather than restored. That is the whole gate-wiring job offline, and it is the
-# one place the walk reads a `with:` value at all — a key naming an output no
-# step wrote fails here instead of restoring the wrong tree on a runner.
+# rather than restored — the whole gate-wiring job offline. The key is the only
+# `with:` value the walk reads, and a key naming an output no step wrote fails
+# here instead of restoring one entry for every pin on a runner.
 #
 # What it does not do: no matrix, no service containers, no secrets, no
 # `github.*` context. A body that reads one of those fails here the way it would
@@ -70,11 +70,12 @@ esac
 [ -f "$file" ] || refuse "no such workflow file: $file"
 command -v ruby > /dev/null 2>&1 || refuse "ruby is needed to read the workflow, and is not on PATH"
 
-# Each step becomes one record: job, step name, kind, condition, and the file
-# its body was written to. Bodies are written out rather than echoed so a
-# multi-line run survives exactly as YAML held it.
+# Each step becomes one record: job, step name, kind, condition, the file the
+# step carries — a `run:` body, or a `uses:` step's `with:` map as `name=value`
+# lines — then the working directory, the action and the step id. Bodies are
+# written out rather than echoed so a multi-line run survives as YAML held it.
 plan="$work/plan"
-mkdir -p "$work/bodies"
+mkdir -p "$work/bodies" "$work/outputs" "$work/tmp"
 ruby -ryaml -e '
     w = YAML.load_file(ARGV[0])
     dir = ARGV[1]
@@ -83,26 +84,17 @@ ruby -ryaml -e '
         Array(body["steps"]).each_with_index do |step, i|
             next unless step.is_a?(Hash)
             kind = step["run"] ? "run" : "uses"
-            cond = step["if"].to_s
-            path = ""
-            ref = ""
-            inputs = ""
-            if kind == "run"
-                path = File.join(dir, "#{job}-#{i}.sh")
-                File.write(path, step["run"].to_s)
-            else
-                ref = step["uses"].to_s
-                inputs = File.join(dir, "#{job}-#{i}.with")
-                given = step["with"].is_a?(Hash) ? step["with"] : {}
-                File.write(inputs, given.map { |k, v| "#{k}\x1f#{v}" }.join("\n"))
-            end
+            ref = step["uses"].to_s
+            path = File.join(dir, "#{job}-#{i}.#{kind == "run" ? "sh" : "with"}")
+            given = step["with"].is_a?(Hash) ? step["with"] : {}
+            File.write(path, kind == "run" ? step["run"].to_s
+                         : given.map { |k, v| "#{k}=#{v}" }.join("\n"))
             name = step["name"].to_s
-            name = step["uses"].to_s if name.empty?
+            name = ref if name.empty?
             # A unit separator, not a tab: tab is IFS whitespace, so bash would
             # collapse the empty condition field and shift every later column.
-            puts [job, name, kind, cond, path,
-                  step["working-directory"].to_s, ref, step["id"].to_s,
-                  inputs].join("\x1f")
+            puts [job, name, kind, step["if"].to_s, path,
+                  step["working-directory"].to_s, ref, step["id"].to_s].join("\x1f")
         end
     end
 ' "$file" "$work/bodies" > "$plan" || refuse "could not read $file"
@@ -113,100 +105,74 @@ selected() {
     printf '%s\n' "$2" | grep -qiF -- "$only"
 }
 
-# What a step writes to `$GITHUB_OUTPUT` is kept per step id, so a `with:` value
-# that names `steps.<id>.outputs.<name>` can be resolved by the next one.
+# What a step writes to `$GITHUB_OUTPUT`, kept per step id so that a `with:`
+# value naming `steps.<id>.outputs.<name>` resolves against it. One output per
+# line is what this walker carries; a heredoc-delimited one is left out rather
+# than read as something it is not.
 record_outputs() { # record_outputs <id> <GITHUB_OUTPUT file>
-    local id="$1" line key
+    local line key
     [ -s "$2" ] || return 0
-    mkdir -p "$work/outputs/$id"
+    mkdir -p "$work/outputs/$1"
     while IFS= read -r line; do
         case "$line" in
-            *'<<'*) printf 'run_workflow: %s writes a multi-line output, which this walker cannot carry\n' "$id" >&2
-                    continue ;;
-            *'='*) key="${line%%=*}"
-                   printf '%s' "${line#*=}" > "$work/outputs/$id/$key" ;;
+            *'<<'*) ;;
+            *=*) key="${line%%=*}"
+                 [ -z "$key" ] || printf '%s' "${line#*=}" > "$work/outputs/$1/$key" ;;
         esac
     done < "$2"
 }
-resolve() { # resolve <text> -> text; 1, naming them, when a reference has no value
+resolve() { # resolve <text> -> text; non-zero when a reference has no recorded output
     ruby -e '
         dir, text = ARGV[0], ARGV[1]
-        missing = []
-        filled = text.gsub(/\$\{\{[^}]*steps\.([A-Za-z0-9_.-]+)\.outputs\.([A-Za-z0-9_-]+)[^}]*\}\}/) do
+        print text.gsub(/\$\{\{[^}]*steps\.([A-Za-z0-9_.-]+)\.outputs\.([A-Za-z0-9_-]+)[^}]*\}\}/) {
             path = File.join(dir, $1, $2)
-            File.file?(path) ? File.read(path).strip : (missing << "steps.#{$1}.outputs.#{$2}"; "")
-        end
-        unless missing.empty?
-            warn missing.uniq.join(", ")
-            exit 3
-        end
-        print filled
+            File.file?(path) ? File.read(path).strip : (exit 3)
+        }
     ' "$work/outputs" "$1"
 }
-with_value() { # with_value <name> <with file> -> its value, empty when absent
-    [ -f "$2" ] || return 0
-    sed -n "s/^$1$(printf '\037')//p" "$2"
-}
 # The two actions this tree cannot run for itself. A checkout is the tree being
-# here, which is the only thing a step after it can want; a cache is its key,
-# resolved and printed rather than restored. Anything else is still a skip, and
-# says so: a stub that claimed success for an action it does not model would be
-# the false green this walk exists to avoid.
-stub_step() { # stub_step <label> <ref> <with file> -> 0 stubbed, 2 no stub, 1 failed
-    local label="$1" action="${2%@*}" key
+# here, which is what a later step gets to read; a cache is its key, resolved and
+# printed rather than restored. Anything else is still a skip, and says so: a
+# stub claiming success for an action it does not model would be the false green
+# this walk exists to avoid. Both counts are the caller's, so a stub never
+# passes for a step.
+stub_step() { # stub_step <label> <ref> <with file> -> 0 done or skipped, 1 failed
+    local label="$1" action="${2%@*}" key resolved
     case "$action" in
         actions/checkout)
             [ -d "$root/.github/workflows" ] || {
                 printf 'FAIL  %s  the tree to check out is not here\n' "$label"
                 return 1
             }
-            printf 'stub  %s  (actions/checkout: the tree is already here)\n' "$label"
-            return 0 ;;
+            printf 'stub  %s  (actions/checkout: the tree is already here)\n' "$label" ;;
         actions/cache)
-            key="$(with_value key "$3")"
-            if [ -z "$key" ]; then
+            key="$(sed -n 's/^key=//p' "$3")"
+            [ -n "${key// /}" ] || {
                 printf 'FAIL  %s  the cache step names no key\n' "$label"
                 return 1
-            fi
-            if ! key="$(resolve "$key")"; then
-                printf 'FAIL  %s  the key names an output no step wrote: every pin would share the entry\n' "$label"
+            }
+            # An unresolved reference would restore juce- for every pin, so it
+            # fails here instead of passing as a key nobody wrote.
+            resolved="$(resolve "$key")" || {
+                printf 'FAIL  %s  the key %s names an output no step wrote\n' \
+                    "$label" "$key"
                 return 1
-            fi
-            printf 'stub  %s  (actions/cache: key %s)\n' "$label" "$key"
-            printf '%s\n' "$key" >> "$work/cache-keys"
-            return 0 ;;
-        *) return 2 ;;
+            }
+            printf 'stub  %s  (actions/cache: key %s)\n' "$label" "$resolved" ;;
+        *) printf 'skip  %s  (uses: %s — no stub for that action)\n' "$label" "$2"
+           return 0 ;;
     esac
+    ran=$((ran + 1))
+    stubbed=$((stubbed + 1))
 }
 
 ran=0
 stubbed=0
-while IFS="$(printf '\037')" read -r job name kind cond path where ref id inputs; do
+while IFS="$(printf '\037')" read -r job name kind cond path where ref id; do
     label="$job / $name"
-    if [ "$kind" != "run" ]; then
-        if [ "$stub_uses" -eq 0 ]; then
-            printf 'skip  %s  (uses: %s — needs a runner; --stub-uses stands in)\n' "$label" "$name"
-            continue
-        fi
-        if [ -n "$cond" ] && [ "$conditional" -eq 0 ]; then
-            printf 'skip  %s  (if: %s)\n' "$label" "$cond"
-            continue
-        fi
-        if ! selected "$name" "$name"; then
-            continue
-        fi
-        if [ "$list" -eq 1 ]; then
-            printf 'plan  %s  (stub: %s)\n' "$label" "$ref"
-            continue
-        fi
-        stub_rc=0
-        stub_step "$label" "$ref" "$inputs" || stub_rc=$?
-        case "$stub_rc" in
-            0) ran=$((ran + 1)); stubbed=$((stubbed + 1)) ;;
-            2) printf 'skip  %s  (uses: %s — no stub for that action)\n' "$label" "$ref" ;;
-            *) printf 'FAIL  %s — the walk stops here, as a runner would\n' "$label"
-               exit 1 ;;
-        esac
+    if [ "$kind" != "run" ] && [ "$stub_uses" -eq 0 ]; then
+        printf 'skip  %s  (uses: %s — needs a runner; --stub-uses stands in)\n' \
+            "$label" "$ref"
         continue
     fi
     if [ -n "$cond" ] && [ "$conditional" -eq 0 ]; then
@@ -216,18 +182,24 @@ while IFS="$(printf '\037')" read -r job name kind cond path where ref id inputs
     if ! selected "$name" "$name"; then
         continue
     fi
+    if [ "$kind" != "run" ]; then
+        if [ "$list" -eq 1 ]; then
+            printf 'plan  %s  (stub: %s)\n' "$label" "$ref"
+        elif ! stub_step "$label" "$ref" "$path"; then
+            printf 'FAIL  %s — the walk stops here, as a runner would\n' "$label"
+            exit 1
+        fi
+        continue
+    fi
     if [ "$list" -eq 1 ]; then
         printf 'plan  %s\n' "$label"
         continue
     fi
     printf 'run   %s\n' "$label"
-    mkdir -p "$work/tmp" "$work/gho"
-    : > "$work/gho/out"
     rc=0
     (
         cd "${where:-$root}" 2> /dev/null || cd "$root"
-        RUNNER_TEMP="$work/tmp" GITHUB_WORKSPACE="$root" \
-            GITHUB_OUTPUT="$work/gho/out" \
+        RUNNER_TEMP="$work/tmp" GITHUB_WORKSPACE="$root" GITHUB_OUTPUT="$path.out" \
             bash -e "$path"
     ) || rc=$?
     ran=$((ran + 1))
@@ -238,9 +210,7 @@ while IFS="$(printf '\037')" read -r job name kind cond path where ref id inputs
             "$label" "$rc"
         exit "$rc"
     fi
-    if [ -n "$id" ]; then
-        record_outputs "$id" "$work/gho/out"
-    fi
+    [ -z "$id" ] || record_outputs "$id" "$path.out"
 done < "$plan"
 
 if [ "$list" -eq 1 ]; then
@@ -251,9 +221,6 @@ if [ "$ran" -eq 0 ]; then
     printf 'nothing to run: no step matched\n' >&2
     exit 2
 fi
-if [ "$stubbed" -gt 0 ]; then
-    printf 'ok    %d step(s) ran in order, none failed (%d of them stubs)\n' \
-        "$ran" "$stubbed"
-else
-    printf 'ok    %d step(s) ran in order, none failed\n' "$ran"
-fi
+note=""
+[ "$stubbed" -eq 0 ] || note=" ($stubbed of them stubs)"
+printf 'ok    %d step(s) ran in order, none failed%s\n' "$ran" "$note"
