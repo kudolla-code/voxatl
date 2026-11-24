@@ -811,6 +811,21 @@ finish
 expect_rc 1
 want "FAIL  the image's ceiling file hashes to $tampered_ceiling_hash; the record names tools/auval-ceiling.sh@$ceiling_hash"
 
+# 32. the packaging run asks the image's installer to leave auval to its own
+#     step. The installer's check reports and the run's is fatal, so both running
+#     means two scans of a cold list and two verdicts in one log; the call is what
+#     stops that, and only a real run can reach it.
+name=build-dmg-auval-left-to-step
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+skip_call='VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins'
+if grep -Fq -- "$skip_call" tools/build-dmg.sh; then
+    printf '  ok    the run asks the installer to leave auval alone\n'
+else
+    printf 'FAIL  %s: build-dmg.sh does not carry: %s\n' "$name" "$skip_call"
+    problems=$((problems + 1))
+fi
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'

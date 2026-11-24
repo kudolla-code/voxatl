@@ -818,7 +818,12 @@ step "checking the plug-ins were built from the editor sources in this tree"
         register_now="dist/stage/Install Plug-Ins.command"
         [ -x "$register_now" ] || die "the image carries no Install Plug-Ins.command"
         if [ "$install" = "here" ]; then
-            "$register_now" dist/plugins </dev/null \
+            # The run validates with the bounded step below, and that step is the
+            # one that can fail the build: the installer's own check only reports,
+            # because its copy and signature are what got installed. Asking it to
+            # stand down leaves one scan of a cold list instead of two, and one
+            # verdict in this log instead of two.
+            VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins </dev/null \
                 || die "the installer could not install the bundles in dist/plugins"
             say "the built AU and VST3 are installed for this user"
         else

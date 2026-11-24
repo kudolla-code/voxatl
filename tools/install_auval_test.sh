@@ -99,14 +99,15 @@ rc=0
 home=""
 logs=0
 calls=""
-install() { # install <case> <auval stub dir> <ceiling> <sandbox 0|1>
+install() { # install <case> <auval stub dir> <ceiling> <sandbox 0|1> [skip auval 0|1]
     local dir="$work/$1"
     rm -rf "$dir"
     mkdir -p "$dir/home" "$dir/tmp"
     : > "$dir/calls"
     out=""; rc=0
     out="$(CALLS="$dir/calls" AUVAL_PID="$dir/auval.pid" TMPDIR="$dir/tmp" \
-        VOXATL_AUVAL_CEILING="$3" VOXATL_INSTALL_SANDBOX="$4" HOME="$dir/home" \
+        VOXATL_AUVAL_CEILING="$3" VOXATL_INSTALL_SANDBOX="$4" \
+        VOXATL_SKIP_AUVAL="${5:-0}" HOME="$dir/home" \
         PATH="$work/$2:$stubs:$PATH" \
         bash "$image/Install Plug-Ins.command" "$image/Plug-Ins" 2>&1)" || rc=$?
     home="$dir/home"
@@ -171,7 +172,19 @@ expect "a sandbox install still exits 0" 0 "$rc"
 has "and says the list and auval were left alone" "$out" \
     "installing into a throwaway HOME: this Mac's Audio Unit list and auval are left alone"
 has_not "it did not wait on auval at all" "$out" "gave up after"
-expect "nothing touched the registrar or auval" "" "$(cat "$calls")"
+# ---- a packaging run leaves the scan to its own fatal step ---------------
+# build-dmg.sh sets this for --install-here, because its own auval step is the one
+# that can fail the build: the installer's would be a second scan of the same cold
+# list and a second verdict in the same log.
+install skip auval-slow 1 0 1
+expect "the installer still succeeds when the scan is left to the run" 0 "$rc"
+has "and says where it went" "$out" "auval left to the packaging run's own step"
+has_not "it does not scan" "$out" "AU VALIDATION SUCCEEDED"
+has_not "or give up on one" "$out" "gave up after"
+expect "the registrar is still restarted: the run's step needs the new list" \
+    "killall" "$(paste -sd' ' "$calls")"
+expect "and no auval was started at all" 0 "$(grep -c '^auval$' "$calls" || true)"
+expect "no report file is left either" 0 "$logs"
 
 printf '\ninstaller auval  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

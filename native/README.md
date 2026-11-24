@@ -1327,6 +1327,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   partial report. Every answer leaves the install itself at exit 0 — the copy and
   the signature are what a refusal or a ceiling says nothing about — and a
   throwaway-HOME install asks for none of it: no registrar restart, no auval.
+  A packaging run asks for none of the scan either: `VOXATL_SKIP_AUVAL=1` still
+  restarts the registrar — the run's own step needs the new list — and leaves the
+  scan to that step. That is the split, and it is a rule rather than a
+  coincidence: the installer reports and never fails an install, and the run,
+  which has a deadline, validates once and may stop the build.
   `killall`, `codesign` and `sw_vers` are stubs, so this Mac's audio is not part
   of the test; it needs macOS and nothing else.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.

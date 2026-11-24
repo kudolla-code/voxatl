@@ -23,9 +23,11 @@
 #     one, and `auval` runs when it is installed, because "does macOS see it at
 #     all" is the first question after an install. That validation is bounded,
 #     because the first scan after the restart can rebuild the list of every
-#     Audio Unit on the Mac and this script is also a step of the packaging run;
-#     the ceiling itself is `auval-ceiling.sh`, which the image carries beside
-#     this script because tools/build-dmg.sh reads the same file.
+#     Audio Unit on the Mac; the ceiling itself is `auval-ceiling.sh`, which the
+#     image carries beside this script because tools/build-dmg.sh reads the same
+#     file. It also reports rather than fails — the copy and the signature are
+#     what was installed — so a packaging run, whose own step is the fatal one,
+#     sets VOXATL_SKIP_AUVAL=1 and validates once instead of twice.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -129,7 +131,15 @@ else
     # one until this restarts. Failure here is normal with no host running.
     killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
 
-    if [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
+    # This check reports and never fails the install, because the copy above is
+    # compared byte for byte and its signature verified: a scan that refuses, or
+    # never answers, says nothing about what was installed. A packaging run is the
+    # caller with a deadline and its own step, which is fatal — so it asks this one
+    # to stand down rather than paying for a second scan and logging two verdicts.
+    if [ "${VOXATL_SKIP_AUVAL:-0}" = "1" ]; then
+        say ""
+        say "  auval left to the packaging run's own step"
+    elif [ -d "$AU_DEST/$AU_NAME" ] && command -v auval >/dev/null 2>&1; then
         say ""
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
