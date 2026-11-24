@@ -1154,9 +1154,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   naming the file is not one. It then asks whether that job could ever fire on
   what the suite guards: a suite's subjects are its own file plus the files it
   names under `tools/` and `.github/` — a workflow whose step it reads, the
-  Dependabot config it parses — read from its own text, and a workflow that
-  lists paths has to reach every one, not some: one reached and two missed is
-  two changes nobody answers for. The failure names the suite and the file. A
+  Dependabot config it parses — and any other path it names that git tracks,
+  which is how `aax_validate_test.sh` is about `native/CMakeLists.txt`, the file
+  its constants check reads; a path it only built (`dist/`, `native/build`) is not
+  one, since no commit changes it and a fresh clone does not carry it. Read from
+  its own text, a workflow that lists paths has to reach every one, not some: one
+  reached and two missed is two changes nobody answers for. The failure names the
+  suite and the file. A
   job whose `pull_request` names no paths wakes on every pull request and counts
   as reaching all of them; a suite run only by jobs with no
   `pull_request` trigger, as on a tag or dispatch, is failed outright, since no

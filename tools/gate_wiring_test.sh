@@ -17,9 +17,11 @@
 # gate only on the changes that job's `pull_request.paths` let through, so a job
 # that runs `guard_pin_test.sh` and lists every suite but not `aax_validate.py`
 # never fires when the parser it guards changes. What a suite is about is read
-# from its own text — its own file, the files it names under tools/ and under
-# .github/ (a workflow whose step it reads, the Dependabot config it parses) —
-# and every one of them has to be reached by some entry of a workflow that runs
+# from its own text — its own file, the files it names under tools/, under .github/
+# (a workflow whose step it reads, the Dependabot config it parses) and anywhere
+# else the tree has committed a file it names, which is why the one suite holding
+# the validator's constants to the CMake file is about that file — and every one
+# of them has to be reached by some entry of a workflow that runs
 # it: one reached and two missed leaves two changes nobody answers for. Only a
 # job that lists paths can miss one,
 # and a job with no pull_request trigger misses every commit: a suite run only
@@ -94,25 +96,45 @@ step_in() { # step_in <tools/name.sh> -> each workflow whose step runs it
 declares_manual() { # declares_manual <tools/name.sh>
     grep -qE '^# *MANUAL:' "$root/tools/$1"
 }
+# The tree's own files, listed once: a path a suite names is an input of its gate
+# only if a commit can change it, and this is the list that says which paths those
+# are. Outside a checkout the list is empty, and the subject set falls back to
+# tools/ and .github/ rather than inventing subjects from build output.
+git -C "$root" ls-files > "$tmp/tracked" 2> /dev/null || : > "$tmp/tracked"
+tracked() { # tracked <path>
+    grep -qxF -- "$1" "$tmp/tracked"
+}
 named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
 
 
 # What a suite is about is the files a change would land in: the suite itself,
-# every script it names under tools/, and any workflow it reads a step out of —
-# the three pin suites run the body of a step in the file they name. A suite
-# that reads one says so, which is why the text is enough — and a sibling test
-# it names is not a subject, or every suite would be about every other one.
-# Names that are not in the tree are prose, not paths.
+# every script it names under tools/, any workflow it reads a step out of — the
+# three pin suites run the body of a step in the file they name — and any other
+# path it names that the tree has committed, the CMake file aax_validate_test.sh
+# holds the validator's constants to being the one that matters: a job running
+# that suite without native/ in its paths never fires when the constants change.
+# A built path is not one of those. `dist/icon/VoxAtl.icns` and the host test
+# binary under native/build sit in a checkout that has been built and in none that
+# has not, no commit can change them, and demanding a paths entry for one would
+# fail a fresh clone for a file it does not even have. So a path outside tools/
+# and .github/ counts only when git tracks it, which is what tells the two kinds
+# apart. A suite that reads one says so, which is why the text is enough — and a
+# sibling test it names is not a subject, or every suite would be about every
+# other one.
 about_of() { # about_of <suite> -> one path per line
     { printf 'tools/%s\n' "$1"
       grep -oE 'tools/[A-Za-z0-9_.-]+' "$root/tools/$1"
       grep -oE '\.github/(workflows/)?[A-Za-z0-9_.-]+' "$root/tools/$1"
-    } | sort -u | while IFS= read -r path; do
+      grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' "$root/tools/$1"
+    } | sed 's/[.,;:)]*$//' | sort -u | while IFS= read -r path; do
         case "$path" in
             "tools/$1") ;;            # the suite's own file is one of its subjects
             *_test.sh) continue ;;    # a sibling it mentions in passing is not
+            *://*) continue ;;        # a URL is prose, not a path
+            tools/*|.github/*) ;;     # the two trees above, by the same rule as before
+            *) tracked "$path" || continue ;;
         esac
         # A file, so a directory it names — `.github/workflows` — is not one.
         [ -f "$root/$path" ] && printf '%s\n' "$path"
@@ -326,6 +348,23 @@ if [ -f "$dep" ] && ruby -ryaml -e '
     ok "dependabot.yml asks for github-actions at the repository root"
 else
     fail "no .github/dependabot.yml asking for github-actions on /, so the pins are never bumped"
+fi
+
+# The subject set has to reach past tools/, or the suite that guards a file there
+# is reached by nothing and a job without that tree in its paths passes here. A
+# build's own output stays out for the opposite reason: no commit can change it,
+# and a fresh clone does not carry it.
+beyond="$(about_of aax_validate_test.sh | grep -vE '^(tools|\.github)/' | head -1)"
+if [ -n "$beyond" ]; then
+    ok "a suite's subjects reach past tools/ and .github/ ($beyond)"
+else
+    fail "aax_validate_test.sh is about no committed file outside tools/: its constants check would be unguarded"
+fi
+if tracked tools/gate_wiring_test.sh \
+   && ! tracked native/build/host_test_artefacts/Release/host_test; then
+    ok "a committed file is a subject, and a path only a built checkout carries is not"
+else
+    fail "the subject set cannot tell a committed file from a build's output"
 fi
 
 # The reach check is only worth its lines if it can say no as well as yes, on
