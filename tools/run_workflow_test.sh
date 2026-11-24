@@ -103,22 +103,5 @@ run "an unknown workflow" 2 "no workflow no_such_workflow" --list no_such_workfl
 run "a step pattern that matches nothing" 2 "no step matched" \
     --file "$work/fixture.yml" --only no_such_step
 
-# ---- the five real workflows each read -------------------------------------
-for wf in "$root"/.github/workflows/*.yml; do
-    name="$(basename "$wf" .yml)"
-    jobs="$(ruby -ryaml -e '
-        w = YAML.load_file(ARGV[0])
-        jobs = (w["jobs"] || {})
-        steps = jobs.values.sum { |j| j.is_a?(Hash) ? Array(j["steps"]).size : 0 }
-        puts "#{jobs.size} #{steps}"
-    ' "$wf" 2> /dev/null)"
-    set -- $jobs
-    if [ "${1:-0}" -ge 1 ] && [ "${2:-0}" -ge 1 ]; then
-        ok "$name.yml has $1 job(s) and $2 step(s) the runner can plan"
-    else
-        fail "$name.yml has no jobs or steps the runner can read"
-    fi
-done
-
 summary
 [ "$failures" -eq 0 ]

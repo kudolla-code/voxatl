@@ -40,15 +40,16 @@ ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
 fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 summary() { printf '\ngate_wiring  %d checks, %d failures\n' "$checks" "$failures"; }
 
-# The run text of every step, one file per workflow, extracted once: a workflow
-# named in a comment is not a step, and the YAML is the only place that knows
-# which strings the job actually executes.
+# One parse per workflow answers both questions: what its pull_request trigger
+# says, and what each step runs. A workflow named in a comment is not a step,
+# and the YAML is the only place that knows which strings the job executes.
+# A trigger has three answers — none, no paths (wakes on every pull request), or
+# paths — so the first line of the prs file is the answer and the rest are the
+# entries; the runs file holds each step's `run:` text unstripped, since a
+# multi-line body's lines are commands at the column a runner would give them.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-# A job's pull_request trigger has three answers, and the reach question needs
-# all three: no trigger, a trigger that names no paths (wakes on every pull
-# request), and a trigger that names paths. The first line of each cache file is
-# the answer, the rest are the entries.
-pr_of() { # pr_of <workflow file> -> none | all | paths, then its entries
+prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
+cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>
     ruby -ryaml -e '
         w = YAML.load_file(ARGV[0])
         on = w["on"] || w[true]
@@ -58,36 +59,22 @@ pr_of() { # pr_of <workflow file> -> none | all | paths, then its entries
         elsif on.is_a?(Array) && on.include?("pull_request")
             pr = {}
         end
-        if pr.nil?
-            puts "none"
-        else
-            entries = Array(pr.is_a?(Hash) ? pr["paths"] : nil)
-            puts(entries.empty? ? "all" : "paths")
-            entries.each { |e| puts e }
-        end
-    ' "$1"
-}
-trigger_of() { # trigger_of <workflow file> -> none | all | paths
-    if [ -f "$prs/$(basename "$1")" ]; then
-        head -n 1 "$prs/$(basename "$1")"
-    else
-        pr_of "$1" | head -n 1
-    fi
-}
-prs="$tmp/prs"
-runs="$tmp/runs"; mkdir -p "$runs" "$prs"
-for wf in "$root"/.github/workflows/*.yml; do
-    ruby -ryaml -e '
-        w = YAML.load_file(ARGV[0])
+        entries = Array(pr.is_a?(Hash) ? pr["paths"] : nil)
+        meta = [pr.nil? ? "none" : (entries.empty? ? "all" : "paths")] + entries
         jobs = w["jobs"]
-        Array(jobs.is_a?(Hash) ? jobs.values : nil).each do |job|
-            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |step|
-                puts step["run"] if step.is_a?(Hash) && step["run"]
+        runs = []
+        (jobs.is_a?(Hash) ? jobs : {}).each_value do |job|
+            Array(job["steps"]).each do |step|
+                runs << step["run"] if step.is_a?(Hash) && step["run"]
             end
         end
-    ' "$wf" > "$runs/$(basename "$wf")"
-    pr_of "$wf" > "$prs/$(basename "$wf")"
-done
+        File.write(ARGV[1], meta.join("\n") + "\n")
+        File.write(ARGV[2], runs.join("\n") + "\n")
+    ' "$1" "$prs/$(basename "$1")" "$runs/$(basename "$1")"
+}
+for wf in "$root"/.github/workflows/*.yml; do cache "$wf"; done
+trigger_of() { head -n 1 "$prs/$(basename "$1")"; }
+paths_of() { tail -n +2 "$prs/$(basename "$1")"; }
 
 # The command has to start the line, after indentation: a comment that mentions
 # it, or an `echo` of it, is not a step that runs it.
@@ -110,13 +97,7 @@ declares_manual() { # declares_manual <tools/name.sh>
 named_in() { # named_in <tools/name.sh>
     grep -qF "tools/$1" "$root/native/README.md"
 }
-paths_of() { # paths_of <workflow file> -> its pull_request path entries
-    if [ -f "$prs/$(basename "$1")" ]; then
-        tail -n +2 "$prs/$(basename "$1")"
-    else
-        pr_of "$1" | tail -n +2
-    fi
-}
+
 
 # What a suite is about is the files a change would land in: the suite itself,
 # every script it names under tools/, and any workflow it reads a step out of —
@@ -235,21 +216,27 @@ done
 
 # A path names a file that has to exist. Globs are skipped — `tools/**` cannot be
 # checked for existence and does not need to be — and so is everything outside
-# tools/, which this test has nothing to say about.
+# tools/, which this test has nothing to say about. One check for the whole
+# scan: a line per entry said "in the tree" twenty times over and would have
+# said nothing more about the one entry that was not.
 entries=0
+stale=""
 for wf in "$root"/.github/workflows/*.yml; do
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         entries=$((entries + 1))
         case "$entry" in *[\*\?\[]*) continue ;; esac
         case "$entry" in tools/*) ;; *) continue ;; esac
-        if [ -e "$root/$entry" ]; then
-            ok "$(basename "$wf") wakes on $entry, which is in the tree"
-        else
-            fail "$(basename "$wf") lists $entry in its pull_request paths, and the tree has no such file"
-        fi
+        [ -e "$root/$entry" ] || stale="$stale $(basename "$wf") lists $entry;"
     done <<< "$(paths_of "$wf")"
 done
+if [ "$entries" -eq 0 ]; then
+    fail "no pull_request path entries were read: the scan is not looking where the paths are"
+elif [ -n "$stale" ]; then
+    fail "the tree has no such file for:$stale a paths entry that wakes nothing stays green"
+else
+    ok "read $entries pull_request path entries, every tools/ one a file in the tree"
+fi
 
 # An action named by a tag can change under a commit that was reviewed, so every
 # `uses:` names a commit. The token is the other half of the same question: with
@@ -327,11 +314,6 @@ then
 else
     fail "a name that exists nowhere was reported as wired"
 fi
-if [ "$entries" -gt 0 ]; then
-    ok "read $entries pull_request path entries out of the workflows"
-else
-    fail "no pull_request path entries were read: the scan is not looking where the paths are"
-fi
 # Something has to move the pins: a SHA nobody bumps is a dependency that silently
 # stops receiving fixes, and the config that bumps it is a file like any other.
 dep="$root/.github/dependabot.yml"
@@ -351,6 +333,7 @@ fi
 # and the three trigger shapes that decide whether the question is asked at all.
 printf 'on:\n  pull_request:\n    paths: ["native/**"]\n' > "$tmp/one.yml"
 printf 'on:\n  pull_request:\n' > "$tmp/every.yml"
+cache "$tmp/one.yml"; cache "$tmp/every.yml"
 if wakes_on "$tmp/one.yml" native/README.md > /dev/null \
    && ! wakes_on "$tmp/one.yml" tools/verify-image.sh > /dev/null; then
     ok "a job listing native/** is reached by native/README.md and not by a tool"

@@ -20,8 +20,7 @@ set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/voxatl-workflow.XXXXXX")" && pwd -P)"
-keep=0
-trap '[ "$keep" -eq 1 ] || rm -rf "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 
 usage() {
     cat >&2 <<'EOF'
@@ -30,7 +29,6 @@ usage: bash tools/run_workflow.sh [options] <workflow name or path>
   --list                print the plan and run nothing
   --only <pattern>      run only steps whose name matches, case-insensitively
   --allow-conditional   run steps carrying an `if:`, instead of skipping them
-  --keep                leave the per-step temp directory in place
 EOF
     exit 2
 }
@@ -42,7 +40,6 @@ while [ "$#" -gt 0 ]; do
         --list) list=1 ;;
         --only) [ "$#" -ge 2 ] || usage; only="$2"; shift ;;
         --allow-conditional) conditional=1 ;;
-        --keep) keep=1 ;;
         --file) [ "$#" -ge 2 ] || usage; file="$2"; shift ;;
         -h|--help) usage ;;
         -*) usage ;;
@@ -124,10 +121,10 @@ while IFS="$(printf '\x1f')" read -r job name kind cond path where; do
     ) || rc=$?
     ran=$((ran + 1))
     if [ "$rc" -ne 0 ]; then
+        # The body is the step's `run:` text, so nothing is lost with it: the
+        # name above says which block in which workflow to read.
         printf 'FAIL  %s exited %d — the walk stops here, as a runner would\n' \
             "$label" "$rc"
-        [ "$keep" -eq 1 ] || printf '      (step bodies kept with --keep; run: %s)\n' \
-            "$(printf 'bash -e %s' "$path")"
         exit "$rc"
     fi
 done < "$plan"

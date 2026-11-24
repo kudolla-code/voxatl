@@ -1130,9 +1130,9 @@ the tool takes the logs only:
   `--list` executes nothing, steps run in order with the conditional one
   skipped, a `uses:` step is never handed to bash, the walk stops at the first
   failure and does not run the step after it, `--only` selects one step, and an
-  unknown workflow or a pattern matching nothing exits 2. It also checks that
-  five real workflows still carry jobs and steps the runner can plan, so a shape
-  change fails here instead of in a dispatch nobody can reach.
+  unknown workflow or a pattern matching nothing exits 2. A workflow whose steps
+  stop reading fails in the wiring test first: it finds no step for the suites
+  that were in it.
 - `.github/dependabot.yml`: what moves the action pins. It asks for the
   `github-actions` ecosystem at the repository root, weekly, with both actions
   in one group so the pair is reviewed together. Dependabot works off the `# vN`

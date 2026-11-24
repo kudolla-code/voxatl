@@ -4,7 +4,8 @@ permissions:
   contents: read
 
 # The wiring test reads files: which step runs which suite, which bullet names
-# one, whether a paths entry still exists, whether an action rides a tag. It
+# one, whether a paths entry is still in the tree and reaches what its suite
+# guards, whether an action rides a tag, and what token the job is handed. It
 # needs a checkout and grep, not a Mac and an image, so it lives here — in the
 # job that wakes on exactly the files it reads — rather than in clean-checkout
 # packaging, where a comment-only workflow edit used to buy a full packaging
