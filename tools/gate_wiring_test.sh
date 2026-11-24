@@ -886,6 +886,61 @@ else
     fail "the refusal answered '$refusals': an unreadable workflow blames the wiring again"
 fi
 
+# The claim the README makes about this workflow: walked with --stub-uses, every
+# step of both jobs either runs or is stubbed, none skipped for want of a stub.
+# Both counts are read out of the workflow rather than written down here, so a
+# step added later that the walker passes over fails this check instead of
+# leaving the sentence true only in the README.
+if [ -n "${GATE_WIRING_WALKED:-}" ]; then
+    # A walk of this workflow is already running above: walking again from in
+    # here would recurse until the runner gave up, so this check sits it out.
+    printf 'note  gate-wiring.yml is being walked above: this check is one of its steps\n'
+else
+    gwf="$root/.github/workflows/gate-wiring.yml"
+    counts="$(ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        steps = uses = 0
+        (w["jobs"] || {}).each_value do |j|
+            next unless j.is_a?(Hash)
+            Array(j["steps"]).each do |s|
+                next unless s.is_a?(Hash)
+                steps += 1
+                uses += 1 if s["uses"]
+            end
+        end
+        puts "#{steps} #{uses}"
+    ' "$gwf" 2>&1)"
+    if ! printf '%s' "$counts" | grep -qE '^[0-9]+ [0-9]+$'; then
+        fail "could not count the steps of gate-wiring.yml: $(printf '%s' "$counts" | head -1)"
+    else
+        steps="${counts% *}"; uses="${counts#* }"
+        walked="$(GATE_WIRING_WALKED=1 bash "$root/tools/run_workflow.sh" \
+            --stub-uses "$gwf" 2>&1)"; rc=$?
+        if [ "$rc" = 0 ]; then
+            ok "gate-wiring.yml walks with --stub-uses to the end"
+        else
+            fail "gate-wiring.yml walks with --stub-uses to the end (exit $rc: $(printf '%s\n' "$walked" | tail -1))"
+        fi
+        skips="$(printf '%s\n' "$walked" | grep -c '^skip ' || true)"
+        if [ "$skips" = 0 ]; then
+            ok "the walk skips nothing: all $steps step(s) of the job run or are stubbed"
+        else
+            fail "the walk skipped $skips step(s): $(printf '%s\n' "$walked" | grep '^skip ' | head -2 | tr '\n' ';')"
+        fi
+        stubs="$(printf '%s\n' "$walked" | grep -c '^stub ' || true)"
+        if [ "$stubs" = "$uses" ]; then
+            ok "all $uses uses: step(s) in the job are stubbed, so none is passed over"
+        else
+            fail "$uses uses: step(s) in gate-wiring.yml but $stubs stubbed: a new action needs a stub here"
+        fi
+        if printf '%s\n' "$walked" | grep -qF "$steps step(s) ran in order, none failed"; then
+            ok "the walk reports all $steps steps of the job ran, as the README says"
+        else
+            fail "the walk reports '$(printf '%s\n' "$walked" | tail -1)', not $steps steps"
+        fi
+    fi
+fi
+
 # And the guarantee end to end, not only in the scan it calls: the whole suite run
 # against a tree holding one unreadable workflow has to stop at one failure and a
 # non-zero exit, where the alternative is a log full of "run by no step". A copy

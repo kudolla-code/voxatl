@@ -1225,7 +1225,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   steps and blames every suite. One line rather than a wall of "run by no step"
   over a file nobody could read: the file is the failure, not the wiring. Held
   end to end by running this suite against a scratch tree with one unreadable
-  workflow and asking for one failure and a non-zero exit. It
+  workflow and asking for one failure and a non-zero exit. The workflow itself
+  is walked on every run: `tools/run_workflow.sh --stub-uses gate-wiring.yml`,
+  with the step and `uses:` counts read out of the YAML, so a step added later
+  that the walker skips — a `uses:` step it has no stub for above all — fails
+  here instead of leaving the "walked end to end" claim true only in prose. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build. A second job in that file runs the same
@@ -1241,7 +1245,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   `actions/checkout` is this tree already being here, and `actions/cache` is its
   key, resolved from what an earlier step wrote to `$GITHUB_OUTPUT` and printed
   rather than restored — which is the whole gate-wiring job walked end to end
-  offline, and the one place a `with:` value is read at all. A key naming an
+  offline, and re-walked by `tools/gate_wiring_test.sh` on every run so the
+  claim cannot go stale. The key is the one `with:` value read at all. A key naming an
   output no step wrote fails there, instead of restoring one entry for every
   pin on a runner. The first failure stops the walk with the job and step
   named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are fresh per
