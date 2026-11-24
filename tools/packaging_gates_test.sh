@@ -492,7 +492,7 @@ record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
-want "FAIL  the image's installer hashes to $tampered_hash; the record names tools/install-plugins.sh@$installer_hash"
+want "FAIL  the image's Install Plug-Ins.command hashes to $tampered_hash; the record names tools/install-plugins.sh@$installer_hash"
 
 # 16. packaging/stage moved since the record was written: run from a copy of the
 #     checkout with one file edited, so the real tree is not touched
@@ -819,7 +819,7 @@ record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
-want "FAIL  the image's ceiling file hashes to $tampered_ceiling_hash; the record names tools/auval-ceiling.sh@$ceiling_hash"
+want "FAIL  the image's auval-ceiling.sh hashes to $tampered_ceiling_hash; the record names tools/auval-ceiling.sh@$ceiling_hash"
 
 # 32. the packaging run asks the image's installer to leave auval to its own
 #     step. The installer's check reports and the run's is fatal, so both running
@@ -864,11 +864,10 @@ else
     problems=$((problems + 1))
 fi
 
-# 34. the record fingerprints a ceiling file the image does not carry. The two
-#     files in the volume's root are held to the record alike, so a missing one
-#     cannot fall through the loop as "not here to check": the bound the image's
-#     installer would wait under is what the missing file is, and the check says
-#     so rather than passing the image.
+# 34. an image with no ceiling file. The root list names it whatever the record
+#     says, because without it the installer a person double-clicks stops on its
+#     first line: a missing file is one line here, not a silent pass and not a
+#     second complaint from the fingerprint loop, which only compares files it has.
 begin missing-ceiling-file
 volume
 rm -f "$vol/auval-ceiling.sh"
@@ -876,7 +875,7 @@ record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
-want "FAIL  the image carries no auval-ceiling.sh, and the record names tools/auval-ceiling.sh@$ceiling_hash"
+want "FAIL  auval-ceiling.sh is missing or unreadable"
 expect_one_failure
 
 # 35. the record names no fingerprint for a ceiling file the image does carry: a
@@ -891,7 +890,7 @@ mv "$vol/CHECKS.txt.without" "$vol/CHECKS.txt"
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
-want "FAIL  the record names no fingerprint for tools/auval-ceiling.sh, so the image's ceiling file is unchecked"
+want "FAIL  the record names no fingerprint for tools/auval-ceiling.sh, so the image's auval-ceiling.sh is unchecked"
 want_not "the record names no fingerprint for tools/install-plugins.sh"
 expect_one_failure
 
