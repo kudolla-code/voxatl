@@ -18,24 +18,40 @@
 AUVAL_CEILING="${VOXATL_AUVAL_CEILING:-120}"
 case "$AUVAL_CEILING" in ''|*[!0-9]*) AUVAL_CEILING=120 ;; esac
 
-# 0 = validated, 1 = answered and did not validate, 2 = stopped at the ceiling.
-# A poll, because macOS has no `timeout`: `kill -0` sees a child until bash reaps
-# it, so a run that finishes ends the loop within a second of doing so.
-auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
-    local log="$1" waited=0 pid
-    shift
-    auval "$@" >"$log" 2>&1 &
+# The poll itself, which asks nothing about auval: any command, any ceiling.
+# 0 = it finished, and RUN_STATUS holds its exit status; 2 = it was still running
+# at the ceiling, so it was stopped, and RUN_STATUS is 143. A poll, because macOS
+# has no `timeout`: `kill -0` sees a child until bash reaps it, so a run that
+# finishes ends the loop within a second of doing so. auval was its first user —
+# tools/build-dmg.sh also puts its host_test launches through it, which is why it
+# is a command runner rather than a validator.
+RUN_STATUS=0
+run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
+    local ceiling="$1" log="$2" waited=0 pid
+    shift 2
+    RUN_STATUS=0
+    "$@" >"$log" 2>&1 &
     pid=$!
-    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$AUVAL_CEILING" ]; do
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$ceiling" ]; do
         sleep 1
         waited=$((waited + 1))
     done
     if kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
+        RUN_STATUS=143
         return 2
     fi
     wait "$pid" 2>/dev/null
+    RUN_STATUS=$?
+    return 0
+}
+
+# 0 = validated, 1 = answered and did not validate, 2 = stopped at the ceiling.
+auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
+    local log="$1"
+    shift
+    run_within_ceiling "$AUVAL_CEILING" "$log" auval "$@" || return 2
     grep -q "AU VALIDATION SUCCEEDED" "$log" && return 0
     return 1
 }

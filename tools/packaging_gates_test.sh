@@ -826,6 +826,34 @@ else
     problems=$((problems + 1))
 fi
 
+# 33. every launch in the run waits under a ceiling. The auval and host_test calls
+#     sit inside a build this test cannot run, and each is a place a cold list or a
+#     wedged load can spend the job's whole timeout — so the shapes that were
+#     unbounded are what this looks for, and a launch that goes back to standing
+#     alone fails here.
+name=build-dmg-waits-are-bounded
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+if grep -Fq 'legacy_auval="$(arch -x86_64 auval' tools/build-dmg.sh; then
+    printf 'FAIL  %s: the Intel auval is back in a command substitution\n' "$name"
+    problems=$((problems + 1))
+else
+    printf '  ok    the Intel auval is not a bare command substitution\n'
+fi
+if grep -Eq '^ *("\$host_test"|arch -x86_64 "\$host_test")[^|]* > ' tools/build-dmg.sh; then
+    printf 'FAIL  %s: a host_test launch still redirects on its own line, so nothing bounds it\n' "$name"
+    problems=$((problems + 1))
+else
+    printf '  ok    no host_test launch stands alone with its own redirection\n'
+fi
+if grep -Fq 'host_ceiling="${VOXATL_HOST_CEILING:-600}"' tools/build-dmg.sh \
+    && [ "$(grep -Fc 'run_within_ceiling "$host_ceiling"' tools/build-dmg.sh)" -ge 4 ]; then
+    printf '  ok    every host_test launch goes through the poll, under its own ceiling\n'
+else
+    printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
+    problems=$((problems + 1))
+fi
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'

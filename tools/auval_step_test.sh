@@ -176,5 +176,56 @@ run_run 5 "$work/no-auval"             # no auval on it, and nothing else needed
 expect "a machine with no auval does not fail the run" 0 "$rc"
 has "it records the check as skipped instead" "$out" "SKIP auval auval is not installed"
 
+# ---- the poll under the step, which the run's host test uses too ----------
+# build-dmg.sh puts five launches through this — the ranges dump, the host test,
+# the state round trip, and the Intel pair's own auval and host test — so what it
+# reports matters as much as what it stops: a command's own status when it
+# finished, and a stopped process's 143 when it did not.
+cat > "$work/exit-zero" <<'CMD'
+#!/bin/sh
+exit 0
+CMD
+cat > "$work/exit-seven" <<'CMD'
+#!/bin/sh
+exit 7
+CMD
+cat > "$work/hang" <<'CMD'
+#!/bin/sh
+printf '%s\n' "$$" > "$HANG_PID"
+exec sleep 20
+CMD
+chmod +x "$work/exit-zero" "$work/exit-seven" "$work/hang"
+cat > "$work/bounded.sh" <<'RUN'
+set -u
+. "$1/tools/auval-ceiling.sh"
+rc=0
+run_within_ceiling "$2" "$3" "${@:4}" || rc=$?
+printf 'RUN_STATUS=%s\n' "$RUN_STATUS"
+exit "$rc"
+RUN
+bounded() { # bounded <seconds> <log> <command...>
+    out=""; rc=0
+    out="$(HANG_PID="$work/hang.pid" "$bash_bin" "$work/bounded.sh" "$root" "$@" 2>&1)" || rc=$?
+}
+bounded 5 "$work/zero.log" "$work/exit-zero"
+expect "a command that finishes is not a stall" 0 "$rc"
+has "and its status is kept for the caller" "$out" "RUN_STATUS=0"
+bounded 5 "$work/seven.log" "$work/exit-seven"
+expect "a refusal is still a finish" 0 "$rc"
+has "with the command's own status, not the poller's" "$out" "RUN_STATUS=7"
+start=$SECONDS
+bounded 1 "$work/hang.log" "$work/hang"
+hung=$((SECONDS - start))
+expect "a command still running at the ceiling is the poller's own verdict" 2 "$rc"
+has "and the status it reports is a stop, not a refusal" "$out" "RUN_STATUS=143"
+if [ "$hung" -le 6 ]; then ok "the poll stopped it rather than waiting (${hung}s for a 20s command)"
+else fail "the poll stopped it rather than waiting (took ${hung}s for a 20s command)"; fi
+hang_pid="$(cat "$work/hang.pid" 2>/dev/null || true)"
+if [ -n "$hang_pid" ] && kill -0 "$hang_pid" 2>/dev/null; then
+    fail "the command it stopped is gone (pid $hang_pid outlived the ceiling)"
+else
+    ok "the command it stopped is gone"
+fi
+
 printf '\nauval step  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

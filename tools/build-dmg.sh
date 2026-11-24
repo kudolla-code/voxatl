@@ -219,6 +219,12 @@ printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/auval-step.sh"
 printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
+# The host test is this tree's own binary, so a hang in it is a hang in the code
+# being packaged: a ceiling generous next to auval's, and raisable by the machine
+# that needs a longer one. Without it a wedged load spends the job's whole timeout
+# and leaves the log as the only clue.
+host_ceiling="${VOXATL_HOST_CEILING:-600}"
+case "$host_ceiling" in ''|*[!0-9]*) host_ceiling=600 ;; esac
 legacy_swap_traps 'rm -rf "$workdir"'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
@@ -932,7 +938,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # The whole dump, not a window: a refused run prints its refusals before a
     # single row, so on failure this file is only those lines — and the one naming
     # the bundle is what tells an unreadable bundle from one built elsewhere.
-    "$host_test" --ranges "${host_bundles[@]}" > "$ranges_dump" 2>&1 \
+    run_within_ceiling "$host_ceiling" "$ranges_dump" \
+        "$host_test" --ranges "${host_bundles[@]}" \
+        || die "host_test was still running after ${host_ceiling}s, so the range dump was stopped: ${host_test} --ranges (full log: $ranges_dump)"
+    [ "$RUN_STATUS" -eq 0 ] \
         || { cat "$ranges_dump"
              die "host_test refused the bundles: their ranges cannot be read, or they were not built from these sources (full log: $ranges_dump)"; }
     # the bundles themselves are passed too: a dist/plugins left over from an
@@ -1161,7 +1170,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # only inside a login session and only for an id some installed copy registered.
     # A VST3 is loaded from its own bundle and needs neither — see host_bundles.
     if [ -x "$host_test" ]; then
-        "$host_test" "${host_bundles[@]}" > /tmp/voxatl-host_test.log 2>&1 \
+        run_within_ceiling "$host_ceiling" /tmp/voxatl-host_test.log \
+            "$host_test" "${host_bundles[@]}" \
+            || die "the host test was still running after ${host_ceiling}s, so it was stopped: ${host_test} (log: /tmp/voxatl-host_test.log)"
+        [ "$RUN_STATUS" -eq 0 ] \
             || { tail -20 /tmp/voxatl-host_test.log; die "the host test failed (full log: /tmp/voxatl-host_test.log)"; }
         require_headless_start /tmp/voxatl-host_test.log "the host test"
         say "host test: $(tail -1 /tmp/voxatl-host_test.log)"
@@ -1185,7 +1197,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
     # back, could ship with every other gate green.
     step "saving and restoring state through the wrappers"
     if [ -x "$host_test" ]; then
-        "$host_test" --state "${host_bundles[@]}" > /tmp/voxatl-host_state.log 2>&1 \
+        run_within_ceiling "$host_ceiling" /tmp/voxatl-host_state.log \
+            "$host_test" --state "${host_bundles[@]}" \
+            || die "the state round trip was still running after ${host_ceiling}s, so it was stopped: ${host_test} --state (log: /tmp/voxatl-host_state.log)"
+        [ "$RUN_STATUS" -eq 0 ] \
             || { tail -20 /tmp/voxatl-host_state.log; die "the state round trip failed (full log: /tmp/voxatl-host_state.log)"; }
         require_headless_start /tmp/voxatl-host_state.log "the state round trip"
         say "state round trip: $(tail -1 /tmp/voxatl-host_state.log)"
@@ -1340,21 +1355,40 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
         # any way this run stops leaves it to the exit trap
         legacy_swap_arm "$legacy_installer" dist/plugins
         legacy_status=0
+        legacy_why=""
         "$legacy_installer" dist/legacy </dev/null >/tmp/voxatl-legacy-install.log 2>&1 \
             || legacy_status=$?
         if [ "$legacy_status" -eq 0 ]; then
-            legacy_auval="$(arch -x86_64 auval -v aufx Vx01 VxAt 2>&1 || true)"
-            case "$legacy_auval" in
-                *"AU VALIDATION SUCCEEDED"*) say "auval on the 10.11 build: AU VALIDATION SUCCEEDED" ;;
-                *) legacy_status=1
-                   printf '%s\n' "$legacy_auval" | tail -15 ;;
-            esac
+            # Bounded like the run's own auval, and for the same reason: this is a
+            # scan of an Audio Unit too, of the Intel copy the installer has just
+            # swapped in, so a cold list can hold it just as long while this Mac's
+            # plug-ins are the 10.11 ones and the exit trap owes them back.
+            legacy_auval_rc=0
+            run_within_ceiling "$AUVAL_CEILING" "$workdir/legacy-auval.log" \
+                arch -x86_64 auval -v aufx Vx01 VxAt || legacy_auval_rc=$?
+            if [ "$legacy_auval_rc" -eq 2 ]; then
+                legacy_status=1
+                legacy_why="auval on the 10.11 build was still running after ${AUVAL_CEILING}s (arch -x86_64 auval -v aufx Vx01 VxAt, on the Intel copy the registrar had just been told about), so it was stopped"
+                say "auval on the 10.11 build: still running after ${AUVAL_CEILING}s, stopped"
+            elif grep -q "AU VALIDATION SUCCEEDED" "$workdir/legacy-auval.log"; then
+                say "auval on the 10.11 build: AU VALIDATION SUCCEEDED"
+            else
+                legacy_status=1
+                tail -15 "$workdir/legacy-auval.log"
+            fi
         fi
         if [ "$legacy_status" -eq 0 ]; then
             # the installed path, because that is the copy the registrar loads; the
             # installer has just diffed it against dist/legacy and would have failed
-            arch -x86_64 "$host_test" "$au_installed" "$legacy_vst" \
-                > /tmp/voxatl-legacy-host_test.log 2>&1 || legacy_status=$?
+            legacy_host_rc=0
+            run_within_ceiling "$host_ceiling" /tmp/voxatl-legacy-host_test.log \
+                arch -x86_64 "$host_test" "$au_installed" "$legacy_vst" || legacy_host_rc=$?
+            if [ "$legacy_host_rc" -eq 2 ]; then
+                legacy_status=1
+                legacy_why="the host test on the 10.11 build was still running after ${host_ceiling}s (arch -x86_64 host_test on the installed Intel copy), so it was stopped"
+            else
+                legacy_status=$RUN_STATUS
+            fi
             tail -1 /tmp/voxatl-legacy-host_test.log
         fi
 
@@ -1363,7 +1397,7 @@ if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
             || die "the 10.11 build was loaded but the shipped plug-ins could not be put back"
 
         if [ "$legacy_status" -ne 0 ]; then
-            die "the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
+            die "${legacy_why:+$legacy_why: }the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
         fi
         # after the restore, so a headless mismatch cannot leave the Intel AU on
         # this Mac while it reports why it stopped

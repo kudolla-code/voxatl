@@ -1346,6 +1346,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   process it started, and name the command it was waiting on. What it cannot
   reach is the run around the step: that `build-dmg.sh` calls it, and that a
   non-zero verdict ends the run, are still only exercised by a packaging run.
+  The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
+  the command's own status when it finished and `143` when it had to be stopped —
+  is what the run now puts its four `host_test` launches and the Intel pair's own
+  auval through, so a wedged load or a cold list stops within
+  `VOXATL_HOST_CEILING` (600s) or `VOXATL_AUVAL_CEILING` instead of spending the
+  job's timeout.
 - `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
   `CFBundleIconFile` names the icon, the `.icns` is in `Contents/Resources`, and
   it is the drawing in `dist/icon`, byte for byte. Without an argument it uses
