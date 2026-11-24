@@ -29,20 +29,39 @@ permissions:
 # line tools/tree_hash.sh's source_state writes, bare only where the tree matched
 # it, so they are comparable line for line.
 #
+# It fires twice over: on a dispatch, for a commit a person names, and when
+# either producer finishes, so a tag that builds both is paired without anyone
+# remembering to ask. The automatic half uses the triggering run's own commit and
+# says its counterpart has not finished yet rather than failing while it is still
+# building.
+#
 # Two scopes and no more: `contents: read` for the checkout, and `actions: read`
 # for `gh run list` and `gh run download`, the only things this job asks the token
-# for. Nothing here writes anywhere.
+# for — the `workflow_run` trigger itself needs neither more nor less. Nothing
+# here writes anywhere.
 on:
   workflow_dispatch:
     inputs:
       commit:
         description: "the commit both artefacts must come from (default: this dispatch's)"
         required: false
+  # Nobody has to remember this half. When either producer finishes, this runs:
+  # the one that finishes second finds a successful run of both for the commit
+  # and compares their records, and the one that finishes first says its
+  # counterpart is not there yet, which is a notice rather than a refusal — a
+  # tag that builds both is paired exactly once, by whichever ends last. The
+  # names are the `name:` of each workflow, so a rename here is a rename there.
+  workflow_run:
+    workflows: ["AAX build", "headless packaging proof"]
+    types: [completed]
 
 jobs:
   same-source:
     runs-on: macos-14
     timeout-minutes: 10
+    # A pull request's run stops before the downloads: no image is built for one,
+    # so there is nothing to pair and no reason to spend a job finding that out.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -54,23 +73,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WANT: ${{ inputs.commit }}
+          FINISHED: ${{ github.event.workflow_run.conclusion }}
+          FINISHED_AT: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          sha="${WANT:-$GITHUB_SHA}"
+          # Which event asked decides what a missing run means. A dispatch is a
+          # person asking now, so a missing run is a refusal. A completion is one
+          # producer reporting, so a missing counterpart is the other one still
+          # running: refusing there would be red on every tag until both end, and
+          # the comparison would never be made at all.
+          automatic=0
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_run" ]; then
+            automatic=1
+            if [ "${FINISHED:-}" != "success" ]; then
+              echo "the run that just finished did not succeed (${FINISHED:-unknown}): there is no artefact from it to pair, and a failed producer is its own refusal"
+              exit 0
+            fi
+            sha="${FINISHED_AT:?the run that finished names no head_sha}"
+          else
+            sha="${WANT:-$GITHUB_SHA}"
+          fi
           run_of() { # run_of <workflow file>: the newest successful run of it for $sha
             gh run list --workflow "$1" --commit "$sha" --status success \
               --limit 1 --json databaseId --jq '.[0].databaseId'
           }
+          unpaired() { # unpaired <workflow file> <why a dispatch refuses>
+            if [ "$automatic" -eq 1 ]; then
+              echo "no successful $1 run for $sha yet: nothing to pair from this one, and whichever producer finishes second compares the pair"
+              exit 0
+            fi
+            echo "::error::no successful $1 run for $sha: $2"
+            exit 1
+          }
           image_run="$(run_of headless-proof.yml)"
-          if [ -z "$image_run" ]; then
-            echo "::error::no successful headless-proof.yml run for $sha: an image has to be built from this commit before it can be paired with a bundle"
-            exit 1
-          fi
+          [ -n "$image_run" ] || unpaired headless-proof.yml \
+            "an image has to be built from this commit before it can be paired with a bundle"
           aax_run="$(run_of aax.yml)"
-          if [ -z "$aax_run" ]; then
-            echo "::error::no successful aax.yml run for $sha: the bundle's record has to come from this commit too, and the proof's run is $image_run"
-            exit 1
-          fi
+          [ -n "$aax_run" ] || unpaired aax.yml \
+            "the bundle's record has to come from this commit too, and the proof's run is $image_run"
           echo "image $image_run, aax $aax_run, both of $sha"
           echo "IMAGE_RUN=$image_run" >> "$GITHUB_ENV"
           echo "AAX_RUN=$aax_run" >> "$GITHUB_ENV"

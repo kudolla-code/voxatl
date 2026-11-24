@@ -5,11 +5,11 @@
 #     bash tools/release_check_test.sh        (exit 0 = every check passed)
 #
 # Each half of the system tests its own record; nothing else in the tree holds
-# both records at once, which is why the comparison lives in a dispatched
-# workflow rather than in either builder. This suite covers that seam from both
-# ends: the step body is read out of release-check.yml and run against fabricated
-# image and bundle records, and the two artifacts it downloads are checked to be
-# the ones the producing workflows upload. A bundle has two records — the guard's
+# both records at once, which is why the comparison lives in a workflow of its own.
+# It fires on a dispatch and when either producer finishes, and this suite covers
+# that seam from both ends: the step body is read out of release-check.yml and run
+# against fabricated image and bundle records, and the two artifacts it downloads
+# are checked to be the ones the producing workflows upload. A bundle has two records — the guard's
 # <bundle>.validated.txt and, when the AAX run signed the bundle, the signer's
 # <bundle>.signed.txt — and the suite holds the step to comparing the signer's
 the moment both are in the directory it downloads.
@@ -204,6 +204,80 @@ if grep -qF -- '--commit 91a0bb3c55de' "$work/calls"; then
     ok "a named commit is the one asked about"
 else
     fail "a named commit is the one asked about (calls: $(tr '\n' ' ' < "$work/calls"))"
+fi
+
+# ---- the same check, without a person dispatching it -----------------------
+# The half that has to work here is the automatic one: whichever producer finishes
+# second holds both runs, and the one that finishes first must not look like a
+# refusal — a tag would then be red until both ended and the pair would never be
+# compared. A failed producer has nothing to pair and says so.
+wr="$(ruby -ryaml -e '
+    doc = YAML.load_file(ARGV[0])
+    wr = ((doc["on"] || doc[true]) || {})["workflow_run"] || {}
+    Array(wr["workflows"]).each { |name| puts "fires #{name}" }
+    puts "types " + Array(wr["types"]).join(",")
+' "$root/.github/workflows/release-check.yml" 2>/dev/null)"
+for producer in aax.yml headless-proof.yml; do
+    producer_name="$(sed -n 's/^name: *//p' "$root/.github/workflows/$producer")"
+    if printf '%s\n' "$wr" | grep -qxF -- "fires $producer_name"; then
+        ok "it fires when $producer finishes, by the name that workflow calls itself"
+    else
+        fail "it does not fire when $producer finishes ($producer_name is not in workflow_run.workflows)"
+    fi
+done
+if printf '%s\n' "$wr" | grep -qx 'types completed'; then
+    ok "and only on a completed run, so a half-finished one is never read"
+else
+    fail "workflow_run does not listen for completed runs ($(printf '%s' "$wr" | tr '\n' ' '))"
+fi
+job_if="$(ruby -ryaml -e '
+    (YAML.load_file(ARGV[0])["jobs"] || {}).each_value { |job| print job["if"].to_s }
+' "$root/.github/workflows/release-check.yml" 2>/dev/null)"
+case "$job_if" in
+    *workflow_run.event*push*) ok "and a pull request's run stops before the downloads, where no image exists" ;;
+    *) fail "the job runs on every completion, including a pull request's: $job_if" ;;
+esac
+
+run_event() { # run_event <image id or empty> <aax id or empty> <head sha> <conclusion>
+    rc=0
+    : > "$work/calls"
+    : > "$work/env"
+    ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
+        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="" \
+        GITHUB_EVENT_NAME=workflow_run FINISHED="$4" FINISHED_AT="$3" \
+        STUB_IMAGE="$1" STUB_AAX="$2" bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
+}
+
+run_event 4111 4222 91a0bb3c55de success
+if [ "$rc" -eq 0 ] && grep -qx 'AAX_RUN=4222' "$work/env"; then
+    ok "a finished producer with both runs pairs them"
+else
+    fail "a finished producer with both runs pairs them (exit $rc: $(tail -1 "$work/out"))"
+fi
+if grep -qF -- '--commit 91a0bb3c55de' "$work/calls"; then
+    ok "and asks about the commit that run was for, not the dispatch's"
+else
+    fail "and asks about the commit that run was for (calls: $(tr '\n' ' ' < "$work/calls"))"
+fi
+
+# The same missing run that a dispatch refuses is a notice here.
+run_event 4111 "" 91a0bb3c55de success
+if [ "$rc" -eq 0 ] && ! grep -q '^AAX_RUN=' "$work/env"; then
+    ok "a counterpart that has not finished yet is a notice, not a refusal"
+else
+    fail "a counterpart that has not finished yet is a notice (exit $rc: $(tail -1 "$work/out"))"
+fi
+if grep -qF 'aax.yml run for 91a0bb3c55de yet' "$work/out"; then
+    ok "and says which workflow it is waiting for, and for which commit"
+else
+    fail "and says what it is waiting for ($(tail -1 "$work/out"))"
+fi
+
+run_event "" "" 91a0bb3c55de failure
+if [ "$rc" -eq 0 ] && [ ! -s "$work/env" ] && grep -qF 'did not succeed' "$work/out"; then
+    ok "a producer that failed names no pair and says why"
+else
+    fail "a producer that failed is read as a pair (exit $rc, env: $(tr '\n' ' ' < "$work/env"))"
 fi
 
 # ---- the refusals, on records laid out as the downloads leave them ----------

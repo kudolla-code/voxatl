@@ -1423,8 +1423,13 @@ exists", or a summary
   workflow and of the AAX workflow for that commit, downloads the image's
   `CHECKS.txt` and the bundle's record
   — the signer's `.signed.txt` when that run signed the bundle, the guard's
-  `.validated.txt` otherwise — and runs the comparison on a dispatch, before a
-  release is assembled. Finding the runs from the commit is the point: two ids
+  `.validated.txt` otherwise — and runs the comparison. It fires on a dispatch,
+  for a commit a person names, and when either producer finishes: the one that
+  finishes second finds both runs and compares the pair, the one that finishes
+  first says its counterpart has not succeeded yet, and a pull request's run
+  stops before the downloads because no image is built for one. A tag that builds
+  both is therefore paired without anyone dispatching anything, and the mismatch
+  is a red run rather than a step somebody has to recall. Finding the runs from the commit is the point: two ids
   typed from memory can name runs of different commits, and nothing would say so
   until the records were compared. The comparison is still made afterwards,
   because a record says what the build saw while a run's SHA only says where it
