@@ -79,17 +79,29 @@ jobs:
       - name: the pin three jobs key on
         run: bash tools/juce_pin_test.sh
 
-  # The bodies the wiring job tests are bash, and the steps they guard run on
-  # macOS with bash 3.2: a construct from 4.x — `mapfile`, `${x,,}`, `declare
-  # -A` — passes the ubuntu copy above and fails the step it was written for.
-  # One job, the same suite, a second and a half of work; it lives here because
-  # this is the only workflow whose paths already reach every file the suite
-  # reads, and the alternative is waking a build job on another job's edits.
+  # Every suite above is bash, and the thing most of them run is the shell the
+  # macOS jobs really have: 3.2, where a construct from 4.x — `mapfile`, `${x,,}`,
+  # `declare -A` — passes on the ubuntu copy and fails the step it was written
+  # for. The same suites, once more, on the shell a developer's checkout has; it
+  # lives in this workflow because its paths already reach every file they read,
+  # and the alternative is waking a build job on another job's edits.
   bash32:
     runs-on: macos-14
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
-      - name: the step bodies under the shell the jobs run
+      - name: the step bodies refuse what they must
         run: bash tools/step_bodies_test.sh
+
+      - name: every suite is wired, and no action rides a tag
+        run: bash tools/gate_wiring_test.sh
+
+      - name: the pair a release refuses
+        run: bash tools/release_check_test.sh
+
+      - name: the walk a runner would take
+        run: bash tools/run_workflow_test.sh
+
+      - name: the pin three jobs key on
+        run: bash tools/juce_pin_test.sh
