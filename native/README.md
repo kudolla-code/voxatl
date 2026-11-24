@@ -1241,24 +1241,28 @@ anchored to their logs by `Tools/readme_counts.py`.
   order. This repository has no remote, so no workflow has ever run; `--list`
   prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
   steps carrying an `if:`, and `uses:` steps are reported and skipped because
-  they need a runner. `--stub-uses` stands in for the two that need nothing:
+  they need a runner. A step's condition is reported first, because a runner
+  weighs it before it would need the action at all: a conditional `uses:` step
+  is skipped by its `if:` rather than for wanting a runner, and is not stubbed
+  for one either. `--stub-uses` stands in for the two that need nothing:
   `actions/checkout` is this tree already being here, and `actions/cache` is its
   key, resolved from what an earlier step wrote to `$GITHUB_OUTPUT` and printed
   rather than restored — which is the whole gate-wiring job walked end to end
   offline, and re-walked by `tools/gate_wiring_test.sh` on every run so the
-  claim cannot go stale. The key is the one `with:` value read at all. A key naming an
-  output no step wrote fails there, instead of restoring one entry for every
-  pin on a runner. The first failure stops the walk with the job and step
-  named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are fresh per
-  step. No matrix, no secrets, no `github.*` context — a body that reads one
-  fails the way it would with that value missing.
+  claim cannot go stale. The key is the one `with:` value read at all. A key
+  naming an output no step wrote fails there, instead of restoring one entry
+  for every pin on a runner. The first failure stops the walk with the job and
+  step named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are
+  fresh per step. No matrix, no secrets, no `github.*` context — a body that
+  reads one fails the way it would with that value missing.
 - `tools/run_workflow_test.sh`: that walk's own cases, on a fixture workflow —
   `--list` executes nothing, steps run in order with the conditional one
-  skipped, a `uses:` step is never handed to bash, the walk stops at the first
-  failure and does not run the step after it, `--only` selects one step, and an
-  unknown workflow or a pattern matching nothing exits 2. A workflow whose steps
-  stop reading fails in the wiring test first: it finds no step for the suites
-  that were in it.
+  skipped, a conditional `uses:` step is skipped by its `if:` and says so
+  instead of asking for a runner, a `uses:` step is never handed to bash, the
+  walk stops at the first failure and does not run the step after it, `--only`
+  selects one step, and an unknown workflow or a pattern matching nothing exits
+  2. A workflow whose steps stop reading fails in the wiring test first: it
+  finds no step for the suites that were in it.
 - `.github/dependabot.yml`: what moves the action pins. It asks for the
   `github-actions` ecosystem at the repository root, weekly, with both actions
   in one group so the pair is reviewed together. Dependabot works off the `# vN`

@@ -11,7 +11,9 @@
 # skipped; a `run:` body is the same shell a runner would hand to bash, so those
 # run here, in file order, and the first failure stops the walk with the job
 # and step named. Steps with an `if:` are skipped unless --allow-conditional is
-# given, because their condition is a runner's judgement, not a shell's.
+# given, because their condition is a runner's judgement, not a shell's — and
+# that is said first, before what the step would otherwise need: a conditional
+# `uses:` step is skipped by its condition, not for wanting a runner.
 #
 # `--stub-uses` stands in for the two actions this tree cannot run itself:
 # `actions/checkout` is the tree already being here, and `actions/cache` is its
@@ -170,13 +172,16 @@ ran=0
 stubbed=0
 while IFS="$(printf '\037')" read -r job name kind cond path where ref id; do
     label="$job / $name"
+    # The condition first: a runner weighs it before it would need the action
+    # or the shell at all, so a conditional `uses:` step is skipped by its `if:`
+    # rather than reported as wanting a runner, and is not stubbed either.
+    if [ -n "$cond" ] && [ "$conditional" -eq 0 ]; then
+        printf 'skip  %s  (if: %s)\n' "$label" "$cond"
+        continue
+    fi
     if [ "$kind" != "run" ] && [ "$stub_uses" -eq 0 ]; then
         printf 'skip  %s  (uses: %s — needs a runner; --stub-uses stands in)\n' \
             "$label" "$ref"
-        continue
-    fi
-    if [ -n "$cond" ] && [ "$conditional" -eq 0 ]; then
-        printf 'skip  %s  (if: %s)\n' "$label" "$cond"
         continue
     fi
     if ! selected "$name" "$name"; then

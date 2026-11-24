@@ -151,6 +151,29 @@ YAML
 run "a cache key naming an output no step wrote" 1 "an output no step wrote" \
     --stub-uses --file "$work/empty-key.yml"
 
+# ---- a condition is reported before what the step needs --------------------
+# A runner weighs a step's `if:` before it would need the action or the shell,
+# so a conditional `uses:` step is skipped by its condition rather than reported
+# as wanting a runner — and with --stub-uses it is skipped, not stubbed for one.
+cat > "$work/conditional-uses.yml" <<'YAML'
+name: conditional uses fixture
+on: [push]
+jobs:
+  walk:
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: uploads only for a tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: runs regardless
+        run: echo walked
+YAML
+run "a conditional uses: step" 0 \
+    "uploads only for a tag  (if: startsWith(github.ref, 'refs/tags/'))" \
+    --file "$work/conditional-uses.yml"
+run "a conditional uses: step, --allow-conditional" 0 "no stub for that action" \
+    --allow-conditional --stub-uses --file "$work/conditional-uses.yml"
+
 # ---- what it refuses -------------------------------------------------------
 run "no arguments" 2 "usage:" 
 run "an unknown workflow" 2 "no workflow no_such_workflow" --list no_such_workflow
