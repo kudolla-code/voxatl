@@ -1431,10 +1431,11 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # hash that does not describe what was built — the record's job is to be checkable,
 # not to look complete.
 #
-# The image is built from more than the commit: the diff of a dirty tree, the JUCE
-# checkout actually compiled, and the stage template and icon that were copied in.
-# Those are named here too, so two runs that quote the same lines were built from
-# the same sources rather than from the same commit and different files. The
+# The image is built from more than the commit: a tree with uncommitted changes,
+# the JUCE checkout actually compiled, and the stage template and icon that were
+# copied in. Those are named here too, so two runs that quote the same lines were
+# built from the same sources rather than from the same commit and different
+# files. The
 # toolchain and the flags are named for the same reason: the compiler, the CMake
 # that generated the build, the slices' architecture and deployment target, and
 # the options this run passed all move the bytes, and the header only says which
@@ -1445,9 +1446,8 @@ record_gatekeeper="$(spctl --status 2>&1 || true)"
 # tools/verify-image.sh reads these hashes back and has to recompute them the same
 # way.
 
-# Asked once: each call runs git status, and on a dirty tree hashes the diff and
-# every untracked file, so two calls are twice the work and can answer from two
-# moments of the build.
+# Asked once: each call walks git status, so two calls are twice the walk and can
+# answer from two moments of the build.
 record_state="$(source_state "$root")"
 
 record_juce="native/third_party/JUCE is not a git checkout"

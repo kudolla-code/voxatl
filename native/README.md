@@ -1377,13 +1377,14 @@ exists", or a summary
   carries a `tree_hash` of its own, and the image's record carries hashes of
   what it staged; none of those is compared, because each names files the
   other build never touched. What both records do name — written by
-  `tools/tree_hash.sh`'s `source_state` — is the commit and whether the tree
-  matched it, which is the
-  claim a release makes and one a person can check with `git`. Not a shared
-  hash, not a file manifest (each record carries one hash, not a list), and
-  not a date either. A record saying "with changes since that commit"
-  is refused rather than compared: two dirty trees are not one source even at
-  one commit.
+  `tools/tree_hash.sh`'s `source_state` — is the commit, bare when the tree
+  matched it and with `, with changes since that commit` after it when it did
+  not, which is the claim a release makes and one a person can check with `git`.
+  One line rather than a commit and a separate clean-or-dirty line, because two
+  halves of one fact can be read two ways. Not a shared hash, not a file
+  manifest (each record carries one hash, not a list), and not a date either. A
+  record saying "with changes since that commit" is refused rather than
+  compared: two dirty trees are not one source even at one commit.
   It reads the image's `CHECKS.txt` and `<bundle>.validated.txt` (or
   `.signed.txt`), and its `--commit <12 hex>` `<bundle>` form holds one artefact
   to the checkout that built it — which is how `aax.yml` refuses a bundle built

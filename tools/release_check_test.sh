@@ -104,10 +104,8 @@ tree="$work/release"
 mkdir -p "$tree/image/dist/stage" "$tree/aax"
 ln -s "$root/tools" "$tree/tools"
 commit=4d2b1c9e77a0
-clean="none: the tree matches the commit"
-printf 'commit          %s\nchanges         %s\n' "$commit" "$clean" \
-    > "$tree/image/dist/stage/CHECKS.txt"
-printf 'commit          %s\nchanges         %s\ntree_hash       77c0de91\n' "$commit" "$clean" \
+printf 'commit          %s\n' "$commit" > "$tree/image/dist/stage/CHECKS.txt"
+printf 'commit          %s\ntree_hash       77c0de91\n' "$commit" \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 
 run_step() { # run_step <label> <exit it must take> <words its output must carry>
@@ -122,15 +120,15 @@ run_step() { # run_step <label> <exit it must take> <words its output must carry
 run_step "two records from one commit" 0 "same source  $commit"
 
 # The seam itself: each record is well formed, and they describe two builds.
-printf 'commit          91a0bb3c55de\nchanges         %s\ntree_hash       77c0de91\n' "$clean" \
+printf 'commit          91a0bb3c55de\ntree_hash       77c0de91\n' \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 run_step "a bundle from another commit" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"
 
 # A bundle built from a changed tree has no commit to stand on, whatever it
 # names: the image may be clean and the pair still not one source.
-printf 'commit          %s\nchanges         2 files changed since that commit (diff 5be1)\n' \
-    "$commit" > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
+printf 'commit          %s, with changes since that commit\n' "$commit" \
+    > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
 run_step "a bundle built from a changed tree" 1 "not from a clean checkout"
 
 # A missing record is not a pass: nothing says which sources the bundle came
@@ -141,10 +139,10 @@ run_step "no bundle record at all" 1 "is not there"
 # A run that signed uploads both records, and the signer's is the one compared:
 # a release points at the signature, so a pair that agrees on the guard's record
 # and disagrees on the signer's is not one source.
-printf 'commit          %s\nchanges         %s\n' "$commit" "$clean" \
+printf 'commit          %s\n' "$commit" \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
-printf 'sha256          21b8\ncommit          %s\nchanges         %s\n' \
-    "$commit" "$clean" > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+printf 'sha256          21b8\ncommit          %s\n' "$commit" \
+    > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
 run_step "a signed bundle from the image's commit" 0 \
     "comparing VoxAtl.aaxplugin.signed.txt"
 if grep -qF "same source  $commit" "$work/out"; then
@@ -153,8 +151,7 @@ else
     fail "and the pair passes on the signed record (got: $(tail -1 "$work/out"))"
 fi
 
-printf 'commit          91a0bb3c55de\nchanges         %s\n' "$clean" \
-    > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+printf 'commit          91a0bb3c55de\n' > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
 run_step "a signed bundle from another commit, beside a guard record that agrees" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"
 

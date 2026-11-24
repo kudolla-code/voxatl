@@ -311,11 +311,11 @@ def facts(bundle):
     """The bundle's hash and the source state above it, from tree_hash.sh.
 
     One call, because that file holds both facts: the hash of a directory, and
-    the two record lines saying which commit the tree was at and whether it
-    still matched. Asking twice would take two answers from two moments of a
-    build, and spelling either out here is how this record and the image's
-    would come to disagree about what was built — so the lines are carried as
-    that file writes them, columns included, rather than parsed and re-spaced.
+    the record line naming the commit the tree was at. Asking twice would take
+    two answers from two moments of a build, and spelling either out here is how
+    this record and the image's would come to disagree about what was built — so
+    the line is carried as that file writes it, columns included, rather than
+    parsed and re-spaced.
 
     The repository is found by walking up from the bundle rather than assumed,
     because git reports changes under the directory it is asked about: a bundle
@@ -338,7 +338,7 @@ def facts(bundle):
     except (OSError, subprocess.SubprocessError):
         return None, []
     lines = finished.stdout.splitlines()
-    if finished.returncode != 0 or len(lines) < 3:
+    if finished.returncode != 0 or len(lines) < 2:
         return None, []
     return lines[0].strip(), lines[1:]
 

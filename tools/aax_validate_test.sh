@@ -226,13 +226,11 @@ record_matches "the record carries the time in UTC" \
     "^validated       [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC$"
 record_has "the record names the validator that wrote it" \
     "validated by    tools/aax_validate.py $(shasum -a 256 "$subject" | cut -c1-12)"
-# The two lines a release compares, written by the same call that hashes the
-# bundle. Outside a repository there is no commit to name, and the record says so
-# rather than quoting one it could not see.
+# The line a release compares, written by the same call that hashes the bundle.
+# Outside a repository there is no commit to name, and the record says so rather
+# than quoting one it could not see.
 record_has "a bundle outside a repository records no commit" \
-    "commit          not a git repository: no commit to name"
-record_has "and says there is nothing to diff" \
-    "changes         not a git repository: nothing to diff"
+    "commit          no commit to name: not a repository, or one with no commits yet"
 if command -v git > /dev/null 2>&1; then
     mkdir -p "$work/repo" && git -C "$work/repo" init -q .
     cp -R "$work/template" "$work/repo/case"
@@ -242,10 +240,10 @@ if command -v git > /dev/null 2>&1; then
         commit -qm fixture
     run "a bundle inside a repository" 0 --allow-adhoc --record "$bundle"
     record="$bundle.validated.txt"
+    # The bare hash is the whole claim: anything after it would say the tree had
+    # moved since, and this fixture's tree had not.
     record_matches "inside one the record names the commit it was built from" \
         "^commit          [0-9a-f]{12}$"
-    record_has "and says the tree still matched it" \
-        "changes         none: the tree matches the commit"
 else
     skip "the record's source state" "git is not on PATH"
 fi

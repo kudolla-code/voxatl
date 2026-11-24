@@ -21,18 +21,16 @@ summary() { printf '\nsame_source  %d checks, %d failures\n' "$checks" "$failure
 work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/voxatl-same-source.XXXXXX")" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 
-clean_line="none: the tree matches the commit"
-record() { # record <file> <commit line> <changes line>
+record() { # record <file> <commit value>
     { printf 'VoxAtl, read by a builder\n\n'
       printf 'commit          %s\n' "$2"
-      printf 'changes         %s\n' "$3"
       printf 'sha256          %s\n' "0123456789abcdef"
     } > "$1"
 }
-bundle_with() { # bundle_with <dir> <commit> <changes>
+bundle_with() { # bundle_with <dir> <commit value>
     mkdir -p "$1/VoxAtl.aaxplugin"
     : > "$1/VoxAtl.aaxplugin/Contents-MAC"
-    record "$1/VoxAtl.aaxplugin.validated.txt" "$2" "$3"
+    record "$1/VoxAtl.aaxplugin.validated.txt" "$2"
 }
 run() { # run <arguments...> -> sets code and out
     code=0
@@ -46,8 +44,8 @@ says() { # says <what the output has to contain>
 }
 
 # One commit, both clean: the only pair that may pass.
-bundle_with "$work/same" 0123456789ab "$clean_line"
-record "$work/same-image.txt" 0123456789ab "$clean_line"
+bundle_with "$work/same" 0123456789ab
+record "$work/same-image.txt" 0123456789ab
 run "$work/same-image.txt" "$work/same/VoxAtl.aaxplugin"
 [ "$code" -eq 0 ] && ok "one commit and two clean records passes" \
     || fail "one commit and two clean records passes (exit $code: $out)"
@@ -57,30 +55,32 @@ case "$out" in
 esac
 
 # Different commits, both clean: the mismatch this exists for.
-bundle_with "$work/other" fedcba987654 "$clean_line"
+bundle_with "$work/other" fedcba987654
 run "$work/same-image.txt" "$work/other/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "two commits exits 1" || fail "two commits exits 1 (got $code)"
 says "the image names 0123456789ab and the bundle fedcba987654" "which record named which commit"
 
 # A dirty image is refused rather than compared, because no commit describes it.
-record "$work/dirty-image.txt" 0123456789ab "sha256 1111 over git diff HEAD and untracked files"
+record "$work/dirty-image.txt" "0123456789ab, with changes since that commit"
 run "$work/dirty-image.txt" "$work/same/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "an image built from a changed tree exits 1" \
     || fail "an image built from a changed tree exits 1 (got $code)"
-says "the image was built from sha256 1111" "that the image's tree had changed"
+says "the image was built from 0123456789ab, with changes since that commit" \
+    "that the image's tree had changed"
 
-bundle_with "$work/dirty" 0123456789ab "sha256 2222 over git diff HEAD and untracked files"
+bundle_with "$work/dirty" "0123456789ab, with changes since that commit"
 run "$work/same-image.txt" "$work/dirty/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "a bundle built from a changed tree exits 1" \
     || fail "a bundle built from a changed tree exits 1 (got $code)"
-says "the bundle was built from sha256 2222" "that the bundle's tree had changed"
+says "the bundle was built from 0123456789ab, with changes since that commit" \
+    "that the bundle's tree had changed"
 
-# A record without the two lines cannot be tied to a checkout at all.
-bundle_with "$work/silent" "" "$clean_line"
+# A record without the line cannot be tied to a checkout at all.
+bundle_with "$work/silent" ""
 run "$work/same-image.txt" "$work/silent/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "a bundle record naming no commit exits 1" \
     || fail "a bundle record naming no commit exits 1 (got $code)"
-says "does not carry the commit and changes lines" "that the record predates the source state"
+says "names no commit" "that the record predates the source state"
 
 run "$work/same-image.txt" "$work/nothing/VoxAtl.aaxplugin"
 [ "$code" -eq 1 ] && ok "a bundle with no record exits 1" \

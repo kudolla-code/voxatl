@@ -13,15 +13,18 @@
 # day" either. Commit plus an unmodified tree is the one claim both records can
 # make, it is the claim a release is, and a person can check it with git.
 #
-# A record saying "with changes since that commit" is refused outright rather
-# than compared. The files it read are named only by the hash of a diff, so two
-# dirty trees are not the same source even at one commit, and a build from
-# uncommitted work has no commit for a release to stand on.
+# A record whose commit line carries ", with changes since that commit" is
+# refused outright rather than compared: two dirty trees are not the same source
+# even at one commit, and a build from uncommitted work has no commit for a
+# release to stand on.
 #
 # The records are the image's CHECKS.txt, as verify-image.sh reads it out of the
 # mount, and <bundle>.validated.txt beside the bundle (written by
-# tools/aax_validate.py --record; tools/sign-aax.sh carries the same two lines into
-# <bundle>.signed.txt). Both are written from tools/tree_hash.sh's source_state.
+# tools/aax_validate.py --record; tools/sign-aax.sh carries that line into
+# <bundle>.signed.txt). Both are written from tools/tree_hash.sh's source_state,
+# which leaves the commit bare only when the tree matched it — so "this record can
+# be compared" is the shape of one value rather than a second line that could
+# disagree with it.
 set -u
 
 usage() {
@@ -31,7 +34,7 @@ usage() {
 }
 refuse() { printf 'same_source: %s\n' "$1" >&2; exit 1; }
 field() { sed -n "s/^$2[[:space:]]*//p" "$1" | head -1; }
-clean() { [ "$1" = "none: the tree matches the commit" ]; }
+bare() { printf '%s\n' "$1" | grep -qxE '[0-9a-f]{12}'; }
 
 [ "$#" -ge 2 ] || usage
 want=""
@@ -56,11 +59,10 @@ fi
 [ -f "$bundle_record" ] \
     || refuse "$bundle_record is not there: nothing says which sources the bundle was built from"
 bundle_commit="$(field "$bundle_record" commit)"
-bundle_changes="$(field "$bundle_record" changes)"
-[ -n "$bundle_commit" ] && [ -n "$bundle_changes" ] \
-    || refuse "$bundle_record does not carry the commit and changes lines: it predates the source state these records write, so nothing ties the bundle to a checkout"
-clean "$bundle_changes" \
-    || refuse "the bundle was built from $bundle_changes, not from a clean checkout, so no commit describes it"
+[ -n "$bundle_commit" ] \
+    || refuse "$bundle_record names no commit: it predates the source state these records write, so nothing ties the bundle to a checkout"
+bare "$bundle_commit" \
+    || refuse "the bundle was built from $bundle_commit, not from a clean checkout, so no commit describes it"
 
 if [ -n "$want" ]; then
     [ "$bundle_commit" = "$want" ] \
@@ -71,11 +73,10 @@ fi
 
 [ -f "$first" ] || refuse "$first is not there: no image record to compare"
 image_commit="$(field "$first" commit)"
-image_changes="$(field "$first" changes)"
-[ -n "$image_commit" ] && [ -n "$image_changes" ] \
-    || refuse "$first does not carry the commit and changes lines: it is not a record this tree wrote, or it predates the source state"
-clean "$image_changes" \
-    || refuse "the image was built from $image_changes, not from a clean checkout, so no commit describes it"
+[ -n "$image_commit" ] \
+    || refuse "$first names no commit: it is not a record this tree wrote, or it predates the source state"
+bare "$image_commit" \
+    || refuse "the image was built from $image_commit, not from a clean checkout, so no commit describes it"
 
 [ "$image_commit" = "$bundle_commit" ] \
     || refuse "the image names $image_commit and the bundle $bundle_commit: they were not built from one checkout"

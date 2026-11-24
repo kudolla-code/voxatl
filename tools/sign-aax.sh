@@ -189,12 +189,12 @@ esac
 # wraptool just wrote makes it a different one.
 record="$bundle_path.signed.txt"
 bundle_hash="$(tree_hash "$bundle_path")"
-source_commit="$(sed -n 's/^commit  *//p' "$passed" | head -1)"
-source_changes="$(sed -n 's/^changes  *//p' "$passed" | head -1)"
-[ -n "$source_commit" ] \
-    || source_commit="the guard's record named no commit"
-[ -n "$source_changes" ] \
-    || source_changes="the guard's record named no changes state"
+# The commit line the guard's record carries, as it stands: a release compares it
+# with the image's, so respelling it here would be a second way to say one thing.
+# A guard record from before that line existed carries none, and then neither does
+# this one — tools/same_source.sh refuses it as predating the source state, rather
+# than this record inventing a sentence for a field a reader would take as a hash.
+source_line="$(sed -n '/^commit  /p' "$passed" | head -1)"
 signed_at="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 signer_tool="$(shasum -a 256 "$root/tools/sign-aax.sh" | cut -c1-12)"
 tmp="${record}.tmp.$$"
@@ -204,8 +204,7 @@ tmp="${record}.tmp.$$"
     printf 'guard sha256     %s\n' "$validated_hash"
     # The source state the guard's record named, carried through so the signed
     # bundle can still be compared with an image built from the same commit.
-    printf 'commit          %s\n' "$source_commit"
-    printf 'changes         %s\n' "$source_changes"
+    [ -z "$source_line" ] || printf '%s\n' "$source_line"
     printf 'signature       %s\n' "$authority"
     printf 'wrap guid       %s\n' "$PACE_WCGUID"
     printf 'signed          %s\n' "$signed_at"

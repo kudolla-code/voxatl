@@ -20,8 +20,9 @@ permissions:
 # bundle. The signed one is compared when it is there, because that is the record
 # a release points at — it names the signature and the bundle carrying it — and
 # the step prints which of the two it read rather than leaving that to whoever
-# scrolls back. Both carry a commit and a changes state, written by
-# tools/tree_hash.sh's source_state, so they are comparable line for line.
+# scrolls back. Both carry the commit line tools/tree_hash.sh's source_state
+# writes — bare only where the tree matched it — so they are comparable line for
+# line.
 #
 # Two scopes and no more: `contents: read` for the checkout, and `actions: read`
 # for `gh run download`, which is the only other thing this job asks the token

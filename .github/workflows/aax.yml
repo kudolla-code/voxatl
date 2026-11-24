@@ -163,12 +163,11 @@ jobs:
       #
       # A build of this job writes nothing git reports: dist/, the JUCE clone,
       # native/build-aax and the record beside the bundle each sit under a
-      # .gitignore rule, so the record says "none: the tree matches the commit"
-      # from a clean checkout. Anything else present at link time — an
-      # uncommitted edit, a stray file, an output directory with no rule —
-      # makes it say "with changes since that commit", and that is refused
-      # rather than tolerated: the record carries only a hash of the diff, so
-      # no commit describes the bundle, and release-check.yml would refuse the
+      # .gitignore rule, so the record's commit line is this checkout's hash and
+      # nothing else. Anything else present at link time — an uncommitted edit, a
+      # stray file, an output directory with no rule — puts ", with changes since
+      # that commit" after it, and that is refused rather than tolerated: no
+      # commit describes the bundle, and release-check.yml would refuse the
       # same record after the build. The fix is a .gitignore rule or a clean
       # checkout, never a looser commit match, and the failure lists the entries
       # because the record cannot: same_source's line above names the field it
