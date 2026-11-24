@@ -169,6 +169,16 @@ if [ -n "$unparsed" ]; then
     summary
     exit 1
 fi
+
+# The end-to-end check near the bottom runs a copy of this file in a scratch
+# tree. That copy has to stop at its unreadable workflow long before it reaches
+# this point again — if it does not, the refusal that should have stopped it is
+# gone, and recursing would hang a runner where a failure was wanted.
+if [ -n "${GATE_WIRING_SELF_RUN:-}" ]; then
+    fail "a copy of this suite ran inside itself: the unreadable workflow did not stop the run that started it"
+    summary
+    exit 1
+fi
 trigger_of() { head -n 1 "$prs/$(basename "$1")"; }
 paths_of() { tail -n +2 "$prs/$(basename "$1")"; }
 
@@ -813,6 +823,23 @@ if [ "$entries" = 3 ] && [ "$lines" = 0 ] \
     ok "an unreadable workflow is refused once, by name and reason, not as suites no step runs"
 else
     fail "the refusal answered '$refusals': an unreadable workflow blames the wiring again"
+fi
+
+# And the guarantee end to end, not only in the scan it calls: the whole suite run
+# against a tree holding one unreadable workflow has to stop at one failure and a
+# non-zero exit, where the alternative is a log full of "run by no step". A copy
+# of this file in a scratch tree is the cheapest way to run it somewhere else —
+# the root is $0, so the copy reads the fixture and not this checkout.
+tree="$tmp/tree"
+mkdir -p "$tree/tools" "$tree/.github/workflows"
+cp "$root/tools/gate_wiring_test.sh" "$tree/tools/gate_wiring_test.sh"
+printf 'name: "unterminated\n' > "$tree/.github/workflows/only.yml"
+out="$(GATE_WIRING_SELF_RUN=1 bash "$tree/tools/gate_wiring_test.sh" 2>&1)"; rc=$?
+ones="$(printf '%s' "$out" | grep -c '^FAIL' || true)"
+if [ "$rc" != 0 ] && [ "$ones" = 1 ] && printf '%s' "$out" | grep -qF 'only.yml ('; then
+    ok "run against a tree with one unreadable workflow, it stops at one failure and exits non-zero"
+else
+    fail "the whole suite on one unreadable workflow gave exit $rc and $ones failure(s): $(printf '%s' "$out" | head -1)"
 fi
 
 summary

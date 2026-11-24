@@ -1221,7 +1221,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   parser's own line, or the shape that is not a workflow: a list, a job that is
   not a mapping, a `steps` block that is not a list, each of which reads as no
   steps and blames every suite. One line rather than a wall of "run by no step"
-  over a file nobody could read: the file is the failure, not the wiring. It
+  over a file nobody could read: the file is the failure, not the wiring. Held
+  end to end by running this suite against a scratch tree with one unreadable
+  workflow and asking for one failure and a non-zero exit. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build. A second job in that file runs
