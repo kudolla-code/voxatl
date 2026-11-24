@@ -849,6 +849,47 @@ the tool takes the logs only:
         /tmp/voxatl-preset_test.log /tmp/voxatl-host_test.log \
         /tmp/voxatl-host_state.log /tmp/voxatl-selftest_panel.log
 
+## What the gates do not cover yet
+
+Everything above is what a run on this machine or a hosted runner has actually
+checked. These are the claims a release still makes on faith. They live here
+rather than in a note carried beside the repository: a second copy of a gate
+list drifts from the first, and the counts such a note would quote are already
+anchored to their logs by `Tools/readme_counts.py`.
+
+- **No real PACE wrap anywhere.** `tools/sign_aax_test.sh` stands a stub
+  `wraptool` in for PACE's, and `.github/workflows/aax.yml` signs a bundle only
+  when the repository sets `vars.PACE_SIGNING` and supplies PACE's four
+  credentials — wraptool, the iLok account, the wrap configuration's GUID and a
+  Developer ID — none of which a runner has. That step has never run, so no
+  bundle here has been signed the way Pro Tools reads one, and the release
+  check's signed branch is proven on records written by hand rather than by a
+  signature.
+- **The image never carries the AAX.** Pro Tools loads only PACE-signed copies,
+  so the format stays out of `dist/VoxAtl.dmg`: an `.aaxplugin` in the payload
+  is a refusal in `tools/verify-image.sh`, not a second format shipped.
+- **Developer ID and notarisation are unexercised.** Packaging here signs
+  ad-hoc, which skips the Gatekeeper verdicts `tools/verify-image.sh` would
+  otherwise count, and no image has been stapled.
+- **The AU half needs an installed Audio Unit.** On a `--no-install` run
+  `auval`, the AU's parameter ranges and the AU half of `host_test` are
+  recorded as skipped, each with its reason in `CHECKS.txt`; `--install-here` is
+  the path that takes them, and no workflow runs it.
+- **The 10.11 pair is hand-built.** `tools/build-legacy.sh` makes it, not
+  `build-dmg.sh`, and only an install-capable run stages it into the image, so
+  a `--no-install` run validates its `BUILD.txt` and plists and leaves it out.
+- **The failure upload has no test.** `clean-package.yml`'s
+  `clean-package-record` artifact parses as YAML and nothing more; no failed run
+  has produced one.
+- **Ruby is assumed.** `tools/gate_wiring_test.sh`, `verdict_pin_test.sh`,
+  `guard_pin_test.sh`, `release_check_test.sh` and `skip_pin_test.sh` read the
+  workflows with it, and the jobs' "tools the run needs" steps do not assert it.
+- **No workflow has run on a real runner.** `tools/run_workflow.sh` walks a
+  workflow's `run:` bodies on this machine, in file order, with `RUNNER_TEMP`
+  set — which is not a runner: no matrix, no secrets, no `github.*` context. A
+  `uses:` step is named and skipped, so `actions/checkout`, the artifact uploads
+  and the two downloads are unexercised here.
+
 ## What was verified, and what could not be
 
 - The build itself: `VoxAtl_All` and every test target compile with **0 warnings
