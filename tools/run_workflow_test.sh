@@ -136,6 +136,9 @@ run "the checkout stub" 0 "the tree is already here" \
 # A runner weighs a step's `if:` before it would need the action or the shell,
 # so a conditional `uses:` step is skipped by its condition rather than reported
 # as wanting a runner — and with --stub-uses it is skipped, not stubbed for one.
+# The action rides a version ref because this fixture only needs one the walk has
+# no stub for: nothing resolves it, and a made-up commit would sit in the tree
+# looking like a pin.
 cat > "$work/conditional-uses.yml" <<'YAML'
 name: conditional uses fixture
 on: [push]
@@ -145,7 +148,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: downloads only for a tag
         if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/download-artifact@0000000000000000000000000000000000000000
+        uses: actions/download-artifact@v4
       - name: runs regardless
         run: echo walked
 YAML
