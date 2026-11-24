@@ -1114,6 +1114,21 @@ the tool takes the logs only:
   `permissions: contents: read`. It runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build.
+- `tools/run_workflow.sh`: the workflows' `run:` bodies, executed here in file
+  order. This repository has no remote, so no workflow has ever run; `--list`
+  prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
+  steps carrying an `if:`, and `uses:` steps are reported and skipped because
+  they need a runner. The first failure stops the walk with the job and step
+  named, as a runner would, and `RUNNER_TEMP` is fresh per run. No matrix,
+  no secrets, no `github.*` context — a body that reads one fails the way it
+  would with that value missing.
+- `tools/run_workflow_test.sh`: that walk's own cases, on a fixture workflow —
+  `--list` executes nothing, steps run in order with the conditional one
+  skipped, a `uses:` step is never handed to bash, the walk stops at the first
+  failure and does not run the step after it, `--only` selects one step, and an
+  unknown workflow or a pattern matching nothing exits 2. It also checks that
+  five real workflows still carry jobs and steps the runner can plan, so a shape
+  change fails here instead of in a dispatch nobody can reach.
 - `.github/dependabot.yml`: what moves the action pins. It asks for the
   `github-actions` ecosystem at the repository root, weekly, with both actions
   in one group so the pair is reviewed together. Dependabot works off the `# vN`

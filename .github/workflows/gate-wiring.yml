@@ -48,3 +48,8 @@ jobs:
       # the bundle's, and the two artifacts it downloads them from.
       - name: the pair a release refuses
         run: bash tools/release_check_test.sh
+
+      # The runner that walks a workflow's steps here, and the fixture walks that
+      # hold it to order, skips and where it stops.
+      - name: the walk a runner would take
+        run: bash tools/run_workflow_test.sh
