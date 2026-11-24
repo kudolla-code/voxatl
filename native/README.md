@@ -1103,7 +1103,12 @@ the tool takes the logs only:
   name, so a `pull_request.paths` entry cannot stand in for a step, and it
   requires a name that is not in the tree to come back uncovered. It also reads
   every `pull_request.paths` list and fails a `tools/` entry whose file is gone:
-  a renamed suite leaves a path that wakes nothing and says nothing. And it
+  a renamed suite leaves a path that wakes nothing and says nothing. It also
+  reads what each suite is about — the files it names under `tools/`, from its
+  own text — and fails the workflow that runs it when none of that job's
+  `pull_request.paths` reaches one of them, naming the suite and the file: a
+  suite wired into a job that never fires on its subject is a gate only on the
+  changes somebody happened to bundle with another. And it
   holds both halves of what a workflow may be: every `uses:` names a commit
   rather than a tag, since a tag can move under a reviewed PR, and every
   workflow opens with `permissions: contents: read`, so no job takes the

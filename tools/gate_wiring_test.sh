@@ -13,11 +13,20 @@
 # job it was meant to wake, silently, until someone wonders why a change landed
 # unguarded.
 #
-# Neither mistake is visible from any one workflow, which is why this reads all of
-# them. The workflows are grepped for `bash tools/<name>` rather than the plain
-# name: a paths entry is how these files usually appear, and an entry is not a
-# step. One name that is not in the tree has to come back uncovered, or a grep
-# that matched everything would pass this file too.
+# The third question needs both halves at once: a suite wired into a job is a
+# gate only on the changes that job's `pull_request.paths` let through, so a job
+# that runs `guard_pin_test.sh` and lists every suite but not `aax_validate.py`
+# never fires when the parser it guards changes. What a suite is about is
+# read from its own text — the files it names under tools/, since a suite that
+# reads
+# a script says so — and each has to be reached by some entry of the workflow
+# that runs it. Only a job that lists paths can miss one.
+#
+# None of these mistakes is visible from any one workflow, which is why this
+# reads all of them. The workflows are grepped for `bash tools/<name>` rather
+# than the plain name: a paths entry is how these files usually appear, and an
+# entry is not a step. One name that is not in the tree has to come back
+# uncovered, or a grep that matched everything would pass this file too.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,6 +52,39 @@ paths_of() { # paths_of <workflow> -> its pull_request path entries, one per lin
     ' "$1"
 }
 
+# What a suite is about is the files a change would land in: the suite itself,
+# and every script it names under tools/. A suite that reads a script says so,
+# which is why the text is enough — and a sibling test it names is not a subject,
+# or every suite would be about every other one. Names that are not in the tree
+# are prose, not paths.
+about_of() { # about_of <suite> -> one path per line
+    printf 'tools/%s\n' "$1"
+    grep -oE '(^|[^A-Za-z0-9_./-])tools/[A-Za-z0-9_.-]+' "$root/tools/$1" \
+        | sed -e 's/^[^t]*//' | sort -u \
+        | while IFS= read -r path; do
+            case "$path" in *"$1"|*_test.sh) continue ;; esac
+            [ -e "$root/$path" ] && printf '%s\n' "$path"
+        done
+}
+
+# A paths entry is a glob: `tools/**` reaches tools/verify-image.sh and
+# `index.html` reaches only itself. case does the matching, which is why this
+# needs no translation from the YAML's spelling.
+covers() { # covers <entry> <path>
+    case "$2" in $1) return 0 ;; esac
+    return 1
+}
+wakes_on() { # wakes_on <workflow> <path> -> the entry that reaches it, if any
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        if covers "$entry" "$2"; then
+            printf '%s\n' "$entry"
+            return 0
+        fi
+    done <<< "$(paths_of "$root/.github/workflows/$1")"
+    return 1
+}
+
 for suite in "$root"/tools/*_test.sh; do
     name="$(basename "$suite")"
     where="$(step_in "$name")"
@@ -55,6 +97,26 @@ for suite in "$root"/tools/*_test.sh; do
         ok "$name is named in native/README.md"
     else
         fail "$name is in no bullet of native/README.md: nobody reading it finds this"
+    fi
+    # The same question one step further out: a suite wired into a job whose
+    # paths miss the files it guards never fires on the change it exists for.
+    # Only a job that names paths can miss one; a job with no pull_request paths
+    # wakes on every change, and a job with no pull_request trigger is not asked.
+    if [ -n "$where" ] && [ -n "$(paths_of "$root/.github/workflows/$where")" ]
+    then
+        missing=""
+        about="$(about_of "$name")"
+        while IFS= read -r subject; do
+            [ -n "$subject" ] || continue
+            wakes_on "$where" "$subject" > /dev/null && continue
+            missing="$missing${missing:+, }$subject"
+        done <<< "$about"
+        if [ -z "$missing" ]; then
+            ok "$where's paths reach the $(printf '%s\n' "$about" | wc -l \
+                | tr -d ' ') file(s) $name is about"
+        else
+            fail "$where runs $name, which is about $missing, and none of its pull_request paths reaches that: a change there wakes nothing"
+        fi
     fi
 done
 
@@ -123,6 +185,15 @@ if [ "$entries" -gt 0 ]; then
     ok "read $entries pull_request path entries out of the workflows"
 else
     fail "no pull_request path entries were read: the scan is not looking where the paths are"
+fi
+# The reach check is only worth its lines if it can say no as well as yes, and
+# only if it reads the same entries the workflows do.
+if covers "tools/**" "tools/aax_validate.py" \
+   && ! covers "tools/**" "native/README.md" \
+   && covers "index.html" "index.html"; then
+    ok "a glob entry reaches a file under it and does not reach one beside it"
+else
+    fail "the reach check cannot tell a covered path from an uncovered one"
 fi
 if ! pinned "actions/checkout@v4" \
    && pinned "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"; then
