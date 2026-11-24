@@ -97,6 +97,60 @@ got="$(cat "$work/order" 2>/dev/null | tr '\n' ' ')"
 if [ "$got" = "three " ]; then ok "--only runs just the step it names"
 else fail "--only runs just the step it names (got '$got')"; fi
 
+# ---- the stubs -------------------------------------------------------------
+# checkout and cache are the two `uses:` steps a job can be walked without a
+# runner, and the cache key is the one `with:` value this walk reads: it comes
+# from what an earlier step wrote to $GITHUB_OUTPUT, so a key naming an output
+# nothing wrote is caught here rather than restoring one entry for every pin.
+cat > "$work/stub.yml" <<'YAML'
+name: stub fixture
+on: [push]
+jobs:
+  walk:
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: the pin
+        id: pin
+        run: |
+          echo "commit=abc123" >> "$GITHUB_OUTPUT"
+      - name: the cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          key: juce-${{ steps.pin.outputs.commit }}
+      - name: an action with no stub
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+YAML
+run "--stub-uses" 0 "actions/cache: key juce-abc123" --stub-uses --file "$work/stub.yml"
+if grep -qF "no stub for that action" "$work/out"; then
+    ok "an action with no stub is still skipped, and says so rather than pretending"
+else
+    fail "an action with no stub was not reported as such"
+fi
+if grep -qF "3 step(s) ran in order, none failed (2 of them stubs)" "$work/out"; then
+    ok "the walk counts the stubs it ran, so a stub cannot pass for a step"
+else
+    fail "the walk did not count its stubs"
+fi
+run "the checkout stub" 0 "the tree is already here" \
+    --stub-uses --only checkout --file "$work/stub.yml"
+
+cat > "$work/empty-key.yml" <<'YAML'
+name: empty key fixture
+on: [push]
+jobs:
+  walk:
+    steps:
+      - name: writes nothing
+        id: pin
+        run: echo nothing
+      - name: the cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          key: juce-${{ steps.pin.outputs.commit }}
+YAML
+run "a cache key naming an output no step wrote" 1 "an output no step wrote" \
+    --stub-uses --file "$work/empty-key.yml"
+
 # ---- what it refuses -------------------------------------------------------
 run "no arguments" 2 "usage:" 
 run "an unknown workflow" 2 "no workflow no_such_workflow" --list no_such_workflow

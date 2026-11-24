@@ -1237,10 +1237,16 @@ anchored to their logs by `Tools/readme_counts.py`.
   order. This repository has no remote, so no workflow has ever run; `--list`
   prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
   steps carrying an `if:`, and `uses:` steps are reported and skipped because
-  they need a runner. The first failure stops the walk with the job and step
-  named, as a runner would, and `RUNNER_TEMP` is fresh per run. No matrix,
-  no secrets, no `github.*` context — a body that reads one fails the way it
-  would with that value missing.
+  they need a runner. `--stub-uses` stands in for the two that need nothing:
+  `actions/checkout` is this tree already being here, and `actions/cache` is its
+  key, resolved from what an earlier step wrote to `$GITHUB_OUTPUT` and printed
+  rather than restored — which is the whole gate-wiring job walked end to end
+  offline, and the one place a `with:` value is read at all. A key naming an
+  output no step wrote fails there, instead of restoring one entry for every
+  pin on a runner. The first failure stops the walk with the job and step
+  named, as a runner would, and `RUNNER_TEMP` and `GITHUB_OUTPUT` are fresh per
+  step. No matrix, no secrets, no `github.*` context — a body that reads one
+  fails the way it would with that value missing.
 - `tools/run_workflow_test.sh`: that walk's own cases, on a fixture workflow —
   `--list` executes nothing, steps run in order with the conditional one
   skipped, a `uses:` step is never handed to bash, the walk stops at the first
