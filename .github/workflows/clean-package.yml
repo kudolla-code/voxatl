@@ -7,15 +7,16 @@ permissions:
 # dist/stage someone had seeded by hand and packaging/icon next to it, so a
 # fresh clone could not package at all — and the counts gate sat behind a
 # build that never ran. This job starts from a checkout with no dist/, no
-# build tree and no fetched JUCE, runs the gates' own tests first — the wiring
-# test, the README counts, the bundle rule, the floor rule, the checksum, the
-# verdict step, the stamp name, the cancelled install's restore and the
-# installer's pair — then packages, and afterwards builds
-# one format to show a configure keeps the icon, reads the run's own verifier
-# verdict out of its log rather than mounting the image again, and prints the
-# record the gates' suites are held to. A change that weakens a gate, or
-# reintroduces a hand-prepared input, fails on the commit that made it rather
-# than in somebody's clean clone later.
+# build tree and no fetched JUCE, runs the gates' own tests first — the README
+# counts, the bundle rule, the floor rule, the checksum, the verdict step, the
+# stamp name, the cancelled install's restore and the installer's pair — then
+# packages, and afterwards builds one format to show a configure keeps the
+# icon, reads the run's own verifier verdict out of its log rather than
+# mounting the image again, and prints the record the gates' suites are held to.
+# The wiring test is not here: it reads files, so it runs in `gate wiring`,
+# which wakes on the workflows and tools it guards without packaging anything.
+# A change that weakens a gate, or reintroduces a hand-prepared input, fails on
+# the commit that made it rather than in somebody's clean clone later.
 #
 # It packages with --no-install. A hosted runner has no console session for auval
 # to read an installed Audio Unit from, and writing into /Applications would test
@@ -28,7 +29,6 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - ".github/workflows/**"
       - "packaging/**"
       - "native/**"
       - "tools/**"
@@ -87,13 +87,6 @@ jobs:
       # second and fail on the sentence that moved.
       - name: the README counts gate
         run: python3 native/Tools/test_readme_counts.py
-
-      # Every suite in tools/ is run by a step somewhere and named in the
-      # README, so a new one cannot land the way the swap test did: written,
-      # passing locally, and executed by no job. The same step holds each
-      # workflow's actions to a commit and its token to `contents: read`.
-      - name: every suite is wired, and no action rides a tag
-        run: bash tools/gate_wiring_test.sh
 
       # The bundle rule the two gates carry in two copies, on synthetic trees:
       # it costs a second, and a divergence between the copies is the kind of

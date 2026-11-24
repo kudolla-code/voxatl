@@ -1,0 +1,39 @@
+name: gate wiring
+
+permissions:
+  contents: read
+
+# The wiring test reads files: which step runs which suite, which bullet names
+# one, whether a paths entry still exists, whether an action rides a tag. It
+# needs a checkout and grep, not a Mac and an image, so it lives here — in the
+# job that wakes on exactly the files it reads — rather than in clean-checkout
+# packaging, where a comment-only workflow edit used to buy a full packaging
+# run on a hosted runner.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "tools/**"
+      - "native/README.md"
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "tools/**"
+      - "native/README.md"
+  workflow_dispatch:
+
+concurrency:
+  group: gate-wiring
+  cancel-in-progress: true
+
+jobs:
+  wiring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      # Ruby reads the paths lists out of the YAML; the rest is grep and sed.
+      - name: every suite is wired, and no action rides a tag
+        run: bash tools/gate_wiring_test.sh

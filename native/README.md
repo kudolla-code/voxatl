@@ -1107,7 +1107,9 @@ the tool takes the logs only:
   holds both halves of what a workflow may be: every `uses:` names a commit
   rather than a tag, since a tag can move under a reviewed PR, and every
   workflow opens with `permissions: contents: read`, so no job takes the
-  repository default token.
+  repository default token. It runs in `.github/workflows/gate-wiring.yml` on
+  `ubuntu-latest`, not in the packaging job: it reads files and needs no Mac, so
+  a comment-only workflow edit pays for seconds rather than an image build.
 - `tools/floor_rule_test.sh`: the minimum-macOS rule, which
   `tools/verify-image.sh` and `tools/aax_validate.py` read with different code —
   an awk one-liner over `vtool`'s text, and a block parser over the same text.
