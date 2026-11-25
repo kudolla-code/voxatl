@@ -885,7 +885,11 @@ and to asking it on the dispatch half only.
 **Tag and dispatch.** A `v*` tag wakes the headless proof, which uploads the
 image, its `CHECKS.txt` and its packaging log. The release check is then a
 dispatch naming a `commit`, an https URL for the image, and the digest from
-`dist/VoxAtl.dmg.sha256`. Which steps refuse, what each refusal is, and why the
+`dist/VoxAtl.dmg.sha256` — or, with no image named, one that takes the newest
+headless proof's image for that commit, which is the notarised one when
+`NOTARISE_RELEASE` was set for it. That proof puts the image to
+`tools/verify-image.sh --release` before uploading it, so the artefact a dispatch
+is handed has already met the mode the dispatch will use. Which steps refuse, what each refusal is, and why the
 automatic half has none of them — it pairs the newest successful run of each
 producer for the commit, from the records alone — is the header of
 `.github/workflows/release-check.yml`; the step order, the two dispatch
@@ -1027,7 +1031,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   the wiring, with `security` stubbed and no certificate on disk. What it cannot
   say until a real run happens is whether Apple accepts the upload, whether the
   secret holds the right certificate, and whether a self-hosted runner is given
-  the secrets at all. The verifier's `--release`
+  the secrets at all. What the wiring does say is that a notarised image is put
+  to `tools/verify-image.sh --release` before it is uploaded, and that an ad-hoc
+  run is not — `tools/notarise_path_test.sh` drives both step bodies. The verifier's `--release`
   mode is the one path held to a Developer ID and a stapled ticket, and it is
   proven only against stubbed `codesign`, `spctl` and `xcrun`; no real signature
   or ticket has met it. `release-check.yml` runs it on a dispatch, on the image
@@ -1539,7 +1545,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   there is exported from `find-identity`, and the teardown puts the login
   keychain's search list back before it deletes the keychain, twice over. The
   proof's own `packaging_flags` is extracted and run both ways, so the unset
-  switch is the ad-hoc build.
+  switch is the ad-hoc build; and the image the run notarised is put to
+  `verify-image.sh --release` under the same switch, in a scratch tree with a stub
+  verifier, so a notarised build no dispatch could accept fails where the
+  certificate still exists rather than at the release check.
 - `tools/waits_table_test.sh`: the waits table's claim to be the whole list.
   Every `run_within_ceiling`, `watch_slow` and `watch_slow_quiet` call site in
   `tools/build-dmg.sh` and `tools/legacy-step.sh` is named by a token only its

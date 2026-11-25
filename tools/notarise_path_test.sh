@@ -149,6 +149,25 @@ else
     fail "the teardown is at step $cleanup_index, not last ($last_index): a later step failing would still reach it, but nothing after it may"
 fi
 
+release_body="$(step_body 'verify-image.sh --release')"
+if [ -n "$release_body" ]; then
+    ok "the image this run notarised is put to the release gate"
+else
+    fail "headless-proof.yml never runs verify-image.sh --release: a notarised image could reach a dispatch unproven in the one mode a release uses"
+fi
+release_if="$(step_if 'verify-image.sh --release')"
+if [ "$release_if" = "$import_if" ]; then
+    ok "and on the same switch as the certificate, so an ad-hoc run is not refused by it"
+else
+    fail "the release gate is gated differently from the keychain import (keychain: '${import_if:-none}', gate: '${release_if:-none}')"
+fi
+readback_body="$(step_body 'tools/verify-image.sh dist/VoxAtl.dmg')"
+case "$readback_body" in
+    *--release*)
+        fail "the ordinary read-back runs --release, so every ad-hoc run would have to name a Developer ID" ;;
+    *) ok "and the ordinary read-back stays in the mode an ad-hoc image can pass" ;;
+esac
+
 proof_env="$(step_env 'tools/headless_proof.sh')"
 for secret in APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
     if printf '%s\n' "$proof_env" | grep -Fq "secrets.$secret"; then
@@ -376,6 +395,42 @@ if grep -q -- '--no-install \$pkg_flags' "$root/tools/headless_proof.sh"; then
     ok "and the packaging call is the only place those arguments arrive"
 else
     fail "the proof's build-dmg call does not pass the switch's arguments (expected --no-install \$pkg_flags)"
+fi
+
+# ---- the release gate, executed ----------------------------------------------
+# Same move as the import: the step body is run in a scratch tree with a stub
+# verifier, so the flag, the image and the fact that a refusal fails the step are
+# decided here rather than on a Mac with a certificate.
+gate_tree="$work/gate"
+mkdir -p "$gate_tree/tools"
+cat > "$gate_tree/tools/verify-image.sh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" > "$VERIFY_ARGS"
+exit "${VERIFY_RC:-0}"
+STUB
+chmod +x "$gate_tree/tools/verify-image.sh"
+printf '%s\n' "$release_body" > "$gate_tree/step.sh"
+run_gate() {
+    rc=0
+    ( cd "$gate_tree" && VERIFY_ARGS="$gate_tree/args" VERIFY_RC="$1" \
+        bash "$gate_tree/step.sh" ) > "$gate_tree/out" 2>&1 || rc=$?
+}
+run_gate 0
+if [ "$(cat "$gate_tree/args" 2>/dev/null)" = "--release dist/VoxAtl.dmg" ]; then
+    ok "and asks the verifier about the built image, in release mode"
+else
+    fail "the release gate does not run --release on dist/VoxAtl.dmg (args: $(cat "$gate_tree/args" 2>/dev/null))"
+fi
+if [ "$rc" -eq 0 ]; then
+    ok "and a release image passes it"
+else
+    fail "the release gate refuses the image this run built (exit $rc: $(tail -1 "$gate_tree/out"))"
+fi
+run_gate 1
+if [ "$rc" -ne 0 ]; then
+    ok "and a refusal fails the run, so no dispatch selects the image"
+else
+    fail "the release gate's refusal does not fail the step"
 fi
 
 summary

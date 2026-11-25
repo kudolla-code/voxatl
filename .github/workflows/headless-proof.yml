@@ -332,6 +332,20 @@ jobs:
           [ "$seen" -eq 1 ] || { echo "::error::the log carries $seen passing summaries naming dist/VoxAtl.dmg, not one: the run's own gate is missing, doubled, or read another file"; exit 1; }
           echo "verify  the run's verifier passed dist/VoxAtl.dmg once, with no skip its budget does not explain"
 
+      # The release gate, on the image this run made. When the keychain step made
+      # a Developer ID image, the file is put to the mode a dispatch will put it
+      # to — the record's identity against codesign's, the team it names, and
+      # Apple's ticket read from the image — so a notarised build no dispatch
+      # could accept fails here, where the certificate that made it still exists,
+      # rather than at a release dispatch whose only evidence is a URL. An ad-hoc
+      # run skips it: there is no Developer ID to hold the file to, and --release
+      # would refuse the image this job exists to check.
+      - name: the image passes the release gate
+        if: vars.NOTARISE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          bash tools/verify-image.sh --release dist/VoxAtl.dmg
+
       # The verifier's decisions on fixture images, with stubbed codesign, spctl
       # and xcrun: every branch a record can reach, asked deliberately rather
       # than only the one this image took. The fixtures are the bundles this run
