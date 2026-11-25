@@ -59,7 +59,7 @@ bundle VoxAtl.vst3
 # the registrar restart, and auval itself. Each stub writes what it was asked into
 # $CALLS, so the order those two happen in is checkable.
 stubs="$work/stubs"
-mkdir -p "$stubs" "$work/auval-ok" "$work/auval-bad" "$work/no-auval"
+mkdir -p "$stubs" "$work/auval-ok" "$work/auval-bad"
 cat > "$stubs/sw_vers" <<'STUB'
 #!/bin/sh
 [ "${1:-}" = "-productVersion" ] && printf '14.0\n'

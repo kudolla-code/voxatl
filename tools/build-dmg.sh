@@ -213,10 +213,11 @@ record_file="$workdir/record"
 # the hashing rule is part of what produced the record, so it is named like any
 # other script this run used and can be checked back by tools/verify-image.sh
 printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
-# the ceiling the auval step below waits on, and the step itself: the ceiling is the
-# same file the image's installer reads, so one implementation bounds both, and the
-# verdict, its diagnosis and the sentence the run dies with are the step's own so
-# tools/auval_step_test.sh can drive them with a stub auval and no build
+# the ceiling the auval step below waits on, and the step itself: the image carries
+# neither — the installer it ships runs plain auval — so these bound every wait this
+# run makes, and the verdict, its diagnosis and the sentence the run dies with are
+# the step's own, so tools/auval_step_test.sh can drive them with a stub auval and
+# no build
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/auval-step.sh"
 printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"

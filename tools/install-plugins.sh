@@ -21,13 +21,13 @@
 #     broken";
 #   * AudioComponentRegistrar is restarted so the AU list a host reads is the new
 #     one, and `auval` runs when it is installed, because "does macOS see it at
-#     all" is the first question after an install. That validation is plain and
-#     unbounded, because this script is the one file the image ships: the first
-#     scan after the restart can rebuild the list of every Audio Unit on the Mac,
-#     and a person watching it wait is better than a second file to keep beside
-#     this one. It reports rather than fails — the copy and the signature are what
-#     was installed — so a packaging run, whose own step is the fatal one and is
-#     bounded, sets VOXATL_SKIP_AUVAL=1 and validates once instead of twice.
+#     all" is the first question after an install. That scan is plain and
+#     unbounded: the image ships this script and nothing beside it, and the first
+#     scan after the restart can rebuild every Audio Unit on the Mac — a wait only
+#     the person installing is watching. It reports rather than fails — the copy
+#     and the signature are what was installed — so a packaging run, whose own step
+#     is the fatal one and is bounded, sets VOXATL_SKIP_AUVAL=1 and validates once
+#     instead of twice.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -35,7 +35,6 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-SELF=$(basename "$0")
 AU_NAME="VoxAtl.component"
 VST_NAME="VoxAtl.vst3"
 
@@ -138,9 +137,7 @@ else
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
         auval_rc=0
-        # Plain, and it can take minutes on a cold Audio Unit list: this is the
-        # install a person started, and waiting is the one thing the image cannot
-        # do for them without shipping a second file to bound it.
+        # Plain: the run's own step is the bounded one, and it skips this scan.
         auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 || auval_rc=$?
         if [ "$auval_rc" -eq 0 ]; then
             say "  auval: AU VALIDATION SUCCEEDED"

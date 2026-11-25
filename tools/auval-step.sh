@@ -21,12 +21,9 @@
 # set on every call and read straight after. The accounting stays in build-dmg.sh:
 # a 0 is a check that passed and goes into the record, and a problem ends the run.
 #
-# The installer carries its own sentence for the same wait, and that is deliberate:
-# the image ships it alone, so it cannot source this file, and what the two share
-# is one fact — the first scan after a registrar restart can take minutes. Around
-# that fact the audiences want different things (this one raises a ceiling the run
-# owns; the installer has just proved a copy and says so), which is why a third
-# shipped file of prose would buy nothing.
+# The installer says its own sentence for the same wait: the image ships it alone,
+# so it cannot source this file, and it has just proved a copy where this one
+# raises a ceiling the run owns.
 
 auval_step() { # auval_step <log>
     local rc=0

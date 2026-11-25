@@ -13,11 +13,6 @@
 # and for the sentence a person would read, and "Done" must not appear: a run that
 # carried on past one of these is the failure this suite is for.
 #
-# The missing `auval-ceiling.sh` refusal this suite was first asked for no longer
-# exists — the image carries one file and the installer reads nothing beside it —
-# so the last case is the positive form of that: it installs from a folder holding
-# the script and nothing else.
-#
 # It needs macOS, because the installer refuses anywhere else, and nothing more:
 # HOME and TMPDIR are throwaway per case, and sw_vers, killall, codesign, auval and
 # uname are stubs, so this Mac's Audio Unit list, its plug-in folders and its system
@@ -166,9 +161,8 @@ has "and says what it looked for" "$out" \
 has_not "with nothing written" "$out" "Done."
 
 # ---- one file, and nothing beside it --------------------------------------
-# What replaced the missing-ceiling refusal: the script is copied into a folder of
-# its own, with no helper to read, and has to install from the image's Plug-Ins
-# just the same.
+# The image is one file, so the script is copied into a folder of its own with no
+# helper to read, and has to install from the image's Plug-Ins just the same.
 mkdir -p "$work/alone"
 cp "$root/tools/install-plugins.sh" "$work/alone/Install Plug-Ins.command"
 chmod +x "$work/alone/Install Plug-Ins.command"
