@@ -152,26 +152,64 @@ fi
 # being required, so the two cannot contradict each other after a change to what
 # the image carries. Two entries are not required of any one image — the
 # --no-checks stamp is written instead of CHECKS.txt, and Plug-Ins-10.11 is only
-# staged by a run that could load it — so they are skipped by name below.
+# staged by a run that could load it, and the verifier appends it only when the
+# volume has it — so nothing outside the verifier's list may ride in the root, and
+# neither of those two is required of an image that does not carry it.
+verifier_list() { # verifier_list <array>: the quoted names that array holds
+    sed -n "/^$1=(/,/)/p" "$root/tools/verify-image.sh" | grep -o '"[^"]*"' | tr -d '"'
+}
 verifier_root=()
 while IFS= read -r name; do
     verifier_root+=("$name")
-done < <(sed -n '/^root_expected=(/,/)/p' "$root/tools/verify-image.sh" \
-         | grep -o '"[^"]*"' | tr -d '"')
+done < <(verifier_list root_expected)
+verifier_system=()
+while IFS= read -r name; do
+    verifier_system+=("$name")
+done < <(verifier_list root_system)
+if [ "${#verifier_system[@]}" -ge 3 ]; then
+    ok "the verifier's system list could be read (${#verifier_system[@]} names)"
+else
+    fail "the verifier's system list could be read (${#verifier_system[@]} names)"
+fi
 if [ "${#verifier_root[@]}" -ge 5 ]; then
     ok "the verifier's root list could be read (${#verifier_root[@]} names)"
 else
     fail "the verifier's root list could be read (${#verifier_root[@]} names)"
 fi
+# the app's own copy of the Intel plug-ins is in the image only when the run that
+# staged it could load them, so it counts as allowed when it is there and is never
+# required; the verifier makes the same conditional append for the same reason
+[ -d "$vol/Plug-Ins-10.11" ] && verifier_root+=("Plug-Ins-10.11")
 for name in "${verifier_root[@]}"; do
     case "$name" in
-        CHECKS-NOT-RUN.txt|Plug-Ins-10.11) continue ;;
+        CHECKS-NOT-RUN.txt) continue ;;
     esac
     present "the image carries $name" "$vol/$name"
 done
 for path in "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"; do
     present "the image carries $path" "$vol/$path"
 done
+# One file beside the bundles, not a pair: the installer used to ship with the
+# auval-ceiling.sh it sourced, and a tree staged before that revert can still
+# carry the copy, which nothing in the image reads. The verifier refuses the same
+# names from the same list; this run refuses them on the volume a person actually
+# opens, so the one-file image is proven where it is installed from and not only
+# where it was built.
+absent "the image carries no auval-ceiling.sh beside the installer" "$vol/auval-ceiling.sh"
+strays=""
+while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    allowed=0
+    for name in "${verifier_root[@]}" "${verifier_system[@]}"; do
+        [ "$entry" = "$name" ] && { allowed=1; break; }
+    done
+    [ "$allowed" -eq 1 ] || strays="${strays}${strays:+, }$entry"
+done < <(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)
+if [ -z "$strays" ]; then
+    ok "nothing else rides in the image's root"
+else
+    fail "the image's root carries $strays, which nothing in the image reads"
+fi
 if [ -x "$vol/Install Plug-Ins.command" ]; then
     ok "the image's installer is executable"
 else
