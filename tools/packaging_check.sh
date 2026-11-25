@@ -28,9 +28,9 @@ set -u
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root" || exit 2
 
-all=(legacy_swap auval_step legacy_block notarise_path bundle_rule slow_watch
-     legacy_step install_choice install_auval publish_hash floor_rule release_check
-     same_source packaging_gates gate_wiring)
+all=(legacy_swap auval_step legacy_block notarise_path waits_table bundle_rule
+     slow_watch legacy_step install_choice install_auval publish_hash floor_rule
+     release_check same_source packaging_gates gate_wiring)
 
 logs="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-suites.XXXXXX")"
 failed=0

@@ -1540,6 +1540,16 @@ anchored to their logs by `Tools/readme_counts.py`.
   keychain's search list back before it deletes the keychain, twice over. The
   proof's own `packaging_flags` is extracted and run both ways, so the unset
   switch is the ad-hoc build.
+- `tools/waits_table_test.sh`: the waits table's claim to be the whole list.
+  Every `run_within_ceiling`, `watch_slow` and `watch_slow_quiet` call site in
+  `tools/build-dmg.sh` and `tools/legacy-step.sh` is named by a token only its
+  own line carries, and each token has to be in one of those scripts and matched
+  by a row of the table — while the number of tokens has to equal the number of
+  call sites. So a launch added without a row fails on the count, and one that
+  replaced another fails on the token it lost: the mapping cannot be satisfied by
+  editing a single entry. A row with no call site is not a failure, because the
+  table also lists launches nothing supervises — `notarytool`, `spctl`,
+  `codesign --sign`, the cmake configure, the image's installer and the verifier.
 - `tools/legacy_step_test.sh`: the 10.11 pair's two steps, driven. Both are
   `tools/legacy-step.sh`'s: `legacy_copy` stages `dist/legacy` into the image's
   `Plug-Ins-10.11` after reading the four things its `BUILD.txt` says and holding

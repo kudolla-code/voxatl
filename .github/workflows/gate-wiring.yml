@@ -99,6 +99,12 @@ jobs:
       - name: the notarised path
         run: bash tools/notarise_path_test.sh
 
+      # The waits table's claim to be the whole list, held to every supervised
+      # launch in the two scripts: a launch added without a row fails on the
+      # count, and one that replaced another fails on the token it lost.
+      - name: the waits table names every launch
+        run: bash tools/waits_table_test.sh
+
       # A failing suite prints the last lines of what it read and names the log
       # they came from, in a work directory its own exit trap removes; on a hosted
       # runner the machine goes with the job, so those names point at nothing.
@@ -148,6 +154,9 @@ jobs:
 
       - name: the notarised path
         run: bash tools/notarise_path_test.sh
+
+      - name: the waits table names every launch
+        run: bash tools/waits_table_test.sh
 
       # The same logs, from the job that runs the same suites on the shell a Mac's
       # steps really have: a suite that passes on 5.1 and fails there is the one
