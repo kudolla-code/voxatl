@@ -21,10 +21,13 @@ permissions:
 # The image's record needs no mount: the proof uploads dist/stage/CHECKS.txt
 # beside the image, and that file is the one the image carries (clean-package
 # ships no image on a green run, so a run of that job cannot feed this one). A
-# dispatch also holds both records to what a release ships: the image's signature
+# dispatch also holds both records to what a release ships — the image's signature
 # line must name a Developer ID rather than ad-hoc, and the bundle's record must
-# be the signer's, not the guard's for an ad-hoc bundle. The automatic half pairs
-# without either refusal, because it is a source check of whatever the tag built.
+# be the signer's, not the guard's for an ad-hoc bundle — and then puts the image
+# itself to tools/verify-image.sh --release, so a record's claim is checked
+# against the file's signature and stapled ticket. The automatic half pairs
+# without any of those refusals, because it is a source check of whatever the tag
+# built.
 # The
 # AAX run uploads its records: the guard's <bundle>.validated.txt, and
 # <bundle>.signed.txt when that run signed the bundle. The signed one is compared
@@ -156,6 +159,20 @@ jobs:
               echo "::error::$record's signature line is not an identity this check knows: '$signature'"
               exit 1 ;;
           esac
+
+      # The record is a claim; the file is what a downloader gets. `--release`
+      # mounts the image and asks Apple's own answers of it: the signature is the
+      # Developer ID the record names, and the ticket is stapled to the file. A
+      # record can name a Developer ID for an image nobody notarised, and this is
+      # the only step that would notice. It runs on a dispatch alone for the same
+      # reason the record check does: every image a runner builds is ad-hoc, so an
+      # unconditional run would refuse the automatic half's pair and leave a tag's
+      # two builds uncompared.
+      - name: the image is one a release can ship
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          bash tools/verify-image.sh --release image/dist/VoxAtl.dmg
 
       # Both records the AAX run uploaded, into the same directory, so the step
       # below finds whichever of the two that run left.

@@ -367,11 +367,11 @@ run_step "a signed bundle from another commit, beside a guard record that agrees
 # A dispatch is a person asking for a release pair, so the image's record has to
 # name an identity a release can ship under. An ad-hoc signature is the one every
 # runner makes, and it describes an image that opens on the Mac that built it and
-# nowhere else; the record's own line says so, and the record is what this job
-# downloads. The refusal is read from that line rather than from a mounted image:
-# the verifier's --release mode can only pass a build made with
-# tools/build-dmg.sh --notarise, so as a step it would refuse every runner image,
-# the automatic half's pairing included.
+# nowhere else; the record's own line says so, and it is the cheap refusal, made
+# before the bundle is even downloaded. The file answers the same question more
+# slowly and more strictly, through tools/verify-image.sh's --release mode, and
+# that step is held to a dispatch too: every runner image is ad-hoc, so running
+# it unconditionally would refuse the automatic half's pair.
 ship="$(step_body 'signature="$(sed')"
 if [ -n "$ship" ]; then
     ok "a step holds the image's record to an identity a release can ship under"
@@ -384,10 +384,54 @@ if [ "$condition" = "github.event_name == 'workflow_dispatch'" ]; then
 else
     fail "the identity refusal is not dispatch-only (if: '${condition:-none}'): it would refuse the automatic half, whose pairing is a source check"
 fi
-if grep -qF 'verify-image.sh --release' "$root/.github/workflows/release-check.yml"; then
-    fail "release-check.yml still runs verify-image.sh --release: no image a runner makes can pass it, so the pair would never be compared"
+# The record is a claim about the file, and `--release` is the question the file
+# answers: it mounts the image and refuses an ad-hoc signature or a missing
+# ticket, which is what a record naming a Developer ID cannot prove by itself.
+# The step body is run against a stub verifier, so the flag, the path and a
+# refusal that fails the job are decided here rather than in a workflow nobody
+# can run.
+verify_step="$(step_body 'verify-image.sh --release')"
+if [ -n "$verify_step" ]; then
+    ok "a step puts the downloaded image to the verifier's release mode"
 else
-    ok "and no step mounts an image for --release, which no runner-built image can pass"
+    fail "release-check.yml no longer runs verify-image.sh --release: a record naming a Developer ID would be believed about an image nobody notarised"
+fi
+verify_condition="$(step_if 'verify-image.sh --release')"
+if [ "$verify_condition" = "github.event_name == 'workflow_dispatch'" ]; then
+    ok "and only a dispatch runs it, so the automatic half still pairs"
+else
+    fail "the release-mode step is not dispatch-only (if: '${verify_condition:-none}'): it would refuse every tag's image"
+fi
+verify_tree="$work/verify"
+mkdir -p "$verify_tree/tools" "$verify_tree/image/dist"
+cat > "$verify_tree/tools/verify-image.sh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" > "$VERIFY_ARGS"
+exit "${VERIFY_RC:-0}"
+STUB
+chmod +x "$verify_tree/tools/verify-image.sh"
+printf '%s\n' "$verify_step" > "$verify_tree/step.sh"
+run_verify() { # run_verify <what the stub verifier answers>
+    rc=0
+    ( cd "$verify_tree" && VERIFY_ARGS="$verify_tree/args" VERIFY_RC="$1" \
+        bash "$verify_tree/step.sh" ) > "$verify_tree/out" 2>&1 || rc=$?
+}
+run_verify 0
+if [ "$(cat "$verify_tree/args" 2>/dev/null)" = "--release image/dist/VoxAtl.dmg" ]; then
+    ok "and asks about the downloaded image, in release mode"
+else
+    fail "the step does not run verify-image.sh --release on image/dist/VoxAtl.dmg (args: $(cat "$verify_tree/args" 2>/dev/null))"
+fi
+if [ "$rc" -eq 0 ]; then
+    ok "a release image passes it"
+else
+    fail "a release image passes that step (exit $rc: $(tail -1 "$verify_tree/out"))"
+fi
+run_verify 1
+if [ "$rc" -ne 0 ]; then
+    ok "an image the release mode refuses fails the job"
+else
+    fail "the verifier's refusal does not fail the job"
 fi
 
 ship_tree="$work/ship"
