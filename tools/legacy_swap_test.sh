@@ -53,8 +53,13 @@ absent() { if [ -e "$2" ]; then fail "$1 ($2 is there)"; else ok "$1"; fi }
 packaging="$root/tools/build-dmg.sh"
 contains "the packaging sources the restore setup this test drives" \
          'tools/legacy-swap.sh' "$packaging"
+# The trap is `run_cleanup`, which keeps a failed run's logs and then removes the
+# workdir: the name alone would pass a cleanup that stopped removing it, and the
+# removal alone would pass one no trap calls.
 contains "the packaging removes its workdir from the same exit trap" \
-         'legacy_swap_traps '\''rm -rf "$workdir"'\''' "$packaging"
+         'legacy_swap_traps '\''run_cleanup'\''' "$packaging"
+contains "and the cleanup that trap names removes it" \
+         'rm -rf "$workdir"' "$packaging"
 contains "the packaging arms the restore this test interrupts" \
          'legacy_swap_arm "$legacy_installer" dist/plugins' "$packaging"
 contains "the packaging puts the shipped bundles back through it" \
@@ -125,8 +130,8 @@ STUB
     # The packaging run's step, without the Intel build: arm the restore, install
     # the Intel bundles, then wait to be cancelled. SWAP_TRAPS=off is the control.
     # The workdir and the trap that removes it are build-dmg.sh's: its exit trap is
-    # `legacy_swap_restore || true; rm -rf "$workdir"`, and a cancelled run that
-    # leaves scratch files behind is a leak this test can see.
+    # `legacy_swap_restore || true; run_cleanup`, and a cancelled run that leaves
+    # scratch files behind is a leak this test can see.
     cat > "$box/driver" <<'DRIVER'
 #!/usr/bin/env bash
 set -u
