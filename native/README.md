@@ -2110,7 +2110,10 @@ The headless proof, and why this Mac cannot show it:
     compared as one sorted list, so a `.DS_Store`, a forgotten `.command`, an old
     helper — and a `.Trashes` nothing created, since the image mounts read-only —
     are refused by name rather than shipping unread; the bundle rule only looks
-    for bundles, and there are cases planting the stray files and the directory. Three further cases read the packaging run's script rather than
+    for bundles, and there are cases planting the stray files and the directory.
+    It also runs `tools/waits_table_test.sh` and requires its two derived claims,
+    so a supervised launch added to `build-dmg.sh` or `legacy-step.sh` without a
+    waits-table row stops the job that builds the run, not only the wiring job. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's

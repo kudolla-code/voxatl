@@ -905,6 +905,30 @@ else
     problems=$((problems + 1))
 fi
 
+# 32b. the waits table, held to the launch sites. tools/waits_table_test.sh owns
+#      the mapping — a token only each supervised call site carries, and the count
+#      — because a second copy of a seventeen-entry map would drift from the first,
+#      so this runs that suite rather than restating it. What was missing is where
+#      it ran: the wiring job, on a bare checkout, but not the job that runs the
+#      packaging run's own gates, so a launch added to build-dmg.sh or
+#      legacy-step.sh could reach the release job with no row until somebody read
+#      the commit. Its two derived claims are required here, not just its exit
+#      code: every launch mapped, and every one of them named by a row.
+name=build-dmg-waits-table-complete
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+waits_rc=0
+bash "$root/tools/waits_table_test.sh" > "$work/waits-table.log" 2>&1 || waits_rc=$?
+if [ "$waits_rc" -eq 0 ] \
+        && grep -qF 'every supervised launch has an entry' "$work/waits-table.log" \
+        && grep -qF 'and a row names every one of them' "$work/waits-table.log"; then
+    printf '  ok    every supervised launch in build-dmg.sh and legacy-step.sh has a row\n'
+else
+    printf 'FAIL  %s: tools/waits_table_test.sh did not pass (exit %d)\n' "$name" "$waits_rc"
+    grep -E '^FAIL' "$work/waits-table.log" | head -3 | sed 's/^/        /'
+    problems=$((problems + 1))
+fi
+
 # 36. the range dump's ceiling, executed. Until now the only pin on it was the
 #     shape of the call, and a stub that hangs answers what the grep cannot: the
 #     sentence a stalled run prints, and that the run stops rather than waiting.
