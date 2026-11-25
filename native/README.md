@@ -1346,18 +1346,23 @@ anchored to their logs by `Tools/readme_counts.py`.
   which has a deadline, validates once and may stop the build.
   `killall`, `codesign` and `sw_vers` are stubs, so this Mac's audio is not part
   of the test; it needs macOS and nothing else.
-- `tools/install_failures_test.sh`: what the installer refuses, which no suite
-  beside it reached — a folder that is not one, a destination whose parent it
-  cannot write to, a copy whose bytes are not the image's (a `cp` stub that drops
-  an extra file), a bundle that does not verify (a `codesign` stub that says no),
-  and a `Plug-Ins` folder holding neither bundle. Each case reads the exit status
-  and the sentence a person would see, and each also fails if `Done.` appears: a
-  run that carried on past a refusal is the thing this suite is for. Its last case
-  is the positive form of the refusal the suite was first asked for and no longer
-  exists — the installer reads nothing beside it, so one copied into a folder of
-  its own must install both bundles. HOME and TMPDIR are per case and `sw_vers`,
-  `killall`, `codesign` and `auval` are stubs, so this Mac's Audio Unit list and
-  plug-in folders are never read; it needs macOS and nothing else.
+- `tools/install_failures_test.sh`: every refusal in the installer, which no
+  suite beside it reached — no folder to install from and nothing beside the
+  script to find, a folder that is not one, no `HOME` (`env -u`, with the
+  installer's own sentence rather than bash's, which is why its destinations are
+  built after that check), a system that is not macOS (a `uname` stub), a
+  destination whose parent it cannot write to, a copy it cannot replace (a bundle
+  already there in a folder it can enter but not write), a copy it cannot land,
+  a copy whose bytes are not the image's (a `cp` stub that drops an extra file),
+  a bundle that does not verify (a `codesign` stub that says no), and a `Plug-Ins`
+  folder holding neither bundle. Each case reads the exit status and the sentence
+  a person would see, and each also fails if `Done.` appears: a run that carried
+  on past a refusal is the thing this suite is for. Its last case is the positive
+  form of the refusal the suite was first asked for and no longer exists — the
+  installer reads nothing beside it, so one copied into a folder of its own must
+  install both bundles. HOME and TMPDIR are per case and `sw_vers`, `killall`,
+  `codesign`, `auval` and `uname` are stubs, so this Mac's system, Audio Unit list
+  and plug-in folders are never read; it needs macOS and nothing else.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
   The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
   the run ends with — because reaching that branch inside `tools/build-dmg.sh`

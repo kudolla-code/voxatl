@@ -259,6 +259,10 @@ begin() {
 
 finish() {
     printf '\n== %s\n' "$name"
+    # The verifier reads the file after this, so what a case wrote has to be on
+    # it: detach -force once dropped the last of two writes on a loaded machine,
+    # which read as a fixture the check had not noticed rather than a lost write.
+    sync
     hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
     rc=0
     # a case that asks the verifier for something other than an image alone says

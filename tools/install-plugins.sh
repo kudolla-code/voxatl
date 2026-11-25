@@ -38,8 +38,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SELF=$(basename "$0")
 AU_NAME="VoxAtl.component"
 VST_NAME="VoxAtl.vst3"
-AU_DEST="$HOME/Library/Audio/Plug-Ins/Components"
-VST_DEST="$HOME/Library/Audio/Plug-Ins/VST3"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
@@ -60,6 +58,11 @@ fi
 [ -d "$SOURCE" ] || die "$SOURCE is not a folder"
 [ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
 [ "$(uname -s)" = "Darwin" ] || die "these are macOS plug-ins"
+# The destinations are built from HOME, so they come after its check: under set -u
+# a reference to an unset HOME ended the script with bash's own message, and the
+# sentence below — which says what is wrong and what to do about it — never ran.
+AU_DEST="$HOME/Library/Audio/Plug-Ins/Components"
+VST_DEST="$HOME/Library/Audio/Plug-Ins/VST3"
 
 # A Mac on 10.11 through 11 cannot load the bundles in Plug-Ins: their floor is
 # 12.0, and the image carries the Intel pair beside them for those systems. Only
