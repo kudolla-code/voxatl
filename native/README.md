@@ -1376,7 +1376,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   reach is running it from the run: the caller is pinned where it is written —
   the call, its log, and the die on a verdict — so a rename or a dropped branch
   fails here, while a packaging run is still the only thing that executes the
-  branch against a built AU.
+  branch against a built AU. The two source lines are pinned beside it, because
+  a dropped source would leave `auval_step` undefined in the run and every check
+  here would still pass: this suite sources the files itself.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
   the command's own status when it finished and `143` when it had to be stopped —
   is what the run puts its four `host_test` launches, the Intel pair's own auval

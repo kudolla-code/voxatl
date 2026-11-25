@@ -152,6 +152,18 @@ if grep -Fq 'if auval_step "$workdir/auval.log"; then' "$caller" \
 else
     fail "build-dmg.sh still calls the step and dies on a verdict it did not like (needs 'if auval_step \"\$workdir/auval.log\"; then' and 'die \"\$AUVAL_STEP_PROBLEM\"')"
 fi
+# The call above is only a call if the run has the function: a dropped source
+# line leaves auval_step undefined and the build dies on "command not found",
+# which nothing here would see, because this suite sources the files itself.
+unsourced=""
+for lib in auval-ceiling.sh auval-step.sh; do
+    grep -Fxq -- ". \"\$root/tools/$lib\"" "$caller" || unsourced="$unsourced $lib"
+done
+if [ -z "$unsourced" ]; then
+    ok "and build-dmg.sh sources the ceiling and the step it calls"
+else
+    fail "build-dmg.sh does not source$unsourced, so a run would reach an undefined auval_step"
+fi
 cat > "$work/run-step.sh" <<'RUN'
 set -u
 root="$1"; rundir="$2"
