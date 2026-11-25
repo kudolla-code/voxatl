@@ -13,6 +13,12 @@
 # day" either. Commit plus an unmodified tree is the one claim both records can
 # make, it is the claim a release is, and a person can check it with git.
 #
+# The two records also carry the `signature` line each was signed under, so the
+# comparison goes one step further than the commit: a pair signed by two
+# Developer IDs is two products even from one checkout, and a release names one
+# signature. Ad-hoc lines and records with no signature line are not identities
+# to refuse over, and are left to the dispatch's own refusals.
+#
 # A record whose commit line carries ", with changes since that commit" is
 # refused outright rather than compared: two dirty trees are not the same source
 # even at one commit, and a build from uncommitted work has no commit for a
@@ -90,4 +96,32 @@ image_commit="$(clean_commit "$first" image)" || exit 1
 
 [ "$image_commit" = "$bundle_commit" ] \
     || refuse "the image names $image_commit and the bundle $bundle_commit: they were not built from one checkout"
+
+# Which identity signed each one. One commit can still be two products: the
+# image's record and the signer's record both carry the `signature` line they
+# were signed under, and a release names one signature, so a pair signed by two
+# Developer IDs is refused for the same reason two commits are. Only a Developer
+# ID is compared — an ad-hoc line names no identity to hold anything to, every
+# image a runner builds is ad-hoc, and the automatic half must still compare
+# those pairs; the dispatch's own refusals deal with an image or a bundle nobody
+# signed for release. A record with no signature line is the guard's, and the
+# same refusals cover that one too, so the rule speaks only when both records
+# name an identity.
+developer_id() { # developer_id <record> -> its identity line, or nothing
+    local value
+    value="$(field "$1" signature)"
+    case "$value" in
+        "Developer ID Application: "*) printf '%s\n' "$value" ;;
+    esac
+}
+image_signature="$(developer_id "$first")"
+bundle_signature="$(developer_id "$bundle_record")"
+if [ -n "$image_signature" ] && [ -n "$bundle_signature" ] \
+        && [ "$image_signature" != "$bundle_signature" ]; then
+    refuse "the image was signed as '$image_signature' and the bundle as '$bundle_signature': a release carries one signature"
+fi
 printf 'same source  %s\n' "$image_commit"
+# Said only when the comparison happened, so an ad-hoc pair's line stays what it
+# has always been rather than naming a signature nothing was held to.
+[ -z "$image_signature" ] || [ -z "$bundle_signature" ] \
+    || printf 'same identity  %s\n' "$image_signature"

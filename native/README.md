@@ -897,7 +897,8 @@ conditions and each refusal path are `tools/release_check_test.sh`'s, and the
 pair comparison is `tools/same_source.sh`'s.
 
 **What green means.** That the image and the bundle's record name one commit with
-one tree; that the image's signature and stapled ticket are a Developer ID a
+one tree, and — when both records carry a Developer ID — one signature; that the
+image's signature and stapled ticket are a Developer ID a
 downloader can open; and that the bundle's record is the signer's, not the
 guard's for the ad-hoc build. It publishes nothing: the workflow holds
 `contents: read` and `actions: read`, uploads nothing on success, and the release
@@ -1769,6 +1770,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   `tools/tree_hash.sh`'s `source_state` — is the commit, bare when the tree
   matched it and with `, with changes since that commit` after it when it did
   not, which is the claim a release makes and one a person can check with `git`.
+  Both records also carry the `signature` line each was signed under, so the
+  check holds the two to one identity as well: a pair from one commit signed by
+  two Developer IDs is two products. An `ad-hoc` line or a record with no
+  signature line names no identity to refuse over — every runner-built image is
+  ad-hoc, and the automatic half must still compare those pairs — so the rule
+  speaks only when both records name a Developer ID.
   Each writer takes that line before it compiles anything, so a file a build
   writes cannot make its own record say the sources moved, while an edit or a
   stray file already there is still said. One line rather than a commit and a
@@ -1872,8 +1879,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on
   either side is refused as not from a clean checkout, a record with no commit
-  line is refused as predating the source state, and no arguments is a usage
-  error, not a pass.
+  line is refused as predating the source state, one commit signed by two
+  Developer IDs is refused by the names it printed, an ad-hoc image beside a
+  signed bundle still passes without claiming an identity, and no arguments is a
+  usage error, not a pass.
 - `tools/clean_install_test.sh`: the image's own installer, on a Mac that has none
   of it. Its header says `MANUAL:`, the one way out of the wiring test's reach
   check: it writes into the real user Library and `/Applications`, so no hosted

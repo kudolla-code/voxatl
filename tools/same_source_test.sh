@@ -129,5 +129,59 @@ run
 [ "$code" -eq 2 ] && ok "no arguments is a usage error, not a pass" \
     || fail "no arguments is a usage error, not a pass (got $code)"
 
+# ---- one commit, two signatures -------------------------------------------------
+# The signature line is the only thing either record says about who signed it, and
+# a release is one signature as much as one checkout.
+signed_image() { # signed_image <signature line, empty for none>
+    record "$work/id-image.txt" 0123456789ab
+    [ -z "$1" ] || printf 'signature       %s\n' "$1" >> "$work/id-image.txt"
+}
+signed_bundle() { # signed_bundle <dir> <signature line, empty for none>
+    mkdir -p "$1/VoxAtl.aaxplugin"
+    record "$1/VoxAtl.aaxplugin.validated.txt" 0123456789ab
+    [ -z "$2" ] || printf 'signature       %s\n' "$2" \
+        >> "$1/VoxAtl.aaxplugin.validated.txt"
+}
+id_a='Developer ID Application: Example Ltd (ABCDE12345)'
+id_b='Developer ID Application: Someone Else (ABCDE12345)'
+
+signed_image "$id_a"
+signed_bundle "$work/id-same" "$id_a"
+run "$work/id-image.txt" "$work/id-same/VoxAtl.aaxplugin"
+[ "$code" -eq 0 ] && ok "one commit and one signature passes" \
+    || fail "one commit and one signature passes (exit $code: $out)"
+case "$out" in
+    *"same identity  $id_a"*) ok "and it names the signature both carry" ;;
+    *) fail "and it names the signature both carry (got: $out)" ;;
+esac
+
+signed_bundle "$work/id-other" "$id_b"
+run "$work/id-image.txt" "$work/id-other/VoxAtl.aaxplugin"
+[ "$code" -eq 1 ] && ok "one commit signed by two identities exits 1" \
+    || fail "one commit signed by two identities exits 1 (got $code)"
+says "the image was signed as '$id_a' and the bundle as '$id_b'" \
+    "which signature each one carries"
+says "a release carries one signature" "and that a release has one"
+
+# Every image a runner builds is ad-hoc, and the automatic half compares those
+# pairs: an ad-hoc image beside a signed bundle is that half's ordinary shape, not
+# a mismatch, and the dispatch's image refusal is what holds it to release.
+signed_image 'ad-hoc: runs on this Mac only'
+signed_bundle "$work/id-signed" "$id_a"
+run "$work/id-image.txt" "$work/id-signed/VoxAtl.aaxplugin"
+[ "$code" -eq 0 ] && ok "an ad-hoc image beside a signed bundle still compares" \
+    || fail "an ad-hoc image beside a signed bundle still compares (exit $code: $out)"
+case "$out" in
+    *"same identity"*) fail "an ad-hoc image claims an identity its records do not have" ;;
+    *) ok "and nothing is claimed about a signature it does not name" ;;
+esac
+
+# The guard's record names no signature at all: a bundle the guard read and no
+# signature was made over, which the dispatch refuses by itself.
+signed_bundle "$work/id-unsigned" ""
+run "$work/id-image.txt" "$work/id-unsigned/VoxAtl.aaxplugin"
+[ "$code" -eq 0 ] && ok "a bundle record with no signature line is not an identity either" \
+    || fail "a bundle record with no signature line is not an identity either (exit $code: $out)"
+
 summary
 [ "$failures" -eq 0 ]

@@ -530,6 +530,28 @@ printf 'commit          91a0bb3c55de\n' > "$tree/aax/VoxAtl.aaxplugin.signed.txt
 run_step "a signed bundle from another commit, beside a guard record that agrees" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"
 
+# The pair can also agree on the commit and disagree on who signed it. Both
+# records carry the `signature` line they were signed under, and a release names
+# one signature: the comparison holds the identities to each other as well, so a
+# bundle signed by another Developer ID is refused before either file is mounted.
+id_a='Developer ID Application: Example Ltd (ABCDE12345)'
+id_b='Developer ID Application: Someone Else (ABCDE12345)'
+printf 'commit          %s\nsignature       %s\n' "$commit" "$id_a" \
+    > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+printf 'commit          %s\nsignature       %s\n' "$commit" "$id_a" \
+    > "$tree/image/dist/stage/CHECKS.txt"
+run_step "a pair signed by one identity" 0 "same identity  $id_a"
+printf 'commit          %s\nsignature       %s\n' "$commit" "$id_b" \
+    > "$tree/aax/VoxAtl.aaxplugin.signed.txt"
+run_step "a pair signed by two identities" 1 "a release carries one signature"
+if grep -qF "and the bundle as '$id_b'" "$work/out"; then
+    ok "and it names the signature the bundle carries against the image's"
+else
+    fail "and it names the signature the bundle carries against the image's (got: $(tail -1 "$work/out"))"
+fi
+# Back to the records the cases after this one set up on their own terms.
+printf 'commit          %s\n' "$commit" > "$tree/image/dist/stage/CHECKS.txt"
+
 # ---- the image's record, on a dispatch --------------------------------------
 # A dispatch is a person asking for a release pair, so the image's record has to
 # name an identity a release can ship under. An ad-hoc signature is the one every
