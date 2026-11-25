@@ -301,6 +301,7 @@ finish
 expect_rc 0
 expect_zero_failures
 want "ok    the image carries no bundle but the AU and the VST3"
+want "ok    the volume's root holds nothing but the files a reader and the installer expect"
 want "ok    the record says ad-hoc and the image names no signer"
 want "ok    Plug-Ins/VoxAtl.component reports CFBundleShortVersionString $plist_version, the version the record names"
 want "ok    VoxAtl.app reports CFBundleShortVersionString $app_version, the version the record names"
@@ -891,6 +892,22 @@ expect_rc 0
 expect_zero_failures
 want "ok    the image is signed by $dev_id"
 want "ok    the image carries its notarisation ticket"
+
+# 35. a file at the root that nothing reads. The bundle rule looks for bundles, so
+#     a .DS_Store, a forgotten script or an old helper used to ride in the image
+#     unread; the root is now held to the list of entries a reader and the installer
+#     use, and this is what a stray outside that list answers.
+begin root-stray-file
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+printf 'finder bookkeeping\n' > "$vol/.DS_Store"
+printf '#!/bin/sh\necho leftover\n' > "$vol/old-helper.command"
+finish
+expect_rc 1
+want "ok    the image carries no bundle but the AU and the VST3"
+want "FAIL  the volume's root holds .DS_Store"
+want "old-helper.command"
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"

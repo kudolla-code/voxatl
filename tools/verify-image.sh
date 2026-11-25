@@ -355,6 +355,45 @@ else
     done <<< "$strays"
 fi
 
+# ---- nothing at the root that nothing reads --------------------------------
+
+# The rule above looks for bundles, and an image is more than bundles: a .DS_Store
+# from a Finder visit, a forgotten .command, an old helper left behind by a run —
+# each would ride in the image and no check below would open it, because none of
+# them expects it. So the root is held to this list of entries a reader of the
+# image and the installer there actually use, and a name outside it fails with the
+# name in the line.
+#
+# The second group is what the system makes on a mounted writable volume by
+# itself: refusing those would fail an image nobody had touched, and they are not
+# shipped — they appear when this script mounts the file. .DS_Store is not among
+# them: Finder writes that one when a person browses the volume, and a browsed
+# image is exactly the one worth refusing, since the next person to browse it is
+# the one installing from it.
+root_expected=("VoxAtl.app" "Plug-Ins" "Install Plug-Ins.command"
+               "CHECKS.txt" "CHECKS-NOT-RUN.txt" "READ ME FIRST.txt" "Applications")
+root_system=(".fseventsd" ".Spotlight-V100" ".Trashes" ".TemporaryItems" ".apdisk")
+root_allowed() { # root_allowed <name>: whether the image itself may carry it
+    local want
+    for want in "${root_expected[@]}" "${root_system[@]}"; do
+        [ "$1" = "$want" ] && return 0
+    done
+    return 1
+}
+if [ -d "$vol/Plug-Ins-10.11" ]; then
+    root_expected+=("Plug-Ins-10.11")
+fi
+root_extra=""
+while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    root_allowed "$entry" || root_extra="${root_extra}${root_extra:+, }$entry"
+done < <(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)
+if [ -z "$root_extra" ]; then
+    ok "the volume's root holds nothing but the files a reader and the installer expect"
+else
+    fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
+fi
+
 # ---- one identity across the image -----------------------------------------
 
 # The app and every plug-in have to carry one team: each passes codesign --verify on

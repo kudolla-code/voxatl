@@ -1795,7 +1795,11 @@ The headless proof, and why this Mac cannot show it:
     in is what decides whether a checkout is there, so a lost helper buys no
     allowance. The verifier's `--release` mode, which is what
     `build-dmg.sh --notarise` ends with, has a case each way: an ad-hoc record it
-    refuses, and a Developer ID image carrying its ticket it still accepts. Three further cases read the packaging run's script rather than
+    refuses, and a Developer ID image carrying its ticket it still accepts. The
+    volume's root is held to a list of the entries a reader and the installer use,
+    so a `.DS_Store`, a forgotten `.command` and an old helper are refused by name
+    rather than shipping unread — the bundle rule only looks for bundles — and
+    there is a case planting the first two. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's
