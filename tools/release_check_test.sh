@@ -149,6 +149,17 @@ case " $inputs " in
     *"-run "*) fail "the dispatch still takes run ids ($inputs): a pair of typed ids is the mistake the check exists to catch" ;;
     *) ok "and no run ids to type from memory" ;;
 esac
+# The one image a release can ship is built on the Mac that holds the
+# certificate, so a dispatch has to be able to hand one in: a URL to fetch it
+# from, and the hash the build wrote beside it.
+case " $inputs " in
+    *" image "*) ok "the dispatch can name an image of its own" ;;
+    *) fail "the dispatch cannot name an image, so a --notarise build has no way in (inputs: ${inputs:-none})" ;;
+esac
+case " $inputs " in
+    *" sha256 "*) ok "and the hash that pins it" ;;
+    *) fail "the dispatch takes an image with no sha256: the job would trust whatever the URL served" ;;
+esac
 
 stub="$work/bin"
 mkdir -p "$stub"
@@ -163,12 +174,14 @@ STUB
 chmod +x "$stub/gh"
 
 sha=0123456789abcdef0123456789abcdef01234567
-run_lookup() { # run_lookup <image id or empty> <aax id or empty> <commit to ask for>
+image_sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+run_lookup() { # run_lookup <image id or empty> <aax id or empty> <commit> [named image] [named sha]
     rc=0
     : > "$work/calls"
     : > "$work/env"
     ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
         GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="$3" \
+        GIVEN_IMAGE="${4:-}" GIVEN_SHA="${5:-}" \
         STUB_IMAGE="$1" STUB_AAX="$2" bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
 }
 
@@ -201,6 +214,91 @@ else
     fail "the downloads do not take the ids the lookup found"
 fi
 
+# ---- fetching the image a dispatch named ------------------------------------
+# curl, hdiutil and shasum are the three things this step asks of the machine, so
+# they are stubs here: what is decided is the order (fetch, hash, read the
+# record), the file the record lands in, and that a hash that does not match or
+# an image with no record stops the job rather than being verified anyway.
+fetch="$(step_body 'shasum -a 256 -c')"
+if [ -n "$fetch" ]; then
+    ok "a step fetches the image a dispatch named and checks its hash"
+else
+    fail "release-check.yml has no step fetching a named image"
+fi
+fetch_condition="$(step_if 'shasum -a 256 -c')"
+if [ "$fetch_condition" = "env.IMAGE_SOURCE == 'given'" ]; then
+    ok "and it runs only for a named image"
+else
+    fail "the fetch step does not run only for a named image (if: '${fetch_condition:-none}')"
+fi
+download_condition="$(step_if 'gh run download')"
+if [ "$download_condition" = "env.IMAGE_SOURCE == 'proof'" ]; then
+    ok "as its download counterpart runs only for the proof's"
+else
+    fail "the proof's download is not held to IMAGE_SOURCE=proof (if: '${download_condition:-none}')"
+fi
+fetch_tree="$work/given-image"
+mkdir -p "$fetch_tree/bin"
+cat > "$fetch_tree/bin/curl" <<'STUB'
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do [ "$1" = "-o" ] && { out="$2"; shift; }; shift; done
+[ "${CURL_RC:-0}" = 0 ] || exit "${CURL_RC}"
+printf 'not really a disk image\n' > "$out"
+STUB
+cat > "$fetch_tree/bin/shasum" <<'STUB'
+#!/bin/sh
+cat >/dev/null
+exit "${SHASUM_RC:-0}"
+STUB
+cat > "$fetch_tree/bin/hdiutil" <<'STUB'
+#!/bin/sh
+case "${1:-}" in
+    detach) exit 0 ;;
+    attach)
+        mnt=""; prev=""
+        for a in "$@"; do [ "$prev" = "-mountpoint" ] && mnt="$a"; prev="$a"; done
+        [ -n "$mnt" ] || exit 1
+        [ "${NO_RECORD:-0}" = 1 ] \
+            || printf 'commit          4d2b1c9e77a0\nsignature       Developer ID Application: VoxAtl Ltd (ABCDE12345)\n' > "$mnt/CHECKS.txt"
+        exit 0 ;;
+esac
+exit 0
+STUB
+chmod +x "$fetch_tree/bin/curl" "$fetch_tree/bin/shasum" "$fetch_tree/bin/hdiutil"
+printf '%s\n' "$fetch" > "$fetch_tree/step.sh"
+run_fetch() { # run_fetch <shasum status> <1 = the image carries no record>
+    rc=0
+    rm -rf "$fetch_tree/image"
+    ( cd "$fetch_tree" && PATH="$fetch_tree/bin:$PATH" \
+        URL=https://example.test/VoxAtl.dmg SHA="$image_sha" \
+        SHASUM_RC="$1" NO_RECORD="$2" bash "$fetch_tree/step.sh" ) > "$fetch_tree/out" 2>&1 || rc=$?
+}
+run_fetch 0 0
+if [ "$rc" -eq 0 ] && [ -f "$fetch_tree/image/dist/VoxAtl.dmg" ] \
+        && grep -qF 'Developer ID Application' "$fetch_tree/image/dist/stage/CHECKS.txt"; then
+    ok "a named image lands where the refusals and the verifier expect it, with its own record"
+else
+    fail "a named image does not land as the proof's does (exit $rc: $(tail -1 "$fetch_tree/out"))"
+fi
+if grep -qF "image's own record names: Developer ID Application" "$fetch_tree/out"; then
+    ok "and the step says which identity the record it read names"
+else
+    fail "the step does not say what the record names ($(tail -1 "$fetch_tree/out"))"
+fi
+run_fetch 1 0
+if [ "$rc" -ne 0 ]; then
+    ok "a hash that does not match stops the job"
+else
+    fail "an image whose hash does not match is verified anyway"
+fi
+run_fetch 0 1
+if [ "$rc" -ne 0 ] && grep -qF 'carries no CHECKS.txt' "$fetch_tree/out"; then
+    ok "an image carrying no record is refused, naming what it lacks"
+else
+    fail "an image with no CHECKS.txt is read as a pair (exit $rc: $(tail -1 "$fetch_tree/out"))"
+fi
+
 # One workflow with no successful run for the commit is a refusal that names it:
 # the ordinary way to meet it is dispatching while the proof is still building.
 run_lookup 4111 "" ""
@@ -221,6 +319,64 @@ if grep -qF -- '--commit 91a0bb3c55de' "$work/calls"; then
     ok "a named commit is the one asked about"
 else
     fail "a named commit is the one asked about (calls: $(tr '\n' ' ' < "$work/calls"))"
+fi
+
+# ---- the image a person hands in -------------------------------------------
+# No runner can build a --notarise image, so a dispatch may name one: the lookup
+# then asks GitHub for no headless run at all, and the AAX run is still found by
+# commit because a release pairs the two artefacts.
+run_lookup "" 4222 "" "https://example.test/VoxAtl.dmg" "$image_sha"
+if [ "$rc" -eq 0 ]; then
+    ok "an image named by the dispatch needs no headless run"
+else
+    fail "an image named by the dispatch still needs a headless run (exit $rc: $(tail -1 "$work/out"))"
+fi
+if grep -qx 'IMAGE_SOURCE=given' "$work/env" && ! grep -q '^IMAGE_RUN=' "$work/env" \
+        && grep -qx 'AAX_RUN=4222' "$work/env"; then
+    ok "and the steps are told to fetch it while the bundle still comes from its run"
+else
+    fail "the given image is not handed to the steps that fetch it (env: $(tr '\n' ' ' < "$work/env"))"
+fi
+if ! grep -qF 'headless-proof.yml' "$work/calls"; then
+    ok "and no headless run is looked for, because there is nothing there to find"
+else
+    fail "the lookup still asks for a headless run after the dispatch named an image"
+fi
+
+# The URL, the hash and the AAX run are the three things nothing else vouches
+# for, so each missing or wrong one is a refusal that says which it was.
+run_lookup "" 4222 "" "https://example.test/VoxAtl.dmg" ""
+if [ "$rc" -eq 1 ] && grep -qF 'sha256' "$work/out"; then
+    ok "an image with no sha256 is refused, naming what is missing"
+else
+    fail "an image with no sha256 is accepted (exit $rc: $(tail -1 "$work/out"))"
+fi
+run_lookup "" 4222 "" "https://example.test/VoxAtl.dmg" "png"
+if [ "$rc" -eq 1 ] && grep -qF 'hex digest' "$work/out"; then
+    ok "a sha256 that is not a digest is refused too"
+else
+    fail "a sha256 that is not a digest is accepted (exit $rc: $(tail -1 "$work/out"))"
+fi
+run_lookup "" 4222 "" "https://example.test/VoxAtl.dmg" "${image_sha%?}"
+if [ "$rc" -eq 1 ] && grep -qF 'dist/VoxAtl.dmg.sha256' "$work/out"; then
+    ok "a sha256 of the wrong length is refused, naming the file it should have come from"
+else
+    fail "a truncated sha256 is accepted (exit $rc: $(tail -1 "$work/out"))"
+fi
+run_lookup "" 4222 "" "http://example.test/VoxAtl.dmg" "$image_sha"
+if [ "$rc" -eq 1 ] && grep -qF 'https URL' "$work/out"; then
+    ok "an image URL that is not https is refused"
+else
+    fail "an http image URL is fetched anyway (exit $rc: $(tail -1 "$work/out"))"
+fi
+
+# And the pair is still a pair: a named image does not excuse a bundle from
+# another commit, or from nowhere.
+run_lookup "" "" "" "https://example.test/VoxAtl.dmg" "$image_sha"
+if [ "$rc" -eq 1 ] && grep -qF 'no successful aax.yml run' "$work/out"; then
+    ok "a named image with no bundle run is still refused by workflow name"
+else
+    fail "a named image pairs with no bundle run (exit $rc: $(tail -1 "$work/out"))"
 fi
 
 # ---- the same check, without a person dispatching it -----------------------

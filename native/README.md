@@ -937,7 +937,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   mode is the one path held to a Developer ID and a stapled ticket, and it is
   proven only against stubbed `codesign`, `spctl` and `xcrun`; no real signature
   or ticket has met it. `release-check.yml` runs it on a dispatch, on the image
-  it downloads, after refusing an ad-hoc signature line from the record: the
+  it downloads — or on one the dispatch names by URL and sha256, since a
+  `--notarise` image needs the certificate and is built on a Mac, not a runner —
+  after refusing an ad-hoc signature line from the record: the
   record is the claim, and the verifier is the file, so a record naming a
   Developer ID for an image nobody notarised fails there. The automatic half
   does not run it, because every image a runner builds is ad-hoc and refusing
@@ -1665,7 +1667,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   runs only on the Mac that built it, a bundle record that is the guard's for an
   ad-hoc bundle, since only the signer's names one Pro Tools loads, and then
   puts the image to `tools/verify-image.sh --release`, so a record's claim is
-  held to the file's signature and ticket. The automatic half does none of
+  held to the file's signature and ticket. A dispatch may name an image of its
+  own instead of the proof's — `tools/build-dmg.sh --notarise` needs the
+  certificate, so the only image a release can ship is built on a Mac and handed
+  in as an https URL with the sha256 the build wrote beside it — and the job then
+  fetches it, holds it to that hash, and reads the record from the image's own
+  root, where it is the stage's `CHECKS.txt` byte for byte. The AAX run is still
+  found by commit, because the pair is the point. The automatic half does none of
   those, because a source check must pair whatever the tag's two runs built.
   Finding the runs from the commit is the point: two ids typed from memory
   can name runs of different commits, and nothing would say so
@@ -1693,7 +1701,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   empty directory while every producer stayed green. The step that finds the runs
   is run too, against a stub `gh`: both workflows are asked for the one commit,
   successful runs only, the ids reach the steps that download them, and a commit
-  with no AAX run is refused by the workflow's name. One case gives the directory
+  with no AAX run is refused by the workflow's name. A named image is the other
+  way in: the lookup asks for no headless run then, a missing sha256, a hash that
+  is not a digest and a URL that is not https are each refused by name, and a
+  named image with no bundle run is still refused. The fetch step is run against
+  stub `curl`, `hdiutil` and `shasum`: the record lands in
+  `image/dist/stage/CHECKS.txt`, a hash that does not match stops the job, and an
+  image with no root `CHECKS.txt` is refused. One case gives the directory
   a guard record that agrees with the image and a signed record that does not, so
   the step is held to comparing the signed one whenever it is there. A dispatch's
   image record is held to the identity its signature line names: a Developer ID
