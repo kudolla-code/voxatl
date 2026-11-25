@@ -9,6 +9,7 @@
 # branch alone by design, and legacy_swap_test only ever sees a stub that succeeds.
 # So they are pinned here, with stub `auval`s on PATH. The wait itself is plain and
 # unbounded, which is why nothing here measures one.
+# The installer's refusals are install_failures_test.sh's, one case per die site.
 #
 # The Mac's own audio is not part of this: `killall` and `codesign` are stubs too,
 # so the registrar this script restarts is a file of recorded calls, HOME is a
