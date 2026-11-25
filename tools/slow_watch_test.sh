@@ -70,8 +70,14 @@ fi
 pid="$(cat "$marker.pid" 2>/dev/null || true)"
 has "it reports what is still running, the limit and the pid" "$out" \
     "slow  the slow copy has been running for 1s (pid $pid); still waiting, and it is not being stopped"
-has "and says when that command did finish, and how" "$out" \
-    "slow  the slow copy finished after ${elapsed}s, exit 7"
+# Not the exact second: the supervisor measures the command's own duration, and a
+# machine that is also building can put a second between that and this script's
+# clock. What has to be there is a finish line with a duration and the status.
+if printf '%s\n' "$out" | grep -Eq 'slow  the slow copy finished after [0-9]+s, exit 7'; then
+    ok "and says when that command did finish, and how"
+else
+    fail "and says when that command did finish, and how (no finish line in: $(printf '%s' "$out" | tr '\n' '|'))"
+fi
 order="$(printf '%s\n' "$out" | grep -n 'slow ' | sed 's/:.*//' | tr '\n' ' ' | sed 's/ $//')"
 expect "the report comes before the finish, never after it" "1 2" "$order"
 

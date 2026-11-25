@@ -1377,6 +1377,21 @@ anchored to their logs by `Tools/readme_counts.py`.
   reached its last line, and whether the caller got the stub's own status rather
   than the supervisor's. It needs bash and about ten seconds: no bundle, no image,
   nothing macOS-only.
+- `tools/legacy_step_test.sh`: the 10.11 build's step, driven. The step is
+  `tools/legacy-step.sh` — the probe that this Mac can run the pair
+  (`VOXATL_INTEL_PROBE_CEILING`, 30s), the swap armed before anything is
+  installed, the installer asked to skip its own scan, the bounded auval and host
+  test, the restore, then the staging — because reaching that branch in
+  `tools/build-dmg.sh` means CMake, JUCE and a pair from `tools/build-legacy.sh`,
+  and its ordering is what makes it safe. `arch`, `auval`, `host_test` and the
+  image's installer are stubs recording one ordered file, so the cases read the
+  order of the swap, the two waits and the restore from what happened: a scan or
+  a host test still running at a three-second ceiling stops the step after the
+  plug-ins are back, an installer or a scan that refuses stops it the same way,
+  and a probe that cannot answer, a Mac without Rosetta and a run that cannot
+  load an Audio Unit are the three skips, each dropping the payload folder so
+  the image cannot carry what was not loaded. It needs bash and about ten
+  seconds: no bundle, no image, no Rosetta.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
   The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
   the run ends with — because reaching that branch inside `tools/build-dmg.sh`
@@ -1396,11 +1411,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   here would still pass: this suite sources the files itself.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
   the command's own status when it finished and `143` when it had to be stopped —
-  is what the run puts its four `host_test` launches, the Intel pair's own auval
-  and the `arch -x86_64 /usr/bin/true` probe through, so a wedged load, a cold
-  list or a Rosetta dialog nobody is there to answer stops within
-  `VOXATL_HOST_CEILING` (600s), `VOXATL_AUVAL_CEILING` or 30s rather than spending
-  the job's timeout. The Intel installer run is asked to skip its own scan, as an
+  is what the run puts its four `host_test` launches and the Intel pair's own
+  auval through, so a wedged load or a cold list stops within
+  `VOXATL_HOST_CEILING` (600s) or `VOXATL_AUVAL_CEILING` rather than spending the
+  job's timeout. The Intel installer run is asked to skip its own scan, as an
   `--install-here` run is: its native auval cannot answer for an Intel copy on
   Apple Silicon, and the run scans that AU with `arch -x86_64` immediately after.
 - `tools/bundle_icon_build_test.sh`: the bundle a single format's build leaves:
@@ -1816,18 +1830,15 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Three more run the run's code rather than its text: the range dump
-    step, and the whole Intel 10.11 block — the swap, the installer told not to
-    scan, both bounded waits, the restore and the staging — are extracted out of
-    `build-dmg.sh` and driven with shims, as is the cleanup a failed run ends
-    through, which has to copy the logs its own messages name out to `dist/logs`
-    and leave a green run with nothing. A stub that hangs for twenty seconds
-    under a one-second ceiling gives the sentence a stalled run prints, the stop
-    and the death of the process it started; the block case also runs the same
-    block three more ways, so the swap is read from the order the shims record,
-    and a load that cannot run, a load that stalls after the swap, and no Intel
-    build at all each end the way the run says they do. `arch` is stubbed there,
-    so the case does not depend on Rosetta being installed. The verifier's
+    allowance. Two more run the run's code rather than its text: the range dump
+    step and the cleanup a failed run ends through, which has to copy the logs
+    its own messages name out to `dist/logs` and leave a green run with nothing,
+    are extracted out of `build-dmg.sh` and driven with shims. A stub that hangs
+    for twenty seconds under a one-second ceiling gives the sentence a stalled
+    run prints, the stop and the death of the process it started. The Intel
+    10.11 block is no longer pinned here: it is a step of its own,
+    `tools/legacy-step.sh`, and `tools/legacy_step_test.sh` drives every path of
+    it, ordering included. The verifier's
     `--release` mode has a case each way: an ad-hoc
     record it refuses, and a Developer ID image carrying its ticket it still
     accepts. `build-dmg.sh` does not pass it — a `--notarise` run has already

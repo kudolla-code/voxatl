@@ -225,6 +225,8 @@ printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
 # tools, where finishing late is recoverable and half a copy is not
 . "$root/tools/slow-watch.sh"
 printf '%s\n' tools/slow-watch.sh >> "$tools_ran"
+. "$root/tools/legacy-step.sh"
+printf '%s\n' tools/legacy-step.sh >> "$tools_ran"
 # The host test is this tree's own binary, so a hang in it is a hang in the code
 # being packaged: a ceiling generous next to auval's, and raisable by the machine
 # that needs a longer one. Without it a wedged load spends the job's whole timeout
@@ -1397,109 +1399,12 @@ fi
 # may answer with a Rosetta dialog and then wait on: bounded, so a run with nobody
 # at the keyboard records a skip here rather than stopping on a prompt, and the
 # reason it gives is the one that happened.
-intel_probe=""
-intel_runs() {
-    local rc=0
-    run_within_ceiling 30 "$workdir/intel-probe.log" arch -x86_64 /usr/bin/true || rc=$?
-    if [ "$rc" -eq 2 ]; then
-        intel_probe="did not answer whether it can run the Intel build in 30s (arch -x86_64 /usr/bin/true, which waits on a Rosetta prompt)"
-        return 1
-    elif [ "$RUN_STATUS" -ne 0 ]; then
-        intel_probe="cannot execute the x86_64 build and has no Rosetta"
-        return 1
-    fi
-    return 0
-}
-
-step "loading the Intel 10.11 build before it rides in the image"
-legacy_au=dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl
-legacy_vst=dist/legacy/VoxAtl.vst3
-host_test="${host_test:-native/build/host_test_artefacts/Release/host_test}"
-if [ -f "$legacy_au" ] && [ -d dist/stage/Plug-Ins-10.11 ]; then
-    # `arch -x86_64` is this native arch on an Intel Mac and Rosetta on Apple
-    # Silicon, so one form runs the Intel build wherever it can run at all.
-    if [ "$checks" -eq 0 ] || [ "$install" != "here" ] || [ ! -x "$host_test" ] \
-        || ! command -v auval >/dev/null; then
-        rm -rf dist/stage/Plug-Ins-10.11
-        say "this run cannot load an installed Audio Unit, so Plug-Ins-10.11 is not staged"
-        skip_note "10.11 build" "this run could not load an installed Audio Unit"
-    elif ! intel_runs; then
-        rm -rf dist/stage/Plug-Ins-10.11
-        say "this $(uname -m) Mac $intel_probe: Plug-Ins-10.11 is not staged"
-        skip_note "10.11 build" "$intel_probe"
-    else
-        legacy_installer="dist/stage/Install Plug-Ins.command"
-        # armed before the Intel build goes on: from here until the restore below,
-        # any way this run stops leaves it to the exit trap
-        legacy_swap_arm "$legacy_installer" dist/plugins
-        legacy_status=0
-        legacy_why=""
-        # One scan, as on an --install-here run: the installer's own is a native
-        # one, and the copy it has just installed is Intel, so on Apple Silicon it
-        # would spend its ceiling answering about the wrong architecture before the
-        # scan below asks in the only way that can be answered. The registrar
-        # restart that scan needs still happens.
-        VOXATL_SKIP_AUVAL=1 "$legacy_installer" dist/legacy </dev/null \
-            >/tmp/voxatl-legacy-install.log 2>&1 || legacy_status=$?
-        if [ "$legacy_status" -eq 0 ]; then
-            # Bounded like the run's own auval, and for the same reason: this is a
-            # scan of an Audio Unit too, of the Intel copy the installer has just
-            # swapped in, so a cold list can hold it just as long while this Mac's
-            # plug-ins are the 10.11 ones and the exit trap owes them back.
-            legacy_auval_rc=0
-            run_within_ceiling "$AUVAL_CEILING" "$workdir/legacy-auval.log" \
-                arch -x86_64 auval -v aufx Vx01 VxAt || legacy_auval_rc=$?
-            if [ "$legacy_auval_rc" -eq 2 ]; then
-                legacy_status=1
-                legacy_why="auval on the 10.11 build was still running after ${AUVAL_CEILING}s (arch -x86_64 auval -v aufx Vx01 VxAt, on the Intel copy the registrar had just been told about), so it was stopped"
-                say "auval on the 10.11 build: still running after ${AUVAL_CEILING}s, stopped"
-            elif grep -q "AU VALIDATION SUCCEEDED" "$workdir/legacy-auval.log"; then
-                say "auval on the 10.11 build: AU VALIDATION SUCCEEDED"
-            else
-                legacy_status=1
-                tail -15 "$workdir/legacy-auval.log"
-            fi
-        fi
-        if [ "$legacy_status" -eq 0 ]; then
-            # the installed path, because that is the copy the registrar loads; the
-            # installer has just diffed it against dist/legacy and would have failed
-            legacy_host_rc=0
-            run_within_ceiling "$host_ceiling" /tmp/voxatl-legacy-host_test.log \
-                arch -x86_64 "$host_test" "$au_installed" "$legacy_vst" || legacy_host_rc=$?
-            if [ "$legacy_host_rc" -eq 2 ]; then
-                legacy_status=1
-                legacy_why="the host test on the 10.11 build was still running after ${host_ceiling}s (arch -x86_64 host_test on the installed Intel copy), so it was stopped"
-            else
-                legacy_status=$RUN_STATUS
-            fi
-            tail -1 /tmp/voxatl-legacy-host_test.log
-        fi
-
-        # the shipped bundles go back on, whatever the Intel build did
-        legacy_swap_restore \
-            || die "the 10.11 build was loaded but the shipped plug-ins could not be put back"
-
-        if [ "$legacy_status" -ne 0 ]; then
-            die "${legacy_why:+$legacy_why: }the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
-        fi
-        # after the restore, so a headless mismatch cannot leave the Intel AU on
-        # this Mac while it reports why it stopped
-        require_headless_start /tmp/voxatl-legacy-host_test.log "the 10.11 build"
-        say "the 10.11 build loaded: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
-        say "  staged Plug-Ins-10.11 ($legacy_archs, macOS $legacy_min+, version $legacy_version, built $legacy_built)"
-        note "10.11 build     auval and host_test loaded the installed copy of dist/legacy: $(tail -1 /tmp/voxatl-legacy-host_test.log)"
-        # A claim, not a result: verify-image.sh reads it back out of the folder's
-        # Mach-O headers, which is the only place its floor is checked.
-        note "plug-ins 10.11 macOS $legacy_min+, $legacy_archs, both bundles"
-        note "plug-ins 10.11 built  $legacy_built, version $legacy_version"
-    fi
-else
-    # Nothing to load: record that as a skip, or the summary below claims
-    # "none skipped" and reads as a payload that was staged and passed.
-    legacy_why="no Intel build staged from dist/legacy"
-    say "no Plug-Ins-10.11: $legacy_why"
-    skip_note "10.11 build" "$legacy_why, so the image carries no Plug-Ins-10.11"
-fi
+# The step itself is tools/legacy-step.sh's — the swap, the bounded scan, the
+# bounded host test, the restore, the staging and the skips for a machine or an
+# image that cannot carry the pair — because ordering is what makes it safe and
+# ordering is what a string pin cannot see. tools/legacy_step_test.sh drives every
+# one of those paths with stubs for arch, auval, host_test and the installer.
+legacy_stage
 
 # ---- the skip budget ------------------------------------------------------
 # The image's first line counts the skips, so a check that stopped running leaves

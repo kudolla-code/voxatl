@@ -817,17 +817,19 @@ want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plis
 name=build-dmg-auval-left-to-step
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
+# The legacy call is in the step file now; the register-now call is still in the
+# run. Both are searched, and FNR keeps a file's last line from standing in as the
+# next file's first.
 for skip_call in '"$register_now" dist/plugins' '"$legacy_installer" dist/legacy'; do
     if awk -v call="$skip_call" '
-        { line[NR] = $0 }
-        END {
-            for (i = 1; i <= NR; i++)
-                if (index(line[i], call) &&
-                    (index(line[i], "VOXATL_SKIP_AUVAL=1") ||
-                     (i > 1 && index(line[i - 1], "VOXATL_SKIP_AUVAL=1"))))
-                    exit 0
-            exit 1
-        }' tools/build-dmg.sh; then
+        FNR == 1 { prev = "" }
+        {
+            if (index($0, call) &&
+                (index($0, "VOXATL_SKIP_AUVAL=1") || index(prev, "VOXATL_SKIP_AUVAL=1")))
+                found = 1
+            prev = $0
+        }
+        END { exit !found }' tools/build-dmg.sh tools/legacy-step.sh; then
         printf '  ok    the run asks the installer to leave auval alone: %s\n' "$skip_call"
     else
         printf 'FAIL  %s: nothing hands %s a VOXATL_SKIP_AUVAL=1\n' "$name" "$skip_call"
@@ -847,8 +849,8 @@ printf '\n== %s\n' "$name"
 # the command substitution it used to be. Its own line is the one the poll runs, so
 # the line before the launch is where that shows; the ceiling's name in the message
 # a stall prints is a second occurrence and says nothing about the call.
-if grep -Fq 'legacy_auval="$(arch -x86_64 auval' tools/build-dmg.sh \
-    || ! grep -B1 -F 'arch -x86_64 auval -v aufx Vx01 VxAt' tools/build-dmg.sh \
+if grep -Fq 'legacy_auval="$(arch -x86_64 auval' tools/legacy-step.sh \
+    || ! grep -B1 -F 'arch -x86_64 auval -v aufx Vx01 VxAt' tools/legacy-step.sh \
         | grep -Fq 'run_within_ceiling "$AUVAL_CEILING"'; then
     printf "FAIL  %s: the Intel auval is not the poll's, so nothing bounds it\n" "$name"
     problems=$((problems + 1))
@@ -861,16 +863,24 @@ if grep -Eq '^ *("\$host_test"|arch -x86_64 "\$host_test")[^|]* > ' tools/build-
 else
     printf '  ok    no host_test launch stands alone with its own redirection\n'
 fi
+# Four launches: the AP's bundle, the installed copy and the run's own pair in
+# build-dmg.sh, and the Intel copy in the step file, which is where that one went.
+host_launches=$(( $(grep -Fc 'run_within_ceiling "$host_ceiling"' tools/build-dmg.sh) \
+            + $(grep -Fc 'run_within_ceiling "$host_ceiling"' tools/legacy-step.sh) ))
 if grep -Fq 'host_ceiling="${VOXATL_HOST_CEILING:-600}"' tools/build-dmg.sh \
-    && [ "$(grep -Fc 'run_within_ceiling "$host_ceiling"' tools/build-dmg.sh)" -ge 4 ]; then
+    && [ "$host_launches" -ge 4 ]; then
     printf '  ok    every host_test launch goes through the poll, under its own ceiling\n'
 else
     printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
     problems=$((problems + 1))
 fi
-if grep -Fq 'run_within_ceiling 30 "$workdir/intel-probe.log" arch -x86_64 /usr/bin/true' tools/build-dmg.sh \
-    && ! grep -Fq 'elif ! arch -x86_64 /usr/bin/true' tools/build-dmg.sh; then
-    printf '  ok    the Rosetta probe waits at most 30s, and a prompt is a skip not a stall\n'
+# The probe is in the 10.11 step now, and tools/legacy_step_test.sh drives it
+# with a stub that never answers; pinned here is that it is still bounded.
+if grep -Fq 'run_within_ceiling "$legacy_probe_ceiling"' tools/legacy-step.sh \
+    && grep -Fq 'arch -x86_64 /usr/bin/true' tools/legacy-step.sh \
+    && grep -Fq 'legacy_probe_ceiling="${VOXATL_INTEL_PROBE_CEILING:-30}"' tools/legacy-step.sh \
+    && ! grep -Fq 'elif ! arch -x86_64 /usr/bin/true' tools/legacy-step.sh; then
+    printf '  ok    the Rosetta probe waits at most 30s by default, and a prompt is a skip\n'
 else
     printf 'FAIL  %s: the Intel-execution probe is not bounded\n' "$name"
     problems=$((problems + 1))
@@ -949,199 +959,6 @@ if [ "$ranges_wait" -le 6 ]; then
     printf '  ok    it stopped the dump instead of waiting it out (%ss for a 20s stub)\n' "$ranges_wait"
 else
     printf 'FAIL  %s: the ceiling did not stop the dump (%ss for a 20s stub)\n' "$name" "$ranges_wait"
-    problems=$((problems + 1))
-fi
-
-# 37. the Intel 10.11 block, executed. The swap, the installer's own scan, the
-#     bounded auval and host test, the restore and the staging are one `if` in
-#     build-dmg.sh, and until now only their text was pinned: a run that kept the
-#     calls and dropped the restore would have passed. The block is extracted and
-#     run with the run's functions shimmed, so the order of the swap, the process
-#     each wait starts and the sentence a stalled one dies with are executed.
-name=build-dmg-legacy-block
-cases=$((cases + 1))
-printf '\n== %s\n' "$name"
-block_tree="$work/legacy-block"
-mkdir -p "$block_tree"
-# Bounded at the block's own `fi`, which is at the margin: every `fi` inside it is
-# indented, so a rewrite that loses the block leaves an empty extraction rather
-# than the rest of the build.
-awk '/^step "loading the Intel 10.11 build/ {on=1} on {print} on && /^fi$/ {exit}' \
-    tools/build-dmg.sh > "$block_tree/step.sh"
-if [ -s "$block_tree/step.sh" ] && [ "$(tail -1 "$block_tree/step.sh")" = "fi" ]; then
-    printf '  ok    the 10.11 block comes out of build-dmg.sh, whole\n'
-else
-    printf 'FAIL  %s: the 10.11 block could not be extracted from build-dmg.sh\n' "$name"
-    problems=$((problems + 1))
-fi
-cat > "$block_tree/run.sh" <<'RUN'
-set -u
-root="$1"; tree="$2"
-. "$root/tools/auval-ceiling.sh"
-# the block stages the pair with watch_slow, which reports a slow copy and lets it
-# finish; the real supervisor is sourced rather than stubbed, with a limit a local
-# copy of two folders never reaches
-. "$root/tools/slow-watch.sh"
-slow_after=5
-checks=1
-install=here
-workdir="$tree"
-host_ceiling="${VOXATL_HOST_CEILING:-600}"
-host_test="$tree/bin/host_test"
-au_installed="$tree/dist/legacy/VoxAtl.component"
-legacy_archs="x86_64"
-legacy_min="10.13"
-legacy_version="0.9.0"
-legacy_built="2026-01-01"
-intel_probe="cannot run the Intel build here"
-intel_runs() { [ "${INTEL_OK:-1}" = 1 ]; }
-step()    { printf 'STEP %s\n' "$*"; }
-say()     { printf '%s\n' "$*"; }
-note()    { printf 'NOTE %s\n' "$*"; }
-skip_note() { printf 'SKIP %s %s\n' "$1" "$2"; }
-die()     { printf 'error: %s\n' "$*" >&2; exit 1; }
-require_headless_start() { :; }
-legacy_swap_arm()     { printf 'arm\n' >> "$CALLS"; }
-legacy_swap_restore() { printf 'restore\n' >> "$CALLS"; }
-. "$tree/step.sh"
-RUN
-# make_block <name> [legacy 0|1]: a tree with the block, the installer it calls
-# and a host_test that answers. The installer records the variable the run sets,
-# so the skip is read from what reached it rather than from the call site.
-make_block() {
-    local dir="$work/legacy-block-$1"
-    rm -rf "$dir"
-    mkdir -p "$dir/bin" "$dir/dist/stage" "$dir/dist/plugins" "$dir/home"
-    cp "$block_tree/step.sh" "$block_tree/run.sh" "$dir/"
-    if [ "${2:-1}" = 1 ]; then
-        mkdir -p "$dir/dist/legacy/VoxAtl.component/Contents/MacOS" \
-                 "$dir/dist/stage/Plug-Ins-10.11"
-        printf 'intel\n' > "$dir/dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl"
-        mkdir -p "$dir/dist/legacy/VoxAtl.vst3"
-    fi
-    cat > "$dir/dist/stage/Install Plug-Ins.command" <<'STUB'
-#!/bin/sh
-printf 'install:%s:%s\n' "${VOXATL_SKIP_AUVAL:-unset}" "$1" >> "$CALLS"
-STUB
-    cat > "$dir/bin/host_test" <<'STUB'
-#!/bin/sh
-printf 'host\n' >> "$CALLS"
-printf 'host_test: the installed 10.11 build loaded\n'
-STUB
-    cat > "$dir/bin/arch" <<'STUB'
-#!/bin/sh
-while [ "${1#-}" != "$1" ]; do shift; done
-[ "$#" -gt 0 ] || exit 1
-exec "$@"
-STUB
-    chmod +x "$dir/dist/stage/Install Plug-Ins.command" "$dir/bin/host_test" "$dir/bin/arch"
-    printf '%s\n' "$dir"
-}
-ok_auval() { # ok_auval <dir>
-    cat > "$1/bin/auval" <<'STUB'
-#!/bin/sh
-printf 'auval\n' >> "$CALLS"
-printf 'AU VALIDATION SUCCEEDED\n'
-STUB
-    chmod +x "$1/bin/auval"
-}
-hang_auval() { # hang_auval <dir>
-    cat > "$1/bin/auval" <<'STUB'
-#!/bin/sh
-printf '%s\n' "$$" > "$AUVAL_PID"
-exec sleep 20
-STUB
-    chmod +x "$1/bin/auval"
-}
-run_block() { # run_block <dir> [intel 0|1] [auval ceiling]
-    block_rc=0
-    : > "$1/calls"
-    rm -f /tmp/voxatl-legacy-host_test.log /tmp/voxatl-legacy-install.log
-    ( cd "$1" && CALLS="$1/calls" INTEL_OK="${2:-1}" AUVAL_PID="$1/auval.pid" \
-        VOXATL_AUVAL_CEILING="${3:-5}" VOXATL_HOST_CEILING=5 \
-        HOME="$1/home" TMPDIR="$1" PATH="$1/bin:$PATH" \
-        bash "$1/run.sh" "$root" "$1" ) > "$1/out" 2>&1 || block_rc=$?
-}
-
-# a. everything answers: the swap is armed before the Intel copy goes on, the
-#    installer is told not to scan, and the shipped plug-ins go back afterwards
-block_ok="$(make_block ok)"
-ok_auval "$block_ok"
-run_block "$block_ok"
-if [ "$block_rc" -eq 0 ]; then
-    printf '  ok    a 10.11 build that loads leaves the run at 0\n'
-else
-    printf 'FAIL  %s: the run answered %d (%s)\n' "$name" "$block_rc" "$(tr '\n' '|' < "$block_ok/out")"
-    problems=$((problems + 1))
-fi
-if [ "$(tr '\n' ' ' < "$block_ok/calls")" = "arm install:1:dist/legacy auval host restore " ]; then
-    printf '  ok    and the swap, the skip it passes the installer, both waits and the restore happen in that order\n'
-else
-    printf 'FAIL  %s: the run did this instead: %s\n' "$name" "$(tr '\n' ' ' < "$block_ok/calls")"
-    problems=$((problems + 1))
-fi
-if grep -Fq 'the 10.11 build loaded: host_test: the installed 10.11 build loaded' "$block_ok/out" \
-        && grep -Fq 'staged Plug-Ins-10.11 (x86_64, macOS 10.13+, version 0.9.0, built 2026-01-01)' "$block_ok/out"; then
-    printf '  ok    and it records the copy it loaded and the pair it staged\n'
-else
-    printf 'FAIL  %s: the staging lines are not the ones the run prints (%s)\n' "$name" "$(tr '\n' '|' < "$block_ok/out")"
-    problems=$((problems + 1))
-fi
-
-# b. auval stalls: the ceiling stops the scan, the shipped plug-ins are still put
-#    back, and the run dies with the reason and the remedy
-block_slow="$(make_block slow)"
-hang_auval "$block_slow"
-block_start=$SECONDS
-run_block "$block_slow" 1 1
-block_wait=$((SECONDS - block_start))
-if [ "$block_rc" -eq 1 ] && grep -Fq 'error: auval on the 10.11 build was still running after 1s' "$block_slow/out"; then
-    printf '  ok    a stalled 10.11 auval stops the run, and the error names the ceiling\n'
-else
-    printf 'FAIL  %s: a stalled auval answered %d (%s)\n' "$name" "$block_rc" "$(tr '\n' '|' < "$block_slow/out")"
-    problems=$((problems + 1))
-fi
-case "$(tr '\n' ' ' < "$block_slow/calls")" in
-    *restore*) printf '  ok    and the shipped plug-ins are put back before it dies\n' ;;
-    *) printf 'FAIL  %s: the restore did not run after the stall: %s\n' "$name" "$(tr '\n' ' ' < "$block_slow/calls")"
-       problems=$((problems + 1)) ;;
-esac
-block_pid="$(cat "$block_slow/auval.pid" 2>/dev/null || true)"
-if [ -n "$block_pid" ] && kill -0 "$block_pid" 2>/dev/null; then
-    printf 'FAIL  %s: the auval it started outlived the ceiling (pid %s)\n' "$name" "$block_pid"
-    problems=$((problems + 1))
-else
-    printf '  ok    and the auval it started is gone\n'
-fi
-if [ "$block_wait" -le 6 ]; then
-    printf '  ok    and it stopped the scan instead of waiting it out (%ss for a 20s stub)\n' "$block_wait"
-else
-    printf 'FAIL  %s: the ceiling did not stop the scan (%ss for a 20s stub)\n' "$name" "$block_wait"
-    problems=$((problems + 1))
-fi
-
-# c. Intel builds cannot run here: the payload is dropped from the image and the
-#    skip is recorded, without touching anything on this Mac
-block_intel="$(make_block intel)"
-ok_auval "$block_intel"
-run_block "$block_intel" 0
-if [ "$block_rc" -eq 0 ] && grep -Fq 'Plug-Ins-10.11 is not staged' "$block_intel/out" \
-        && [ ! -d "$block_intel/dist/stage/Plug-Ins-10.11" ] \
-        && [ ! -s "$block_intel/calls" ]; then
-    printf '  ok    an Intel build that cannot run is a skip, not a load\n'
-else
-    printf 'FAIL  %s: the Intel-unavailable path did not skip cleanly (%s)\n' "$name" "$(tr '\n' '|' < "$block_intel/out")"
-    problems=$((problems + 1))
-fi
-
-# d. no Intel build staged at all: the block says so rather than leaving the
-#    summary to call it a payload that passed
-block_none="$(make_block none 0)"
-run_block "$block_none"
-if [ "$block_rc" -eq 0 ] && grep -Fq 'no Plug-Ins-10.11: no Intel build staged from dist/legacy' "$block_none/out"; then
-    printf '  ok    and no Intel build at all is recorded as a skip in its own words\n'
-else
-    printf 'FAIL  %s: the no-Intel-build path did not report itself (%s)\n' "$name" "$(tr '\n' '|' < "$block_none/out")"
     problems=$((problems + 1))
 fi
 

@@ -157,6 +157,13 @@ jobs:
       - name: a slow copy is reported, not stopped
         run: bash tools/slow_watch_test.sh
 
+      # The 10.11 build's step, through every path it has: loaded and staged, a
+      # scan or a host test stopped at its ceiling with the plug-ins already back,
+      # and the three skips. Stubbed arch, auval, host_test and installer, so no
+      # bundle, no Intel pair and no Rosetta: about five seconds.
+      - name: the 10.11 build is loaded, or skipped for a reason
+        run: bash tools/legacy_step_test.sh
+
       # The JUCE clone is the longest download this run makes and the same bytes
       # every time: bootstrap.sh fetches one pinned commit, inside this command,
       # and refuses a tree that is not at it. Restoring the clone is keyed on that
