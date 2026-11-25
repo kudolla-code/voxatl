@@ -828,9 +828,14 @@ rebuilds it as the guard's dependency.
 
 The macOS disk image (`dist/VoxAtl.dmg`, built from the repo root) carries both
 bundles in `Plug-Ins/`, next to the browser panel, with copy instructions in its
-`READ ME FIRST.txt`. The image is only ever rebuilt from `dist/plugins/`, so a
-fresh `VoxAtl_All` build has to be copied there first — the root README has the
-exact sequence.
+`READ ME FIRST.txt`. Its root holds `Install Plug-Ins.command` and, beside it,
+`auval-ceiling.sh` — the ceiling that installer's `auval` check runs under, since
+a first scan after the registrar restart can take minutes. The installer reads it
+before it installs anything and stops if it is missing, so the two files travel
+together; the packaging run's own check is bounded by the same file, which is why
+it is copied into the volume's root rather than kept in `tools/`. The image is
+only ever rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be
+copied there first — the root README has the exact sequence.
 
 The counts under *What was verified, and what could not be* are checked too,
 against the logs the packaging run writes rather than against anyone's memory:
