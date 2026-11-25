@@ -11,11 +11,10 @@
 # running when the ceiling arrives — are decided here instead of by whatever this
 # Mac's registrar happens to be doing.
 #
-# What it cannot reach is running the step from the run: the caller is pinned
-# where it is written — the call, its log, and the die on a verdict — so a rename
-# or a dropped branch fails here, but a packaging run is still the only thing that
-# executes the branch against a built AU. Nothing here needs a Mac, an Audio Unit,
-# or auval itself.
+# What it cannot reach is a packaging run against a built AU: the step is run
+# here with shims, from the block build-dmg.sh carries, so a dropped call, a
+# verdict nothing dies on, or an error that stops naming its log fails here.
+# Nothing here needs a Mac, an Audio Unit, or auval itself.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -136,29 +135,16 @@ expect "a value that is not a number falls back to two minutes" 120 "$(ceiling a
 # verdict to a passing check or a dead run is then the run's code, not a copy.
 awk '/^    step "running auval"$/ {on=1} on && /^    # The AU has auval;/ {exit} on' \
     "$root/tools/build-dmg.sh" > "$work/step.sh"
-# The sentence has to name the scan's log: it is in the work directory the exit
-# trap deletes, so a run that died without naming it leaves a reader with the tail
-# this suite printed and nothing to fetch.
-if grep -Fq 'die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log' "$work/step.sh" \
-    && grep -q 'note "auval' "$work/step.sh"; then
-    ok "the run's auval step is where it was: a pass notes, a problem kills the run"
-else
-    fail "the run's auval step is where it was (extracted: $(printf '%s' "$(cat "$work/step.sh")" | tr '\n' '|'))"
-fi
-# The body above is found by its text, so a run that stopped calling the step, or
-# called it and ignored the answer, would leave a body this suite still proves.
-# The caller itself is one line in build-dmg.sh, and it is read here rather than
-# extracted: a rename, another log, or a verdict nothing dies on fails this.
+# What the block does is run below with shims, so its shape is not grepped for:
+# the pass case fails if the call or its note goes, the refusal case fails if the
+# run stops dying, and the ceiling case fails if the verdict is ignored. The one
+# thing text could pin and behaviour could not — the log the sentence names, which
+# lives in the work directory the exit trap deletes — is asserted from the run's
+# own output in the refusal case below.
 caller="$root/tools/build-dmg.sh"
-if grep -Fq 'if auval_step "$workdir/auval.log"; then' "$caller" \
-    && grep -Fq 'die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log' "$caller"; then
-    ok "build-dmg.sh still calls the step, dies on a verdict, and names the log"
-else
-    fail "build-dmg.sh still calls the step and dies on a verdict it did not like (needs 'if auval_step \"\$workdir/auval.log\"; then' and 'die \"\$AUVAL_STEP_PROBLEM (log: \$workdir/auval.log')"
-fi
-# The call above is only a call if the run has the function: a dropped source
-# line leaves auval_step undefined and the build dies on "command not found",
-# which nothing here would see, because this suite sources the files itself.
+# The call is only a call if the run has the function: a dropped source line
+# leaves auval_step undefined and the build dies on "command not found", which
+# nothing here would see, because this suite sources the files itself.
 unsourced=""
 for lib in auval-ceiling.sh auval-step.sh; do
     grep -Fxq -- ". \"\$root/tools/$lib\"" "$caller" || unsourced="$unsourced $lib"
@@ -195,6 +181,15 @@ has_not "with nothing ending it" "$out" "error:"
 run_run 5 "$work/bad:$PATH"
 expect "the run stops on a refusal" 1 "$rc"
 has "with the step's own sentence as its error" "$out" "error: auval did not validate the Audio Unit"
+has "and the log a reader can fetch" "$out" "(log: $work/auval.log"
+# The sentence and the file have to name one path: a call given another log would
+# leave the error pointing at a file nothing wrote, and the text alone would not
+# notice.
+if [ -f "$work/auval.log" ]; then
+    ok "and the log the sentence names is the one the step wrote"
+else
+    fail "the step's error names $work/auval.log, but no such log was written"
+fi
 has_not "and no check recorded" "$out" "NOTE auval"
 run_run 1 "$work/slow:$PATH"
 expect "the run stops at the ceiling too" 1 "$rc"

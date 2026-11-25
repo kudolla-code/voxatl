@@ -1457,10 +1457,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   scan after the registrar restart is still running at the ceiling — which has to
   stop it in a second or two rather than after the scan, leave nothing of the
   process it started, and name the command it was waiting on. What it cannot
-  reach is running it from the run: the caller is pinned where it is written —
-  the call, its log, and the die on a verdict — so a rename or a dropped branch
-  fails here, while a packaging run is still the only thing that executes the
-  branch against a built AU. The two source lines are pinned beside it, because
+  reach is a packaging run against a built AU: the block `build-dmg.sh` carries
+  is extracted and run here with `say`, `note`, `die` and `au_skip` shimmed, so a
+  dropped call, a verdict nothing dies on, or an error that stops naming its log
+  fails here. The two source lines are pinned beside it, because
   a dropped source would leave `auval_step` undefined in the run and every check
   here would still pass: this suite sources the files itself.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
