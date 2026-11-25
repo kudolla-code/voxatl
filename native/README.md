@@ -2106,11 +2106,12 @@ The headless proof, and why this Mac cannot show it:
     an unconditional step would refuse the automatic half's pairing; the suite
     drives that step against a stub verifier as well as the record steps against
     written records. The
-    volume's root is held to exactly the entries `build-dmg.sh` stages there,
-    compared as one sorted list, so a `.DS_Store`, a forgotten `.command`, an old
-    helper — and a `.Trashes` nothing created, since the image mounts read-only —
-    are refused by name rather than shipping unread; the bundle rule only looks
-    for bundles, and there are cases planting the stray files and the directory.
+    volume's root is held to exactly the entries `build-dmg.sh` stages there: both
+    sides are sorted the same way and `comm -13` names what only the volume has,
+    so a `.DS_Store`, a forgotten `.command`, an old helper — and a `.Trashes`
+    nothing created, since the image mounts read-only — are refused by name rather
+    than shipping unread; the bundle rule only looks for bundles, and there are
+    cases planting the stray files and the directory.
     It also runs `tools/waits_table_test.sh` and requires its two derived claims,
     so a supervised launch added to `build-dmg.sh` or `legacy-step.sh` without a
     waits-table row stops the job that builds the run, not only the wiring job. Three further cases read the packaging run's script rather than

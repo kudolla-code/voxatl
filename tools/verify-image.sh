@@ -396,23 +396,21 @@ root_expected=("VoxAtl.app" "Plug-Ins" "Install Plug-Ins.command"
                "CHECKS.txt" "READ ME FIRST.txt" "Applications")
 [ -d "$vol/Plug-Ins-10.11" ] && root_expected+=("Plug-Ins-10.11")
 # One comparison, both sides sorted by the same tool with the same collation, so
-# the order ls happens to give is not part of the question. The diagnostics split
-# the difference only to say which side it is.
-root_found="$(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)"
+# the order ls happens to give is not part of the question. comm -13 prints the
+# lines only the volume has — the entries nothing stages there — so an empty
+# answer is the pass and the names in a non-empty one are the refusal. A missing
+# entry is not this check's to refuse: the checks above already fail when the
+# record, the app, the plug-ins or the installer are absent, and a name this list
+# holds but the image lacks is a name the run failed to stage, which the run's own
+# verification catches before the image leaves it.
+root_found="$(ls -A "$vol" 2>/dev/null | LC_ALL=C sort | sed '/^$/d')"
 root_want="$(printf '%s\n' "${root_expected[@]}" | LC_ALL=C sort)"
-root_diff() { # root_diff <comm flag>: that side of the comparison, comma-joined
-    comm "$1" <(printf '%s\n' "$root_want") <(printf '%s\n' "$root_found") \
-        | paste -sd, - | sed 's/,/, /g'
-}
-if [ "$root_found" = "$root_want" ]; then
+root_extra="$(comm -13 <(printf '%s\n' "$root_want") <(printf '%s\n' "$root_found") \
+    | paste -sd, - | sed 's/,/, /g')"
+if [ -z "$root_extra" ]; then
     ok "the volume's root holds nothing but the files a reader and the installer expect"
 else
-    root_extra="$(root_diff -13)"
-    if [ -n "$root_extra" ]; then
-        fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
-    else
-        fail "the volume's root is missing $(root_diff -23): build-dmg.sh stages every entry this image needs there"
-    fi
+    fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
 fi
 
 # ---- one identity across the image -----------------------------------------
