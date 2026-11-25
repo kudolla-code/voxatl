@@ -840,6 +840,80 @@ halfway is worse than waiting for it. The image is only ever
 rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be copied there
 first — the root README has the exact sequence.
 
+### Releasing a notarised build
+
+Nothing in this section has been run, and none of it can be from this checkout:
+the certificate and the account are not here, and there is no remote to dispatch
+to. It is written so each claim is answered by a file rather than by this
+paragraph — the file is named where the claim is, and the suite that drives the
+file is named beside it.
+
+**The credentials.** A `Developer ID Application` certificate, whose identity
+string is `--identity` or `SIGN_IDENTITY`, and either `NOTARY_PROFILE` — a
+keychain profile from `xcrun notarytool store-credentials` — or `APPLE_ID` +
+`APPLE_TEAM_ID` + `APPLE_APP_PASSWORD`. The refusal is the build's own:
+`tools/build-dmg.sh` stops before compiling anything when `--notarise` is asked
+for with an ad-hoc identity or with no credential of either kind, and says which.
+The CI half of that rule is the keychain step in
+`.github/workflows/headless-proof.yml`, gated on `vars.NOTARISE_RELEASE`, which
+refuses each missing secret before it makes a keychain; that step's body is run
+against a stub `security` by `tools/notarise_path_test.sh`, so the gate, the
+refusals and the teardown are decided without a certificate.
+
+**Building it.** `tools/build-dmg.sh --notarise …` on the Mac that holds the
+certificate — or the same run through the headless proof, where the switch above
+adds `--notarise` through `packaging_flags` in `tools/headless_proof.sh` and
+nothing else. What happens then is that script's notarisation block, in its own
+order: sign the image, `notarytool submit --wait`, `stapler staple`,
+`stapler validate`, `spctl --assess`. Its waits are the table below.
+
+**What the record must say.** `tools/verify-image.sh` is the reader, and
+`--release` is the mode that matters: it holds the record's `signature` line to a
+Developer ID, that identity to `codesign`'s Authority, the team to the one the
+record names, and the image file to Apple's stapled ticket — and fails rather
+than skips when `stapler` cannot be asked. So `CHECKS.txt` has to carry a
+Developer ID `signature`, a bare `commit` (a tree with changes on top says so,
+and `tools/same_source.sh` refuses it as a moved tree), `--notarise` in
+`arguments`, and no skip this invocation does not explain — the first line counts
+the skips, and `tools/build-dmg.sh`'s skip budget is what refuses an unexplained
+one. The verifier's refusals and its one acceptance are fixtures in
+`tools/packaging_gates_test.sh` (`release-refuses-adhoc`,
+`release-refuses-unstapled`, `release-accepts-dev-id`);
+`tools/release_check_test.sh` holds the workflow to asking the question at all,
+and to asking it on the dispatch half only.
+
+**Tag and dispatch.** A `v*` tag wakes the headless proof, which uploads the
+image, its `CHECKS.txt` and its packaging log. The release check is then a
+dispatch naming a `commit`, an https URL for the image, and the digest from
+`dist/VoxAtl.dmg.sha256`. Which steps refuse, what each refusal is, and why the
+automatic half has none of them — it pairs the newest successful run of each
+producer for the commit, from the records alone — is the header of
+`.github/workflows/release-check.yml`; the step order, the two dispatch
+conditions and each refusal path are `tools/release_check_test.sh`'s, and the
+pair comparison is `tools/same_source.sh`'s.
+
+**What green means.** That the image and the bundle's record name one commit with
+one tree; that the image's signature and stapled ticket are a Developer ID a
+downloader can open; and that the bundle's record is the signer's, not the
+guard's for the ad-hoc build. It publishes nothing: the workflow holds
+`contents: read` and `actions: read`, uploads nothing on success, and the release
+is assembled by hand from the two runs. The assets it has to carry are the image,
+its `.sha256`, `CHECKS.txt`, and the signed AAX bundle with its `.validated.txt`
+and `.signed.txt`.
+
+**Withdrawing one.** There is no tooling for it and nothing here holds write
+scope, so this is policy rather than a command. Freeze the name: do not re-cut or
+move the tag, because `tools/same_source.sh` compares the commit and the tree
+hash, and a record carries no build id, so two images from one commit differ only
+by their hash and a withdrawn one cannot be told from its replacement. Edit the
+release's body to say what was wrong and which version replaces it, and choose
+deliberately whether to delete the asset — downloads stop, the evidence goes — or
+leave it under the notice. Ship the fix as a new commit and a new tag. Apple will
+not un-notarise one image; the only lever there is revoking the certificate,
+which invalidates every build made with it. The evidence for any of those
+choices is `tools/verify-image.sh --release` on the exact downloaded file and the
+digest in `dist/VoxAtl.dmg.sha256`, which is what the release check itself ran.
+
 ### The waits a run makes
 
 Two supervisors, and the difference between them is the point: a ceiling that
