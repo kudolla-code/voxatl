@@ -1097,6 +1097,7 @@ make_run() { # make_run <dir>: a work directory holding two of the logs and the 
     sleep 1
     printf 'auval said no\n'        > "$1/workdir/auval.log"
     printf '10.11 auval said no\n'  > "$1/workdir/legacy-auval.log"
+    printf 'no answer from Rosetta\n' > "$1/workdir/intel-probe.log"
     printf 'the record\n'           > "$1/workdir/record"
 }
 # a. a run that failed leaves its logs where the workflow uploads them — and
@@ -1119,6 +1120,7 @@ else
     problems=$((problems + 1))
 fi
 if [ -f "$kept/auval.log" ] && [ -f "$kept/legacy-auval.log" ] \
+    && [ -f "$kept/intel-probe.log" ] \
     && grep -Fq 'auval said no' "$kept/auval.log" \
     && [ ! -e "$kept/record" ] && [ -f "$kept/voxatl-fixture.run.log" ] \
     && [ ! -e "$kept/voxatl-fixture.stale.log" ] \
@@ -1128,8 +1130,10 @@ else
     printf 'FAIL  %s: what was kept is not this run\047s logs (%s)\n' "$name" "$(ls "$kept" 2>/dev/null | tr '\n' ' ')"
     problems=$((problems + 1))
 fi
-if grep -Fq "logs kept in $kept" "$failed/out"; then
-    printf '  ok    and says where they are, so a reader of the failure can find them\n'
+if grep -Fq "logs kept in $kept" "$failed/out" \
+    && grep -Fq 'dist/logs/auval.log' "$failed/out" \
+    && grep -Fq 'dist/logs/intel-probe.log' "$failed/out"; then
+    printf '  ok    and says where they are, by name, so a reader of the failure can find them\n'
 else
     printf 'FAIL  %s: the run did not name the directory it kept (%s)\n' "$name" "$(tr '\n' '|' < "$failed/out")"
     problems=$((problems + 1))

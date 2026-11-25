@@ -64,6 +64,10 @@ legacy_stage() {
         elif ! legacy_intel_runs; then
             rm -rf dist/stage/Plug-Ins-10.11
             say "this $(uname -m) Mac $legacy_probe: Plug-Ins-10.11 is not staged"
+            # What macOS answered, which a Rosetta dialog can make a question worth
+            # reading: the file is in the work directory, so the cleanup copies it
+            # out when the run fails and says where.
+            say "  probe log: $workdir/intel-probe.log"
             skip_note "10.11 build" "$legacy_probe"
         else
             legacy_installer="dist/stage/Install Plug-Ins.command"
@@ -120,7 +124,7 @@ legacy_stage() {
                 || die "the 10.11 build was loaded but the shipped plug-ins could not be put back"
 
             if [ "$legacy_status" -ne 0 ]; then
-                die "${legacy_why:+$legacy_why: }the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log)"
+                die "${legacy_why:+$legacy_why: }the 10.11 build did not load, so it is not staged and no image was written: rebuild it with bash tools/build-legacy.sh, or delete dist/legacy (logs: $workdir/legacy-auval.log, /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log, all copied out if this run fails)"
             fi
             # after the restore, so a headless mismatch cannot leave the Intel AU on
             # this Mac while it reports why it stopped

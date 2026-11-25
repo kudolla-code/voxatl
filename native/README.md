@@ -1832,8 +1832,11 @@ The headless proof, and why this Mac cannot show it:
     in is what decides whether a checkout is there, so a lost helper buys no
     allowance. Two more run the run's code rather than its text: the range dump
     step and the cleanup a failed run ends through, which has to copy the logs
-    its own messages name out to `dist/logs` and leave a green run with nothing,
-    are extracted out of `build-dmg.sh` and driven with shims. A stub that hangs
+    its messages name — the run's own auval, the Intel scan's and the Rosetta
+    probe's, all written in the work directory the trap then deletes — out to
+    `dist/logs`, name each file it kept so a remote reader knows what to fetch,
+    and leave a green run with nothing, are extracted out of `build-dmg.sh` and
+    driven with shims. A stub that hangs
     for twenty seconds under a one-second ceiling gives the sentence a stalled
     run prints, the stop and the death of the process it started. The Intel
     10.11 block is no longer pinned here: it is a step of its own,

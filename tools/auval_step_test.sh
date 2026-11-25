@@ -135,7 +135,10 @@ expect "a value that is not a number falls back to two minutes" 120 "$(ceiling a
 # verdict to a passing check or a dead run is then the run's code, not a copy.
 awk '/^    step "running auval"$/ {on=1} on && /^    # The AU has auval;/ {exit} on' \
     "$root/tools/build-dmg.sh" > "$work/step.sh"
-if grep -q 'die "\$AUVAL_STEP_PROBLEM"' "$work/step.sh" \
+# The sentence has to name the scan's log: it is in the work directory the exit
+# trap deletes, so a run that died without naming it leaves a reader with the tail
+# this suite printed and nothing to fetch.
+if grep -Fq 'die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log' "$work/step.sh" \
     && grep -q 'note "auval' "$work/step.sh"; then
     ok "the run's auval step is where it was: a pass notes, a problem kills the run"
 else
@@ -147,10 +150,10 @@ fi
 # extracted: a rename, another log, or a verdict nothing dies on fails this.
 caller="$root/tools/build-dmg.sh"
 if grep -Fq 'if auval_step "$workdir/auval.log"; then' "$caller" \
-    && grep -Fq 'die "$AUVAL_STEP_PROBLEM"' "$caller"; then
-    ok "build-dmg.sh still calls the step and dies on a verdict it did not like"
+    && grep -Fq 'die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log' "$caller"; then
+    ok "build-dmg.sh still calls the step, dies on a verdict, and names the log"
 else
-    fail "build-dmg.sh still calls the step and dies on a verdict it did not like (needs 'if auval_step \"\$workdir/auval.log\"; then' and 'die \"\$AUVAL_STEP_PROBLEM\"')"
+    fail "build-dmg.sh still calls the step and dies on a verdict it did not like (needs 'if auval_step \"\$workdir/auval.log\"; then' and 'die \"\$AUVAL_STEP_PROBLEM (log: \$workdir/auval.log')"
 fi
 # The call above is only a call if the run has the function: a dropped source
 # line leaves auval_step undefined and the build dies on "command not found",

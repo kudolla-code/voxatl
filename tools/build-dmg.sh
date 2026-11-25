@@ -274,7 +274,13 @@ keep_logs() {
         cp "$log" "$kept/" 2>/dev/null || true
     done
     if [ "$copied" -eq 1 ]; then
+        # Each file by name, so the entry for a failure says which of these logs
+        # it kept rather than only where to look for them: a remote reader has the
+        # job log and nothing else.
         printf 'logs kept in %s\n' "$kept"
+        for log in "$kept"/*.log; do
+            printf '  %s\n' "${log#"$root"/}"
+        done
     fi
     return 0
 }
@@ -935,7 +941,10 @@ step "checking the plug-ins were built from the editor sources in this tree"
         if auval_step "$workdir/auval.log"; then
             note "auval           AU VALIDATION SUCCEEDED"
         else
-            die "$AUVAL_STEP_PROBLEM"
+            # The scan's output is in the work directory, which the exit trap
+            # deletes: the cleanup copies it out first and names the directory at
+            # the end, so the path in this sentence is one a reader can ask for.
+            die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log, copied out if this run fails)"
         fi
     else
         say "auval is not installed; skipped"

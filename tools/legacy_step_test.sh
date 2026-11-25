@@ -193,6 +193,10 @@ run_case "$slow_tree" VOXATL_AUVAL_CEILING="$ceiling" AUVAL_PID="$slow_tree/auva
 expect "a stalled 10.11 auval stops the step" 1 "$case_rc"
 has "and the error names the ceiling and the command it waited on" "$(cat "$slow_tree/out")" \
     "error: auval on the 10.11 build was still running after ${ceiling}s"
+# The scan's log is in the work directory the run's trap deletes, so the sentence
+# has to name it: the cleanup copies it out, and a reader is told what to ask for.
+has "and it names the scan's log, which the run copies out" "$(cat "$slow_tree/out")" \
+    "legacy-auval.log"
 case "$(calls_of "$slow_tree")" in
     *restore*) ok "and the shipped plug-ins are put back before it dies" ;;
     *) fail "the restore did not run after the stall: $(calls_of "$slow_tree")" ;;
@@ -242,6 +246,8 @@ run_case "$probe_tree" INTEL_MODE=hang VOXATL_INTEL_PROBE_CEILING="$ceiling"
 expect "a probe that never answers is a skip, not a stop" 0 "$case_rc"
 has "and says how long it waited and what it was waiting on" "$(cat "$probe_tree/out")" \
     "did not answer whether it can run the Intel build in ${ceiling}s"
+has "and names the probe's own log, which it wrote to" "$(cat "$probe_tree/out")" \
+    "probe log: $probe_tree/work/intel-probe.log"
 expect "and nothing was installed or restaged for it" "" "$(calls_of "$probe_tree")"
 if [ ! -d "$probe_tree/dist/stage/Plug-Ins-10.11" ]; then
     ok "and the payload folder comes back out of the stage"
@@ -296,8 +302,9 @@ case "$(calls_of "$install_tree")" in
     *restore*) ok "and the restore still runs before the stop" ;;
     *) fail "no restore after the installer refused: $(calls_of "$install_tree")" ;;
 esac
-has "and the error names the logs a reader needs" "$(cat "$install_tree/out")" \
-    "logs: /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log"
+has "and the error names all three logs a reader needs, one of them in the work directory" \
+    "$(cat "$install_tree/out")" \
+    "logs: $install_tree/work/legacy-auval.log, /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log, all copied out if this run fails"
 expect "and the scan never ran on a copy that was not installed" 0 \
     "$(grep -c '^auval$' "$install_tree/calls" || true)"
 
