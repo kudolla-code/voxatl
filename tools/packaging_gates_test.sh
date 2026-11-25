@@ -260,8 +260,10 @@ begin() {
 finish() {
     printf '\n== %s\n' "$name"
     # The verifier reads the file after this, so what a case wrote has to be on
-    # it: detach -force once dropped the last of two writes on a loaded machine,
-    # which read as a fixture the check had not noticed rather than a lost write.
+    # it before the volume goes; a sync is cheap next to a mount. Whether a
+    # forced detach could return before the last write lands is unproven — a
+    # dozen write-then-detach cycles here kept every one — so this is a
+    # precaution, not a fix for a loss anyone has reproduced.
     sync
     hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
     rc=0
