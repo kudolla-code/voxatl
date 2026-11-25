@@ -1930,15 +1930,16 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Two more run the run's code rather than its text: the range dump
-    step and the cleanup a failed run ends through, which has to copy the logs
-    its messages name — the run's own auval, the Intel scan's and the Rosetta
-    probe's, all written in the work directory the trap then deletes — out to
-    `dist/logs`, name each file it kept so a remote reader knows what to fetch,
-    and leave a green run with nothing, are extracted out of `build-dmg.sh` and
-    driven with shims. A stub that hangs
-    for twenty seconds under a one-second ceiling gives the sentence a stalled
-    run prints, the stop and the death of the process it started. A second stub
+    allowance. Three run the run's own waits rather than their text — the range
+    dump, the host test and the state round trip — and a fourth the cleanup a
+    failed run ends through, which has to copy the logs its messages name — the
+    run's own auval, the Intel scan's and the Rosetta probe's, all written in the
+    work directory the trap then deletes — out to `dist/logs`, name each file it
+    kept so a remote reader knows what to fetch, and leave a green run with
+    nothing; each is extracted out of `build-dmg.sh` and driven with shims. A stub
+    that hangs for twenty seconds under a one-second ceiling gives, for each wait,
+    the sentence a stalled run prints, the stop, and the death of the process it
+    started. A second stub
     spawns a grandchild and waits, and the poll is run on it directly: both pids
     are gone afterwards, because the ceiling stops the command's whole process
     group — one that stopped only the child left the host it opened running.

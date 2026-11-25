@@ -843,7 +843,8 @@ done
 #     sit inside a build this test cannot run, and each is a place a cold list or a
 #     wedged load can spend the job's whole timeout — so the shapes that were
 #     unbounded are what this looks for, and a launch that goes back to standing
-#     alone fails here.
+#     alone fails here. What the launches then do under a ceiling is executed
+#     below, once per host_test wait and once for the range dump.
 name=build-dmg-waits-are-bounded
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
@@ -963,6 +964,90 @@ else
     printf 'FAIL  %s: the ceiling did not stop the dump (%ss for a 20s stub)\n' "$name" "$ranges_wait"
     problems=$((problems + 1))
 fi
+
+# 36b/c. the run's other two host_test waits, executed the way the range dump's
+#     is. All three sit inside a build nothing here can run, and each is a place a
+#     wedged host spends the job's timeout; the shape pin above notices a launch
+#     that stops going through the poll, not one that stops passing its log or its
+#     --state. The block is extracted from build-dmg.sh between the launch and the
+#     line after its refusal, so the sentence a stopped run prints is the run's.
+wait_case() { # wait_case <case name> <launch line> <end line> <sentence> <log>
+    local label="$1" start="$2" stop="$3" sentence="$4" log="$5"
+    local tree="$work/$label" status=0 elapsed=0 pid="$work/$label/host.pid"
+    cases=$((cases + 1))
+    printf '\n== %s\n' "$label"
+    mkdir -p "$tree/bin"
+    awk -v s="$start" -v e="$stop" \
+        '$0 ~ s {on=1} on && $0 ~ e {exit} on {print}' tools/build-dmg.sh > "$tree/step.sh"
+    if [ -s "$tree/step.sh" ]; then
+        printf '  ok    the step comes out of build-dmg.sh\n'
+    else
+        printf 'FAIL  %s: the step could not be extracted from build-dmg.sh\n' "$label"
+        problems=$((problems + 1))
+        return
+    fi
+    cat > "$tree/bin/host_test" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$$" > "$HOST_PID"
+exec sleep 20
+STUB
+    chmod +x "$tree/bin/host_test"
+    cat > "$tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+host_ceiling="${VOXATL_HOST_CEILING:-600}"
+host_test="$tree/bin/host_test"
+host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
+say()  { printf '%s\n' "$*"; }
+note() { printf 'NOTE %s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+. "$tree/step.sh"
+RUN
+    local started=$SECONDS
+    ( cd "$tree" && HOST_PID="$pid" VOXATL_HOST_CEILING=1 PATH="$tree/bin:$PATH" \
+        bash "$tree/run.sh" "$root" "$tree" ) > "$tree/out" 2>&1 || status=$?
+    elapsed=$((SECONDS - started))
+    if [ "$status" -eq 1 ]; then
+        printf '  ok    a host_test still running at the ceiling stops the run\n'
+    else
+        printf 'FAIL  %s: the run answered %d instead of stopping\n' "$label" "$status"
+        problems=$((problems + 1))
+    fi
+    if grep -Fq "error: $sentence" "$tree/out" \
+            && grep -Fq "(log: $log)" "$tree/out"; then
+        printf '  ok    and says what it was waiting on, how long, and which log\n'
+    else
+        printf 'FAIL  %s: the ceiling sentence is not the one the run prints (%s)\n' \
+            "$label" "$(tr '\n' '|' < "$tree/out")"
+        problems=$((problems + 1))
+    fi
+    if [ -n "$(cat "$pid" 2>/dev/null)" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then
+        printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' \
+            "$label" "$(cat "$pid")"
+        problems=$((problems + 1))
+    else
+        printf '  ok    and the host_test it started is gone\n'
+    fi
+    if [ "$elapsed" -le 6 ]; then
+        printf '  ok    it stopped the wait instead of waiting it out (%ss for a 20s stub)\n' \
+            "$elapsed"
+    else
+        printf 'FAIL  %s: the ceiling did not stop the wait (%ss for a 20s stub)\n' \
+            "$label" "$elapsed"
+        problems=$((problems + 1))
+    fi
+}
+wait_case build-dmg-host-test-ceiling \
+    '^ *run_within_ceiling .*voxatl-host_test\.log' \
+    '^ *require_headless_start /tmp/voxatl-host_test.log "the host test"' \
+    'the host test was still running after 1s, so it was stopped: ' \
+    /tmp/voxatl-host_test.log
+wait_case build-dmg-host-state-ceiling \
+    '^ *run_within_ceiling .*voxatl-host_state\.log' \
+    '^ *require_headless_start /tmp/voxatl-host_state.log "the state round trip"' \
+    'the state round trip was still running after 1s, so it was stopped: ' \
+    /tmp/voxatl-host_state.log
 
 # 39. the ceiling stops the group, not only the child. host_test opens a host and
 #     a plug-in scan can start a second process, so a step that killed just what
