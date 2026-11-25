@@ -158,8 +158,14 @@ STUB
 
 cat > "$stub/xcrun" <<'STUB'
 #!/bin/bash
-# stapler validate: the ticket is present, which is what a stapled image says.
+# stapler validate: the ticket is present, which is what a stapled image says —
+# unless the case is the one a Developer ID record with no ticket leaves, where
+# the same utility says it cannot find one.
 if [ "${1:-}" = "stapler" ]; then
+    if [ "${STUB_TICKET:-present}" = missing ]; then
+        printf 'Processing: %s\n\nThe validate action failed!\nVoxAtl.dmg does not have a ticket stapled to it\n' "${3:-}"
+        exit 1
+    fi
     printf 'Processing: %s\n\nThe validate action worked!\n' "${3:-}"
     exit 0
 fi
@@ -252,8 +258,10 @@ begin() {
     STUB_TEAMS=""
     STUB_STATUS="assessments enabled"
     STUB_SPCTL=accept
+    STUB_TICKET=""
     finish_args=""
-    export STUB_SIGNER STUB_TEAM_DEFAULT STUB_IMAGE_TEAM STUB_TEAMS STUB_STATUS STUB_SPCTL
+    export STUB_SIGNER STUB_TEAM_DEFAULT STUB_IMAGE_TEAM STUB_TEAMS STUB_STATUS STUB_SPCTL \
+        STUB_TICKET
     cases=$((cases + 1))
 }
 
@@ -1143,6 +1151,24 @@ expect_rc 0
 expect_zero_failures
 want "ok    the image is signed by $dev_id"
 want "ok    the image carries its notarisation ticket"
+
+# 34b. the case that put the verifier on release-check.yml's dispatch half: a
+#      record naming a Developer ID, a signature that matches it, and an image
+#      nobody stapled. Every seal and Gatekeeper answer passes — a notarised image
+#      that was never stapled opens on a Mac that can reach Apple and fails on a
+#      downloader's — so the ticket is the only thing that can refuse it.
+begin release-refuses-unstapled
+volume
+STUB_SIGNER="$dev_id"
+STUB_TEAM_DEFAULT="$record_team"
+STUB_TICKET=missing
+record "$vol/CHECKS.txt" "$dev_id" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish_args=--release
+finish
+expect_rc 1
+want "ok    the image is signed by $dev_id"
+want "FAIL  the image carries no notarisation ticket (VoxAtl.dmg does not have a ticket stapled to it)"
 
 # 35. a file at the root that nothing reads. The bundle rule looks for bundles, so
 #     a .DS_Store, a forgotten script or an old helper used to ride in the image
