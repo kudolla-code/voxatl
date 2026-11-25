@@ -895,7 +895,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   is a refusal in `tools/verify-image.sh`, not a second format shipped.
 - **Developer ID and notarisation are unexercised.** Packaging here signs
   ad-hoc, which skips the Gatekeeper verdicts `tools/verify-image.sh` would
-  otherwise count, and no image has been stapled.
+  otherwise count, and no image has been stapled. The verifier's `--release`
+  mode is the one path held to a Developer ID and a stapled ticket, and it is
+  proven only against stubbed `codesign`, `spctl` and `xcrun`; no real signature
+  or ticket has met it.
 - **The AU half needs an installed Audio Unit.** On a `--no-install` run
   `auval`, the AU's parameter ranges and the AU half of `host_test` are
   recorded as skipped, each with its reason in `CHECKS.txt`; `--install-here` is
@@ -1790,7 +1793,9 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Three further cases read the packaging run's script rather than
+    allowance. The verifier's `--release` mode, which is what
+    `build-dmg.sh --notarise` ends with, has a case each way: an ad-hoc record it
+    refuses, and a Developer ID image carrying its ticket it still accepts. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's

@@ -50,7 +50,12 @@
 # tools are held to this checkout when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
-# Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
+# Usage: bash tools/verify-image.sh [--release] <image.dmg>   (exit 0 = every
+#        check passed). Without the flag an ad-hoc image is a pass, because a
+#        build for this Mac is one. With it — the mode tools/build-dmg.sh --notarise
+#        uses for the image a release would ship — the record has to name a
+#        Developer ID and the file has to carry Apple's stapled ticket, so an ad-hoc
+#        image cannot pass as a release one.
 set -euo pipefail
 
 # This file's own syntax, before anything is trusted to it. An unbalanced quote
@@ -60,9 +65,14 @@ set -euo pipefail
 bash -n "${BASH_SOURCE[0]}" 2>/dev/null \
     || { printf 'error: %s does not parse\n' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
+release=0
+if [ "${1:-}" = "--release" ]; then
+    release=1
+    shift
+fi
 image="${1:-}"
 if [ -z "$image" ]; then
-    printf 'usage: verify-image.sh <image.dmg>\n' >&2
+    printf 'usage: verify-image.sh [--release] <image.dmg>\n' >&2
     exit 2
 fi
 if [ ! -f "$image" ]; then
@@ -190,8 +200,15 @@ gate() {
 # not have: then the question was not asked, and that is what is reported.
 ticket() {
     local out status=0 reason
+    # A release image has to prove the ticket, so a Mac that cannot ask stapler
+    # cannot pass one: a skip is the absence of proof, which is what the flag is
+    # for. Without it the answer is reported and the run goes on.
     if ! command -v xcrun >/dev/null 2>&1; then
-        skip "the image's notarisation ticket" "this Mac has no xcrun to ask stapler with"
+        if [ "$release" -eq 1 ]; then
+            fail "the image's notarisation ticket is unchecked, and a release image has to prove it (this Mac has no xcrun to ask stapler with)"
+        else
+            skip "the image's notarisation ticket" "this Mac has no xcrun to ask stapler with"
+        fi
         return 0
     fi
     out="$(xcrun stapler validate "$1" 2>&1)" || status=$?
@@ -201,8 +218,12 @@ ticket() {
     if [ "$status" -eq 0 ]; then
         ok "the image carries its notarisation ticket"
     elif printf '%s' "$out" | grep -q 'unable to find utility'; then
-        skip "the image's notarisation ticket" \
-            "stapler is not installed here: ${reason:-xcrun stapler failed}"
+        if [ "$release" -eq 1 ]; then
+            fail "the image's notarisation ticket is unchecked, and a release image has to prove it (stapler is not installed here)"
+        else
+            skip "the image's notarisation ticket" \
+                "stapler is not installed here: ${reason:-xcrun stapler failed}"
+        fi
     else
         fail "the image carries no notarisation ticket (${reason:-xcrun stapler validate failed})"
     fi
@@ -683,6 +704,12 @@ case "$record_sig" in
     ad-hoc*)
         if [ -z "$signer" ]; then
             ok "the record says ad-hoc and the image names no signer"
+            # The image agrees with its record and is still not releasable: this is
+            # the one thing a downloader's Mac will refuse, so the mode that asks
+            # for a release refuses it here rather than after it ships.
+            if [ "$release" -eq 1 ]; then
+                fail "the record says ad-hoc, so this image runs only on the Mac that built it: a release image is signed by a Developer ID and carries Apple's stapled ticket (build one with tools/build-dmg.sh --notarise)"
+            fi
         else
             fail "the record says ad-hoc but the image is signed by $signer"
         fi ;;

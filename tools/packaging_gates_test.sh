@@ -252,6 +252,7 @@ begin() {
     STUB_TEAMS=""
     STUB_STATUS="assessments enabled"
     STUB_SPCTL=accept
+    finish_args=""
     export STUB_SIGNER STUB_TEAM_DEFAULT STUB_IMAGE_TEAM STUB_TEAMS STUB_STATUS STUB_SPCTL
     cases=$((cases + 1))
 }
@@ -260,7 +261,9 @@ finish() {
     printf '\n== %s\n' "$name"
     hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
     rc=0
-    PATH="$stub:$PATH" bash "$script" "$img" > "$log" 2>&1 || rc=$?
+    # a case that asks the verifier for something other than an image alone says
+    # so in finish_args (--release); it is one flag, so it needs no array.
+    PATH="$stub:$PATH" bash "$script" ${finish_args:-} "$img" > "$log" 2>&1 || rc=$?
     printf '  exit %d, %s\n' "$rc" "$(grep -E '^verify  ' "$log" | tail -1)"
 }
 
@@ -857,6 +860,37 @@ else
     printf 'FAIL  %s: the Intel-execution probe is not bounded\n' "$name"
     problems=$((problems + 1))
 fi
+
+# 33. a release image that is ad-hoc. The verifier says what it sees either way;
+#     what --release adds is that seeing it is not enough — an ad-hoc image runs on
+#     the Mac that built it, and a release is a Developer ID signature with the
+#     ticket stapled. build-dmg.sh passes the flag when it is asked to notarise,
+#     so this is the difference between an image and a release image.
+begin release-refuses-adhoc
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish_args=--release
+finish
+expect_rc 1
+want "ok    the record says ad-hoc and the image names no signer"
+want "FAIL  the record says ad-hoc, so this image runs only on the Mac that built it"
+
+# 34. the same flag on an image that is a release one: a Developer ID the record
+#     names, a signature that matches it and the ticket stapled. Without this case
+#     a --release that refused everything would read as a working gate.
+begin release-accepts-dev-id
+volume
+STUB_SIGNER="$dev_id"
+STUB_TEAM_DEFAULT="$record_team"
+record "$vol/CHECKS.txt" "$dev_id" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+finish_args=--release
+finish
+expect_rc 0
+expect_zero_failures
+want "ok    the image is signed by $dev_id"
+want "ok    the image carries its notarisation ticket"
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
