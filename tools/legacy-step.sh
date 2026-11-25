@@ -3,6 +3,9 @@
 # put the shipped ones back, stage the pair — sourced, not run.
 #
 #   . tools/legacy-step.sh
+#   legacy_copy         # stage dist/legacy into the image's Plug-Ins-10.11, and
+#                       #     read what it was built for into legacy_min,
+#                       #     legacy_archs, legacy_version, legacy_built
 #   legacy_stage        # 0 = loaded and staged, or skipped with its reason; dies
 #                       #     when the build was loaded and did not work
 #
@@ -18,8 +21,70 @@
 # run does: `checks`, `install`, `host_test`, `host_ceiling`, `AUVAL_CEILING`,
 # `au_installed`, `workdir`, `legacy_archs`, `legacy_min`, `legacy_version`,
 # `legacy_built`; and `step`, `say`, `note`, `skip_note`, `die`,
-# `require_headless_start`, `legacy_swap_arm`, `legacy_swap_restore` and
-# `run_within_ceiling`.
+# `require_headless_start`, `legacy_swap_arm`, `legacy_swap_restore`,
+# `run_within_ceiling`, and for legacy_copy `editor_sha`, `slow_after` and
+# `watch_slow`.
+
+# ---- staging it into the image ---------------------------------------------
+
+# A Mac on 10.11 through 11 cannot load the universal bundles: their floor is 12.0,
+# and this pair is what serves those systems. It is copied here so it is signed and
+# icon-checked with the rest, but this is not the decision to ship it: the step
+# below loads it, and a folder nothing could open is taken back out. The installer
+# will copy Plug-Ins-10.11 onto the Mac that needs it, so the folder has to be one a
+# gate opened, not one that exists.
+#
+# Nothing to stage is not a failure — no dist/legacy copy is the ordinary image, and
+# the step below says so in the record. What cannot be staged stops the run, because
+# each of these is a pair that would otherwise ship with nothing saying what it is.
+legacy_copy() {
+    local legacy_bundle carried file
+    legacy_min=""
+    legacy_archs=""
+    legacy_version=""
+    legacy_built=""
+    [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ] || return 0
+    # What the record claims is what build-legacy.sh read out of these bundles:
+    # a number kept here could outlive the build it describes.
+    legacy_min="$(sed -n 's/^deployment  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_archs="$(sed -n 's/^arches  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_version="$(sed -n 's/^version  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    legacy_built="$(sed -n 's/^built  *//p' dist/legacy/BUILD.txt 2>/dev/null || true)"
+    # The floor and the architecture are what the bundles answer for themselves;
+    # the version and the date are what ties this pair to the build it came from.
+    # Without them the record would describe a pair that could be any age, and an
+    # Intel build from a year ago would sit beside this run's universal one with
+    # nothing saying so.
+    [ -n "$legacy_min" ] && [ -n "$legacy_archs" ] \
+        && [ -n "$legacy_version" ] && [ -n "$legacy_built" ] \
+        || die "dist/legacy carries no BUILD.txt saying what it was built for, with which version or when, so the record cannot claim anything about it: rebuild it with bash tools/build-legacy.sh"
+    mkdir -p dist/stage/Plug-Ins-10.11
+    # A copy that failed leaves half a bundle where the image would sign it, so it
+    # stops the run here rather than at the first host that loads the other half.
+    watch_slow "$slow_after" "staging the 10.11 AU" \
+        ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component \
+        || die "the 10.11 AU could not be copied into the image (ditto dist/legacy/VoxAtl.component): rebuild it with bash tools/build-legacy.sh"
+    watch_slow "$slow_after" "staging the 10.11 VST3" \
+        ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3 \
+        || die "the 10.11 VST3 could not be copied into the image (ditto dist/legacy/VoxAtl.vst3), so Plug-Ins-10.11 is not the pair the AU was staged from: rebuild it with bash tools/build-legacy.sh"
+    # The panel's notice compares an installed bundle against the editor hash this
+    # app carries, and a Mac on 10.11 through 11 is now the one that installs this
+    # pair: an Intel build from older editor sources would show "not the ones this
+    # build was made with" on every one of them, for plug-ins that are the image's
+    # own. The same bytes test the app's stamp makes for the shipped pair is made
+    # here, so a stale dist/legacy stops the run instead of the panel.
+    for legacy_bundle in dist/stage/Plug-Ins-10.11/*; do
+        [ -d "$legacy_bundle" ] || continue
+        carried=0
+        for file in "$legacy_bundle/Contents/MacOS"/*; do
+            if [ -f "$file" ] && grep -qF -- "$editor_sha" "$file"; then
+                carried=1
+            fi
+        done
+        [ "$carried" = "1" ] \
+            || die "$(basename "$legacy_bundle") does not carry the editor hash this app carries, so the panel would report the 10.11 Mac's own plug-ins as another build's: rebuild it with bash tools/build-legacy.sh"
+    done
+}
 
 # Whether this Mac can execute the Intel build at all, which is a question macOS
 # may answer with a Rosetta dialog and then wait on: bounded, so a run with nobody

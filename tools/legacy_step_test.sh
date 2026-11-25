@@ -17,7 +17,14 @@
 # and the process the step bounds is the one it started. Its three answers — runs,
 # cannot run, and no answer at all — are chosen per case.
 #
-# It needs bash and about five seconds: no bundle, no image, and nothing installed.
+# The staging half — dist/legacy into the image's Plug-Ins-10.11, the BUILD.txt it
+# reads, the two copies and the editor hash held against both bundles — is driven
+# here too, with `ditto` a stub that records what it was asked and copies for real.
+# Its fatal outcomes are asserted to stop before anything is copied or armed, and
+# its reported one to stage nothing and say nothing; a case that runs the run's
+# whole order (copy, then stage) pins the order down to the call.
+#
+# It needs bash and about eight seconds: no bundle, no image, and nothing installed.
 
 set -u
 
@@ -57,7 +64,10 @@ set -u
 root="$1"; tree="$2"
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/legacy-step.sh"
+. "$root/tools/slow-watch.sh"
 checks="${CHECKS:-1}"
+editor_sha="${EDITOR_SHA:-}"
+slow_after=120
 install="${INSTALL:-here}"
 host_test="$tree/bin/host_test"
 host_ceiling="${VOXATL_HOST_CEILING:-600}"
@@ -75,7 +85,12 @@ die()     { printf 'error: %s\n' "$*" >&2; exit 1; }
 require_headless_start() { :; }
 legacy_swap_arm()     { printf 'arm\n' >> "$CALLS"; }
 legacy_swap_restore() { printf 'restore\n' >> "$CALLS"; }
-legacy_stage
+case "${ENTRY:-stage}" in
+    copy) legacy_copy ;;
+    both) legacy_copy; legacy_stage ;;
+    *)    legacy_stage ;;
+esac
+printf 'fields %s|%s|%s|%s\n' "$legacy_min" "$legacy_archs" "$legacy_version" "$legacy_built"
 RUN
 
 # make_tree <name> [legacy 0|1]: a tree shaped like the run's cwd at this point
@@ -117,6 +132,53 @@ while [ "${1#-}" != "$1" ]; do shift; done
 exec "$@"
 STUB
     chmod +x "$dir/dist/stage/Install Plug-Ins.command" "$dir/bin/host_test" "$dir/bin/arch"
+    printf '%s\n' "$dir"
+}
+
+# make_copy_tree <name>: the run's tree at the staging step, with the Intel pair in
+# dist/legacy, a BUILD.txt saying what it was built for, and a ditto that copies.
+copy_sha="4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f90112233445566778899aabbccddeeff00"
+make_copy_tree() {
+    local dir="$work/$1" bundle
+    rm -rf "$dir"
+    mkdir -p "$dir/bin" "$dir/work" "$dir/dist/stage"
+    cp "$work/run.sh" "$dir/"
+    for bundle in VoxAtl.component VoxAtl.vst3; do
+        mkdir -p "$dir/dist/legacy/$bundle/Contents/MacOS"
+        printf 'x86_64\n%s\n' "$copy_sha" > "$dir/dist/legacy/$bundle/Contents/MacOS/VoxAtl"
+    done
+    printf 'deployment  macOS 10.11\narches      x86_64\nversion     0.9.0\nbuilt       2026-01-01\n' \
+        > "$dir/dist/legacy/BUILD.txt"
+    cat > "$dir/bin/ditto" <<'STUB'
+#!/bin/sh
+printf 'ditto:%s\n' "$1" >> "$CALLS"
+cp -R "$1" "$2"
+STUB
+    # the installed copy the load step asks about, and the host_test it runs
+    mkdir -p "$dir/home/Library/Audio/Plug-Ins/Components/VoxAtl.component"
+    cat > "$dir/bin/host_test" <<'STUB'
+#!/bin/sh
+printf 'host\n' >> "$CALLS"
+printf 'host_test: the installed 10.11 build loaded\n'
+STUB
+    # arch: drop the flags, then run what follows — the probe answers for itself
+    cat > "$dir/bin/arch" <<'STUB'
+#!/bin/sh
+first=""
+for arg in "$@"; do case "$arg" in -*) ;; *) first="$arg"; break ;; esac; done
+[ "$first" = /usr/bin/true ] && exit 0
+while [ "${1#-}" != "$1" ]; do shift; done
+exec "$@"
+STUB
+    # the image's installer, which records the skip it was handed and the folder
+    cat > "$dir/dist/stage/Install Plug-Ins.command" <<'STUB'
+#!/bin/sh
+printf 'install:%s:%s\n' "${VOXATL_SKIP_AUVAL:-unset}" "$1" >> "$CALLS"
+[ "${INSTALL_FAIL:-0}" = 1 ] && { printf 'the installer refused\n'; exit 1; }
+exit 0
+STUB
+    chmod +x "$dir/bin/ditto" "$dir/bin/host_test" "$dir/bin/arch" \
+             "$dir/dist/stage/Install Plug-Ins.command"
     printf '%s\n' "$dir"
 }
 
@@ -162,6 +224,12 @@ run_case() { # run_case <dir> [VAR=value...]
     case_wait=$((SECONDS - started))
 }
 calls_of() { tr '\n' ' ' < "$1/calls" | sed 's/ $//'; }
+restored_before_stop() { # restored_before_stop <what> <dir>: the restore is the last
+    local last                       # thing recorded, so nothing ran after it and
+    last="$(tail -1 "$2/calls" 2>/dev/null || true)"   # the pair is back before the die
+    if [ "$last" = restore ]; then ok "$1"
+    else fail "$1 (last call: ${last:-none})"; fi
+}
 
 # ---- a build that loads ---------------------------------------------------
 ok_tree="$(make_tree ok)"
@@ -197,10 +265,7 @@ has "and the error names the ceiling and the command it waited on" "$(cat "$slow
 # has to name it: the cleanup copies it out, and a reader is told what to ask for.
 has "and it names the scan's log, which the run copies out" "$(cat "$slow_tree/out")" \
     "legacy-auval.log"
-case "$(calls_of "$slow_tree")" in
-    *restore*) ok "and the shipped plug-ins are put back before it dies" ;;
-    *) fail "the restore did not run after the stall: $(calls_of "$slow_tree")" ;;
-esac
+restored_before_stop "and the shipped plug-ins are put back before it dies" "$slow_tree"
 slow_pid="$(cat "$slow_tree/auval.pid" 2>/dev/null || true)"
 if [ -z "$slow_pid" ]; then
     fail "the auval stub never ran, so there was nothing for the ceiling to stop"
@@ -229,10 +294,7 @@ run_case "$host_tree" VOXATL_HOST_CEILING="$ceiling"
 expect "a host test still running at its ceiling stops the step" 1 "$case_rc"
 has "and the error names that ceiling too" "$(cat "$host_tree/out")" \
     "the host test on the 10.11 build was still running after ${ceiling}s"
-case "$(calls_of "$host_tree")" in
-    *restore*) ok "and the plug-ins are put back before this stop as well" ;;
-    *) fail "no restore after the host test stalled: $(calls_of "$host_tree")" ;;
-esac
+restored_before_stop "and the plug-ins are put back before this stop as well" "$host_tree"
 if [ "$case_wait" -lt 45 ]; then
     ok "and the host test was stopped, not waited out (${case_wait}s for a 60s stub)"
 else
@@ -298,10 +360,7 @@ install_tree="$(make_tree installfail)"
 ok_auval "$install_tree"
 run_case "$install_tree" INSTALL_FAIL=1
 expect "an installer that refuses stops the step" 1 "$case_rc"
-case "$(calls_of "$install_tree")" in
-    *restore*) ok "and the restore still runs before the stop" ;;
-    *) fail "no restore after the installer refused: $(calls_of "$install_tree")" ;;
-esac
+restored_before_stop "and the restore still runs before the stop" "$install_tree"
 has "and the error names all three logs a reader needs, one of them in the work directory" \
     "$(cat "$install_tree/out")" \
     "logs: $install_tree/work/legacy-auval.log, /tmp/voxatl-legacy-host_test.log, /tmp/voxatl-legacy-install.log, all copied out if this run fails"
@@ -315,10 +374,111 @@ run_case "$refused_scan"
 expect "a scan that refuses stops the step" 1 "$case_rc"
 has "and prints the report's own last lines" "$(cat "$refused_scan/out")" \
     "FATAL ERROR: did not find the component"
-case "$(calls_of "$refused_scan")" in
-    *restore*) ok "and the plug-ins are put back before the stop" ;;
-    *) fail "no restore after a scan that refused: $(calls_of "$refused_scan")" ;;
-esac
+restored_before_stop "and the plug-ins are put back before the stop" "$refused_scan"
+
+# ---- the run's own order: the copy first, the load later ------------------
+# The two functions are called from tools/build-dmg.sh, and the order they are
+# called in is the run's: staging a pair the load step never sees would ship a
+# folder no gate opened, and loading one the run never staged scans a folder the
+# image will not carry. Read from the file, because that order is one line the run
+# spends on it.
+copy_line="$(grep -n '^legacy_copy$' "$root/tools/build-dmg.sh" | cut -d: -f1)"
+stage_line="$(grep -n '^legacy_stage$' "$root/tools/build-dmg.sh" | cut -d: -f1)"
+if [ -n "$copy_line" ] && [ -n "$stage_line" ] && [ "$copy_line" -lt "$stage_line" ]; then
+    ok "the run stages the pair before it loads it (line $copy_line, before $stage_line)"
+else
+    fail "the run does not call legacy_copy before legacy_stage (copy: ${copy_line:-absent}, stage: ${stage_line:-absent})"
+fi
+
+# ---- staging the pair into the image --------------------------------------
+# Nothing here swaps anything: the copies go into dist/stage, and the question is
+# what the run refuses to put beside its own pair.
+
+copy_tree="$(make_copy_tree copy)"
+run_case "$copy_tree" ENTRY=copy EDITOR_SHA="$copy_sha"
+expect "a dist/legacy pair is staged into the image" 0 "$case_rc"
+expect "both bundles, in the order the run signs them" \
+    "ditto:dist/legacy/VoxAtl.component ditto:dist/legacy/VoxAtl.vst3" "$(calls_of "$copy_tree")"
+has "and what it was built for is read out of its BUILD.txt" "$(cat "$copy_tree/out")" \
+    "fields macOS 10.11|x86_64|0.9.0|2026-01-01"
+if [ -f "$copy_tree/dist/stage/Plug-Ins-10.11/VoxAtl.component/Contents/MacOS/VoxAtl" ] \
+    && [ -f "$copy_tree/dist/stage/Plug-Ins-10.11/VoxAtl.vst3/Contents/MacOS/VoxAtl" ]; then
+    ok "and the staged folder holds the pair the step below loads"
+else
+    fail "the staged folder does not hold both bundles"
+fi
+expect "and nothing was installed for a pair that was only staged" 0 \
+    "$(grep -c '^arm$\|^install:' "$copy_tree/calls" || true)"
+
+# No dist/legacy at all: the ordinary image, and nothing to say about it.
+none_copy="$(make_copy_tree copynone)"
+rm -rf "$none_copy/dist/legacy"
+run_case "$none_copy" ENTRY=copy EDITOR_SHA="$copy_sha"
+expect "an image with no Intel build stages one" 0 "$case_rc"
+expect "and copies nothing" "" "$(calls_of "$none_copy")"
+if [ ! -d "$none_copy/dist/stage/Plug-Ins-10.11" ]; then
+    ok "and leaves no Plug-Ins-10.11 behind"
+else
+    fail "a folder was made for a pair there was none of"
+fi
+has "and says nothing about it, since the step below reports the skip" \
+    "$(cat "$none_copy/out")" "fields |||"
+
+# A BUILD.txt that does not say all four: fatal, and before anything is copied.
+short_record="$(make_copy_tree shortrecord)"
+printf 'deployment  macOS 10.11\narches      x86_64\nversion     0.9.0\n' \
+    > "$short_record/dist/legacy/BUILD.txt"
+run_case "$short_record" ENTRY=copy EDITOR_SHA="$copy_sha"
+expect "a BUILD.txt missing what says when the pair was built stops the run" 1 "$case_rc"
+has "and names the file and the tool that writes it" "$(cat "$short_record/out")" \
+    "dist/legacy carries no BUILD.txt saying what it was built for"
+has "and the tool to run" "$(cat "$short_record/out")" "bash tools/build-legacy.sh"
+expect "and nothing was copied for it" "" "$(calls_of "$short_record")"
+
+# One bundle without the other: the AU is copied, the VST3 copy fails, fatal.
+half_pair="$(make_copy_tree halfpair)"
+rm -rf "$half_pair/dist/legacy/VoxAtl.vst3"
+run_case "$half_pair" ENTRY=copy EDITOR_SHA="$copy_sha"
+expect "a pair with only one bundle stops the run" 1 "$case_rc"
+has "and names the copy that failed" "$(cat "$half_pair/out")" \
+    "the 10.11 VST3 could not be copied into the image"
+has "and says why it matters that it is not a pair" "$(cat "$half_pair/out")" \
+    "not the pair the AU was staged from"
+expect "the AU is the first thing copied" \
+    "ditto:dist/legacy/VoxAtl.component" "$(head -1 "$half_pair/calls")"
+
+# A pair built from older editor sources: the panel would report it, so fatal.
+stale="$(make_copy_tree stale)"
+printf 'x86_64\n' > "$stale/dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl"
+run_case "$stale" ENTRY=copy EDITOR_SHA="$copy_sha"
+expect "a pair that does not carry this app's editor hash stops the run" 1 "$case_rc"
+has "and names the bundle and why it matters" "$(cat "$stale/out")" \
+    "VoxAtl.component does not carry the editor hash this app carries"
+has "and names the tool to rebuild it" "$(cat "$stale/out")" \
+    "rebuild it with bash tools/build-legacy.sh"
+
+# ---- the run's whole order, from the copy to the restore ------------------
+# What a string pin cannot see: the pair is staged before anything is armed, and
+# the restore is the last thing that happens.
+order="$(make_copy_tree order)"
+mkdir -p "$order/dist/stage/Plug-Ins-10.11"
+ok_auval "$order"
+run_case "$order" ENTRY=both EDITOR_SHA="$copy_sha"
+expect "a run that stages and loads leaves the step at 0" 0 "$case_rc"
+expect "the pair is copied, then armed, installed, scanned and swapped back" \
+    "ditto:dist/legacy/VoxAtl.component ditto:dist/legacy/VoxAtl.vst3 arm install:1:dist/legacy auval host restore" \
+    "$(calls_of "$order")"
+
+# and a pair that cannot be staged stops before the run arms anything, so there is
+# nothing to put back: the copy is first, the swap later, and the die between them.
+order_stale="$(make_copy_tree orderstale)"
+printf 'x86_64\n' > "$order_stale/dist/legacy/VoxAtl.vst3/Contents/MacOS/VoxAtl"
+mkdir -p "$order_stale/dist/stage/Plug-Ins-10.11"
+ok_auval "$order_stale"
+run_case "$order_stale" ENTRY=both EDITOR_SHA="$copy_sha"
+expect "a stale pair stops the run before it is loaded" 1 "$case_rc"
+expect "and nothing was armed or installed for it" \
+    "ditto:dist/legacy/VoxAtl.component ditto:dist/legacy/VoxAtl.vst3" "$(calls_of "$order_stale")"
 
 printf '\nlegacy step  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

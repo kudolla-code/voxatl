@@ -225,14 +225,13 @@ JUCE 8 will compile for; nothing here can produce a Snow Leopard (10.6) build,
 because JUCE 8 refuses it outright and the tree is C++17. It reads the floor and
 the architecture back out of both bundles, and the version out of their
 Info.plist, and writes those and the time it finished in
-`dist/legacy/BUILD.txt`: that file, not a constant in `tools/build-dmg.sh`, is
-what the image's record claims about the payload. A BUILD.txt that does
-not say all four stops the packaging run, so an Intel pair left over from
-an older build cannot sit beside this run's universal one unnamed. It also
-has to carry the editor hash the panel's notice compares against, since a
-Mac on 10.11–11 is now the one that installs this pair: an Intel build
-from older editor sources would make that notice fire on a correct
-install.
+`dist/legacy/BUILD.txt`: that file, not a constant in `tools/legacy-step.sh`,
+which stages the pair, is what the image's record claims about the payload. A
+BUILD.txt that does not say all four stops the packaging run, so an Intel pair
+left over from an older build cannot sit beside this run's universal one unnamed.
+It also has to carry the editor hash the panel's notice compares against, since a
+Mac on 10.11–11 is now the one that installs this pair: an Intel build from older
+editor sources would make that notice fire on a correct install.
 
 Install them where the host looks:
 
@@ -1377,21 +1376,26 @@ anchored to their logs by `Tools/readme_counts.py`.
   reached its last line, and whether the caller got the stub's own status rather
   than the supervisor's. It needs bash and about ten seconds: no bundle, no image,
   nothing macOS-only.
-- `tools/legacy_step_test.sh`: the 10.11 build's step, driven. The step is
-  `tools/legacy-step.sh` — the probe that this Mac can run the pair
-  (`VOXATL_INTEL_PROBE_CEILING`, 30s), the swap armed before anything is
-  installed, the installer asked to skip its own scan, the bounded auval and host
-  test, the restore, then the staging — because reaching that branch in
+- `tools/legacy_step_test.sh`: the 10.11 pair's two steps, driven. Both are
+  `tools/legacy-step.sh`'s: `legacy_copy` stages `dist/legacy` into the image's
+  `Plug-Ins-10.11` after reading the four things its `BUILD.txt` says and holding
+  both bundles to this app's editor hash, and `legacy_stage` is the probe that
+  this Mac can run the pair (`VOXATL_INTEL_PROBE_CEILING`, 30s), the swap armed
+  before anything is installed, the installer asked to skip its own scan, the
+  bounded auval and host test, and the restore — because reaching that branch in
   `tools/build-dmg.sh` means CMake, JUCE and a pair from `tools/build-legacy.sh`,
-  and its ordering is what makes it safe. `arch`, `auval`, `host_test` and the
-  image's installer are stubs recording one ordered file, so the cases read the
-  order of the swap, the two waits and the restore from what happened: a scan or
-  a host test still running at a three-second ceiling stops the step after the
-  plug-ins are back, an installer or a scan that refuses stops it the same way,
-  and a probe that cannot answer, a Mac without Rosetta and a run that cannot
-  load an Audio Unit are the three skips, each dropping the payload folder so
-  the image cannot carry what was not loaded. It needs bash and about ten
-  seconds: no bundle, no image, no Rosetta.
+  and its ordering is what makes it safe. `ditto`, `arch`, `auval`, `host_test`
+  and the image's installer are stubs recording one ordered file, so the cases
+  read the order from what happened rather than from the text: the pair is copied
+  before anything is armed, and the restore is the last thing before every stop —
+  a scan or a host test still running at a three-second ceiling, an installer or
+  a scan that refuses — each after the plug-ins are back. A BUILD.txt that does
+  not say all four, one bundle of the two and a pair from other editor sources
+  are the three stops before anything is copied or armed; a probe that cannot
+  answer, a Mac without Rosetta and a run that cannot load an Audio Unit are the
+  three skips, each dropping the payload folder so the image cannot carry what
+  was not loaded. It needs bash and about ten seconds: no bundle, no image, no
+  Rosetta.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
   The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
   the run ends with — because reaching that branch inside `tools/build-dmg.sh`
