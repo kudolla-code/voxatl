@@ -745,11 +745,9 @@ cp tools/install-plugins.sh "dist/stage/Install Plug-Ins.command"
 chmod +x "dist/stage/Install Plug-Ins.command"
 diff tools/install-plugins.sh "dist/stage/Install Plug-Ins.command" >/dev/null \
     || die "the image's installer is not tools/install-plugins.sh"
-# The ceiling is the run's own (sourced at the top) and is not shipped: the image
-# carries this one script, and the installer's check reports a plain wait. A tree
-# staged before that was so may still hold the copy this run used to make beside
-# the installer, and the stage is not wiped wholesale — remove it, or the image
-# keeps a file nothing reads.
+# A tree staged before the image went back to one file may still hold the ceiling
+# copy this run used to make, and the stage is not wiped wholesale: without this
+# the image ships a file nothing reads, which the verifier's root rule refuses.
 rm -f dist/stage/auval-ceiling.sh
 # dist/stage is the volume as it stands: every folder in it is in the disk image
 # and every folder is something a person can double-click, whether or not the

@@ -111,8 +111,7 @@ new_box() {
 
     # The image's installer is this repository's, byte for byte, so the copy made
     # here is the code a cancelled packaging run would put the bundles back with.
-    # The ceiling it reads for auval sits beside it in the image, so it is copied
-    # beside it here too, or the installer stops on a missing file.
+    # It is the only file the image puts at the volume's root, so it stands alone.
     cp "$installer_src" "$box/installer/Install Plug-Ins.command"
     chmod +x "$box/installer/Install Plug-Ins.command"
 
