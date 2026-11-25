@@ -962,6 +962,82 @@ else
     problems=$((problems + 1))
 fi
 
+# 39. the ceiling stops the group, not only the child. host_test opens a host and
+#     a plug-in scan can start a second process, so a step that killed just what
+#     it launched left the rest running under a run that had already reported it
+#     gave up. The poll is run here on a stub that spawns a grandchild and waits —
+#     the shape of a range dump — and both pids have to be gone when it returns.
+name=ceiling-stops-the-group
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+group_tree="$work/ceiling-group"
+mkdir -p "$group_tree"
+cat > "$group_tree/spawn.sh" <<'STUB'
+#!/bin/sh
+# Written before the sleep is spawned, so a case that never started one reads an
+# empty file rather than the silence of a process that was never there.
+printf '%s\n' "$$" > "$CHILD_PID"
+sleep 30 &
+printf '%s\n' "$!" > "$GRANDCHILD_PID"
+wait
+STUB
+chmod +x "$group_tree/spawn.sh"
+cat > "$group_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+run_within_ceiling 3 "$tree/log" "$tree/spawn.sh"
+printf 'ceiling %s\n' "$?"
+RUN
+group_status=0
+group_start=$SECONDS
+( cd "$group_tree" && CHILD_PID="$group_tree/child.pid" \
+    GRANDCHILD_PID="$group_tree/grandchild.pid" \
+    bash "$group_tree/run.sh" "$root" "$group_tree" ) > "$group_tree/out" 2>&1 \
+    || group_status=$?
+group_wait=$((SECONDS - group_start))
+if [ "$group_status" -eq 0 ] && grep -qx 'ceiling 2' "$group_tree/out"; then
+    printf '  ok    a command still running at its ceiling is stopped, and says so\n'
+else
+    printf 'FAIL  %s: the poll answered %d (%s)\n' "$name" "$group_status" \
+        "$(tr '\n' '|' < "$group_tree/out")"
+    problems=$((problems + 1))
+fi
+# The grandchild is reparented when its parent is killed, so it is given a moment
+# to be reaped and leave the process table rather than read as alive while it is
+# a zombie nothing has claimed yet.
+gone() { # gone <pid>: up to three seconds for the pid to disappear
+    local i=0
+    while [ "$i" -lt 30 ] && kill -0 "$1" 2>/dev/null; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    ! kill -0 "$1" 2>/dev/null
+}
+for role in child grandchild; do
+    pid="$(cat "$group_tree/$role.pid" 2>/dev/null || true)"
+    if [ -z "$pid" ]; then
+        # A pid the stub never wrote is a case that proves nothing, not a process
+        # that survived: the two failures need different fixes, so they say so.
+        printf 'FAIL  %s: the stub never wrote the %s pid, so the case proved nothing\n' \
+            "$name" "$role"
+        problems=$((problems + 1))
+    elif gone "$pid"; then
+        printf '  ok    the %s it started is gone\n' "$role"
+    else
+        printf 'FAIL  %s: the %s outlived the ceiling (pid %s)\n' "$name" "$role" "$pid"
+        problems=$((problems + 1))
+    fi
+done
+if [ "$group_wait" -le 9 ]; then
+    printf '  ok    it stopped the pair instead of waiting it out (%ss for a 30s stub)\n' \
+        "$group_wait"
+else
+    printf 'FAIL  %s: the ceiling did not stop the group (%ss for a 30s stub)\n' \
+        "$name" "$group_wait"
+    problems=$((problems + 1))
+fi
+
 # 33. a release image that is ad-hoc. The verifier says what it sees either way;
 #     what --release adds is that seeing it is not enough — an ad-hoc image runs on
 #     the Mac that built it, and a release is a Developer ID signature with the

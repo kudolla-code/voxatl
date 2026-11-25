@@ -1876,8 +1876,11 @@ The headless proof, and why this Mac cannot show it:
     and leave a green run with nothing, are extracted out of `build-dmg.sh` and
     driven with shims. A stub that hangs
     for twenty seconds under a one-second ceiling gives the sentence a stalled
-    run prints, the stop and the death of the process it started. The Intel
-    10.11 block is no longer pinned here: it is a step of its own,
+    run prints, the stop and the death of the process it started. A second stub
+    spawns a grandchild and waits, and the poll is run on it directly: both pids
+    are gone afterwards, because the ceiling stops the command's whole process
+    group — one that stopped only the child left the host it opened running.
+    The Intel 10.11 block is no longer pinned here: it is a step of its own,
     `tools/legacy-step.sh`, and `tools/legacy_step_test.sh` drives every path of
     it, ordering included. The verifier's
     `--release` mode has a case each way: an ad-hoc

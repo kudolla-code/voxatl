@@ -31,17 +31,34 @@ case "$AUVAL_CEILING" in ''|*[!0-9]*) AUVAL_CEILING=120 ;; esac
 # is a command runner rather than a validator.
 RUN_STATUS=0
 run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
-    local ceiling="$1" log="$2" waited=0 pid
+    local ceiling="$1" log="$2" waited=0 pid monitor=0
     shift 2
     RUN_STATUS=0
-    "$@" >"$log" 2>&1 &
+    # The command is given a process group of its own, so the ceiling stops what
+    # it started as well as the command itself. A plain `kill $pid` reached only
+    # the child: host_test opens a host and a plug-in scan can start a second
+    # process, and those outlived a step that had already said it gave up — still
+    # holding the bundle, the plug-in folder or the log. macOS has no setsid, and
+    # job control is what gives a background job its own group, so it is switched
+    # on for the launch alone, and restored rather than switched off in case the
+    # caller already had it.
+    case $- in *m*) monitor=1 ;; esac
+    [ "$monitor" -eq 1 ] || set -m
+    # stdin from /dev/null as a background job has it with job control off: a job
+    # in its own group that read the terminal would be stopped, not answered.
+    "$@" >"$log" 2>&1 </dev/null &
     pid=$!
+    [ "$monitor" -eq 1 ] || set +m
     while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$ceiling" ]; do
         sleep 1
         waited=$((waited + 1))
     done
     if kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null
+        # The group, not the pid: the child leads the group that holds what it
+        # spawned, so -TERM reaches both. A group that was never created — a
+        # shell without job control, a command that left it — falls back to the
+        # pid, which is what this always did.
+        kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
         RUN_STATUS=143
         return 2
