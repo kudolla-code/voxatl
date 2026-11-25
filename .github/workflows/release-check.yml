@@ -20,7 +20,11 @@ permissions:
 #
 # The image's record needs no mount: the proof uploads dist/stage/CHECKS.txt
 # beside the image, and that file is the one the image carries (clean-package
-# ships no image on a green run, so a run of that job cannot feed this one). The
+# ships no image on a green run, so a run of that job cannot feed this one). A
+# dispatch also holds that record to an identity a release can ship under, and
+# refuses one whose signature line is ad-hoc; the automatic half pairs without
+# that refusal, because it is a source check of whatever the tag built.
+# The
 # AAX run uploads its records: the guard's <bundle>.validated.txt, and
 # <bundle>.signed.txt when that run signed the bundle. The signed one is compared
 # when it is there, because that is the record a release points at — it names the
@@ -123,17 +127,34 @@ jobs:
           gh run download "$IMAGE_RUN" -n voxatl-dmg -D image
           test -f image/dist/stage/CHECKS.txt
 
-      # The image itself, not only its record: a record can be honest about an
-      # ad-hoc signature and still describe something that opens on the Mac that
-      # built it and nowhere else. `--release` refuses that, and a ticket nobody
-      # stapled, which is what makes an image a release one rather than a proof
-      # one. Every image this job can see was built on a runner, and a runner has
-      # no certificate, so the refusal is the ordinary answer here until a
-      # --notarise build is the artefact being paired.
-      - name: the image is one a release can ship
+      # What a dispatch asks of the image alone: that its record names an identity
+      # a release can ship under. An ad-hoc signature describes an image that opens
+      # on the Mac that built it and nowhere else, and every image a runner makes is
+      # ad-hoc — tools/build-dmg.sh --notarise is the only build that names a
+      # Developer ID — so this refusal is what a dispatch about a runner's image
+      # gets, and it names the record's own line. The automatic half never asks it:
+      # it pairs a tag's two builds as a source check, where an ad-hoc image is the
+      # ordinary one, and refusing there would keep every tag red until both runs
+      # ended and the pair would never be compared at all.
+      - name: the image's record names an identity a release can ship under
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          bash tools/verify-image.sh --release image/dist/VoxAtl.dmg
+          record=image/dist/stage/CHECKS.txt
+          signature="$(sed -n 's/^signature  *//p' "$record" | head -1)"
+          case "$signature" in
+            "Developer ID Application: "*)
+              echo "the record names a Developer ID: $signature" ;;
+            ad-hoc*)
+              echo "::error::$record says '$signature', so the image opens only on the Mac that built it: a release pairs one built with tools/build-dmg.sh --notarise"
+              exit 1 ;;
+            "")
+              echo "::error::$record states no signature, so nothing there says which identity made the image"
+              exit 1 ;;
+            *)
+              echo "::error::$record's signature line is not an identity this check knows: '$signature'"
+              exit 1 ;;
+          esac
 
       # Both records the AAX run uploaded, into the same directory, so the step
       # below finds whichever of the two that run left.

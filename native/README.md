@@ -901,10 +901,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   otherwise count, and no image has been stapled. The verifier's `--release`
   mode is the one path held to a Developer ID and a stapled ticket, and it is
   proven only against stubbed `codesign`, `spctl` and `xcrun`; no real signature
-  or ticket has met it. `release-check.yml` runs it on the image it downloads,
-  so an ad-hoc image refuses there — but no workflow can build one it would
-  pass, because that needs a certificate, so that job refuses every image a
-  runner makes until a `--notarise` build is the artefact being paired.
+  or ticket has met it. `release-check.yml` does not run it: every image it can
+  download was built on a runner, so the mode could only refuse it, and a
+  dispatch asks the record's signature line instead, naming the ad-hoc line and
+  the `--notarise` build that would avoid it. The automatic half asks nothing of
+  the signature, because a tag's two builds are paired as a source check. No
+  workflow can build an image the release mode would pass, since that needs a
+  certificate.
 - **The AU half needs an installed Audio Unit.** On a `--no-install` run
   `auval`, the AU's parameter ranges and the AU half of `host_test` are
   recorded as skipped, each with its reason in `CHECKS.txt`; `--install-here` is
@@ -1622,7 +1625,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   first says its counterpart has not succeeded yet, and a pull request's run
   stops before the downloads because no image is built for one. A tag that builds
   both is therefore paired without anyone dispatching anything, and the mismatch
-  is a red run rather than a step somebody has to recall. Finding the runs from the commit is the point: two ids
+  is a red run rather than a step somebody has to recall. A dispatch also
+  refuses an image whose record's signature line is ad-hoc, since that image
+  runs only on the Mac that built it; the automatic half does not, because a
+  source check must pair whatever the tag's two runs built. Finding the runs
+  from the commit is the point: two ids
   typed from memory can name runs of different commits, and nothing would say so
   until the records were compared. The comparison is still made afterwards,
   because a record says what the build saw while a run's SHA only says where it
@@ -1650,8 +1657,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   successful runs only, the ids reach the steps that download them, and a commit
   with no AAX run is refused by the workflow's name. One case gives the directory
   a guard record that agrees with the image and a signed record that does not, so
-  the step is held to comparing the signed one whenever it is there. Ruby for the
-  YAML, a stub `gh` for the lookup, no run and no artifact;
+  the step is held to comparing the signed one whenever it is there. A dispatch's
+  image record is held to the identity its signature line names: a Developer ID
+  passes, and ad-hoc, absent and unknown lines are refused with the record and
+  the reason named, by a step the suite holds to a dispatch alone, because the
+  automatic half must keep pairing. Ruby for the YAML, a stub `gh` for the
+  lookup, no run and no artifact;
   `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
@@ -1868,9 +1879,10 @@ The headless proof, and why this Mac cannot show it:
     record it refuses, and a Developer ID image carrying its ticket it still
     accepts. `build-dmg.sh` does not pass it — a `--notarise` run has already
     refused an ad-hoc identity and stapled the ticket before it verifies, so the
-    flag there could refuse nothing — and `release-check.yml` does, on the image
-    it downloads; `tools/release_check_test.sh` runs that step against a stub
-    verifier to hold the flag, the path and the failing job. The
+    flag there could refuse nothing — and neither does `release-check.yml`, which
+    only ever sees runner-built images; a dispatch refuses the record's ad-hoc
+    signature line instead, and `tools/release_check_test.sh` runs that step
+    against written records and holds it to a dispatch. The
     volume's root is held to a list of the entries a reader and the installer use,
     so a `.DS_Store`, a forgotten `.command` and an old helper are refused by name
     rather than shipping unread — the bundle rule only looks for bundles — and

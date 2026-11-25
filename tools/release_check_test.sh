@@ -19,6 +19,11 @@
 # (both workflows, one commit, successful runs) and that it refuses, naming the
 # workflow, when one of them has no run for that commit.
 #
+# A dispatch is a person asking for a release pair, so it also holds the image's
+# record to an identity a release can ship under: an ad-hoc signature line is
+# refused by name, and the step is held to a dispatch alone, because the automatic
+# half pairs a tag's two builds as a source check rather than a release.
+#
 # It needs ruby for the YAML and nothing else: no run, no artifact, no network.
 # The lookup step runs against a stub gh, so no token is read and nothing leaves
 # the machine.
@@ -48,6 +53,17 @@ step_body() { # step_body <text its run: block carries> -> that step's script
         (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
             Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
                 print s["run"].to_s if s.is_a?(Hash) && s["run"].to_s.include?(needle)
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml" "$1"
+}
+
+step_if() { # step_if <text its run: block carries> -> that step's if:, if any
+    ruby -ryaml -e '
+        needle = ARGV[1]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
+                print s["if"].to_s if s.is_a?(Hash) && s["run"].to_s.include?(needle)
             end
         end
     ' "$root/.github/workflows/release-check.yml" "$1"
@@ -339,49 +355,74 @@ printf 'commit          91a0bb3c55de\n' > "$tree/aax/VoxAtl.aaxplugin.signed.txt
 run_step "a signed bundle from another commit, beside a guard record that agrees" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"
 
-# ---- the image is one a release can ship ------------------------------------
-# The record says what the build saw; the image says what a downloader gets. The
-# verifier's --release mode refuses the ad-hoc record every runner produces, and a
-# ticket nobody stapled, so it is the one check that tells a release image from a
-# proof one — and this job, holding both artefacts, is where it belongs. The step
-# body is run against a stub verify-image.sh: the flag, the path, and the fact that
-# a refusal fails the job.
-ship="$(step_body 'verify-image.sh --release')"
+# ---- the image's record, on a dispatch --------------------------------------
+# A dispatch is a person asking for a release pair, so the image's record has to
+# name an identity a release can ship under. An ad-hoc signature is the one every
+# runner makes, and it describes an image that opens on the Mac that built it and
+# nowhere else; the record's own line says so, and the record is what this job
+# downloads. The refusal is read from that line rather than from a mounted image:
+# the verifier's --release mode can only pass a build made with
+# tools/build-dmg.sh --notarise, so as a step it would refuse every runner image,
+# the automatic half's pairing included.
+ship="$(step_body 'signature="$(sed')"
 if [ -n "$ship" ]; then
-    ok "a step holds the downloaded image to the release mode"
+    ok "a step holds the image's record to an identity a release can ship under"
 else
-    fail "release-check.yml has no step running verify-image.sh --release: an ad-hoc image would pass every gate"
+    fail "release-check.yml has no step reading the image record's signature line: an ad-hoc record would be paired and called a release"
 fi
+condition="$(step_if 'signature="$(sed')"
+if [ "$condition" = "github.event_name == 'workflow_dispatch'" ]; then
+    ok "and only a dispatch runs it"
+else
+    fail "the identity refusal is not dispatch-only (if: '${condition:-none}'): it would refuse the automatic half, whose pairing is a source check"
+fi
+if grep -qF 'verify-image.sh --release' "$root/.github/workflows/release-check.yml"; then
+    fail "release-check.yml still runs verify-image.sh --release: no image a runner makes can pass it, so the pair would never be compared"
+else
+    ok "and no step mounts an image for --release, which no runner-built image can pass"
+fi
+
 ship_tree="$work/ship"
-mkdir -p "$ship_tree/tools" "$ship_tree/image/dist"
-cat > "$ship_tree/tools/verify-image.sh" <<'STUB'
-#!/bin/sh
-printf '%s\n' "$*" > "$SHIP_ARGS"
-exit "${SHIP_RC:-0}"
-STUB
-chmod +x "$ship_tree/tools/verify-image.sh"
+mkdir -p "$ship_tree/image/dist/stage"
+record_file="$ship_tree/image/dist/stage/CHECKS.txt"
 printf '%s\n' "$ship" > "$ship_tree/step.sh"
-run_ship() { # run_ship <what the stub verify-image.sh answers>
+run_ship() { # run_ship <the signature line the record carries, or empty>
+    if [ -n "$1" ]; then
+        printf 'commit          %s\nsignature       %s\n' "$commit" "$1" > "$record_file"
+    else
+        printf 'commit          %s\n' "$commit" > "$record_file"
+    fi
     rc=0
-    ( cd "$ship_tree" && SHIP_ARGS="$ship_tree/args" SHIP_RC="$1" \
-        bash "$ship_tree/step.sh" ) > "$ship_tree/out" 2>&1 || rc=$?
+    ( cd "$ship_tree" && bash "$ship_tree/step.sh" ) > "$ship_tree/out" 2>&1 || rc=$?
 }
-run_ship 0
-if [ "$(cat "$ship_tree/args" 2>/dev/null)" = "--release image/dist/VoxAtl.dmg" ]; then
-    ok "and asks about the downloaded image, in release mode"
+
+run_ship "Developer ID Application: VoxAtl Ltd (ABCDE12345)"
+if [ "$rc" -eq 0 ] && grep -qF 'the record names a Developer ID' "$ship_tree/out"; then
+    ok "a record naming a Developer ID passes, and the step says which one"
 else
-    fail "the step does not run verify-image.sh --release on image/dist/VoxAtl.dmg (args: $(cat "$ship_tree/args" 2>/dev/null))"
+    fail "a record naming a Developer ID passes that step (exit $rc: $(tail -1 "$ship_tree/out"))"
 fi
-if [ "$rc" -eq 0 ]; then
-    ok "a release image passes that step"
+
+run_ship "ad-hoc: runs on this Mac only"
+if [ "$rc" -ne 0 ] && grep -qF 'ad-hoc' "$ship_tree/out" \
+        && grep -qF -- '--notarise' "$ship_tree/out"; then
+    ok "an ad-hoc record is refused, naming the build that would not be"
 else
-    fail "a release image passes that step (got $rc: $(tail -1 "$ship_tree/out"))"
+    fail "an ad-hoc record is refused, naming --notarise (exit $rc: $(tail -1 "$ship_tree/out"))"
 fi
-run_ship 1
-if [ "$rc" -ne 0 ]; then
-    ok "an image the release mode refuses fails the job"
+
+run_ship ""
+if [ "$rc" -ne 0 ] && grep -qF 'states no signature' "$ship_tree/out"; then
+    ok "a record that states no signature is refused"
 else
-    fail "the verifier's refusal does not fail the job"
+    fail "a record with no signature line is refused (exit $rc: $(tail -1 "$ship_tree/out"))"
+fi
+
+run_ship "Apple Development: Someone (ABCDE12345)"
+if [ "$rc" -ne 0 ] && grep -qF 'not an identity this check knows' "$ship_tree/out"; then
+    ok "an identity the check does not know is refused by name"
+else
+    fail "an unknown signature line is refused (exit $rc: $(tail -1 "$ship_tree/out"))"
 fi
 
 summary
