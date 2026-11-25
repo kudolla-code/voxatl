@@ -1197,11 +1197,15 @@ cases=$((cases + 1))
 printf '\n== %s\n' "$name"
 logs_tree="$work/kept-logs"
 mkdir -p "$logs_tree"
-# Bounded by the second margin `}`: these two functions sit together and neither
-# holds a brace of its own, so a rewrite that loses one leaves a short extraction.
-awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit}' \
+# Each bounded by its own margin `}`: discard_old_logs sits with the preflight, the
+# other two with the trap, and none holds a brace of its own, so a rewrite that
+# loses one leaves a short extraction rather than the rest of the file.
+awk '/^discard_old_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh > "$logs_tree/cleanup.sh"
+awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
+    && grep -q '^discard_old_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^keep_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh"; then
     printf '  ok    the cleanup and the logs it keeps come out of build-dmg.sh\n'
@@ -1225,15 +1229,19 @@ set -u
 root="$1"; tree="$2"; build_ok="$3"
 workdir="$tree/workdir"; started="$workdir/started"
 . "$tree/cleanup.sh"
+discard_old_logs
 run_cleanup
 RUN
-# d. a run that died before it wrote a log leaves no empty directory to upload.
+# d. a run that died before it wrote a log leaves no empty directory to upload,
+#    and the one an earlier failure left is gone rather than renamed to this run.
 #    Before the /tmp fixture below exists, so the only logs in sight are older than
 #    this run's stamp.
 early="$logs_tree/early"
 mkdir -p "$early/workdir"
 cp "$logs_tree/cleanup.sh" "$early/"
 : > "$early/workdir/started"
+mkdir -p "$early/fakeroot/dist/logs"
+printf 'an earlier failure\n' > "$early/fakeroot/dist/logs/earlier-failure.log"
 early_rc=0
 bash "$logs_tree/run.sh" "$early/fakeroot" "$early" 0 > "$early/out" 2>&1 || early_rc=$?
 if [ "$early_rc" -eq 0 ] && [ ! -e "$early/fakeroot/dist/logs" ] \
@@ -1301,9 +1309,13 @@ else
     printf 'FAIL  %s: the run did not name the directory it kept (%s)\n' "$name" "$(tr '\n' '|' < "$failed/out")"
     problems=$((problems + 1))
 fi
-# b. a run that finished keeps nothing, so a local build grows no directory
+# b. a run that finished keeps nothing, so a local build grows no directory —
+#    and one left by an earlier failure is cleared at the start, not held until
+#    the next run that fails over it
 clean="$logs_tree/clean"
 make_run "$clean"
+mkdir -p "$clean/fakeroot/dist/logs"
+printf 'an earlier failure\n' > "$clean/fakeroot/dist/logs/earlier-failure.log"
 clean_rc=0
 bash "$logs_tree/run.sh" "$clean/fakeroot" "$clean" 1 > "$clean/out" 2>&1 || clean_rc=$?
 if [ "$clean_rc" -eq 0 ] && [ ! -e "$clean/workdir" ] \

@@ -106,6 +106,18 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# ---- what a failed run leaves behind --------------------------------------
+# Cleared here, before anything is checked or built, and not when a later run
+# fails: the directory is where a failure's logs go, so an older failure's logs
+# left in it would be read as this run's, and a directory nobody has opened since
+# would outlive the tree that produced it. Nothing recreates it unless this run
+# writes a log it has to keep, so a run that dies before its first one — a missing
+# source below, a compiler that will not configure — leaves none behind either.
+discard_old_logs() {
+    rm -rf "${VOXATL_LOG_DIR:-$root/dist/logs}"
+}
+discard_old_logs
+
 # ---- preflight: fail before doing any work --------------------------------
 tools_base=0
 [ "$(uname -s)" = "Darwin" ] || die "this builds a macOS app and macOS plug-ins"
@@ -263,11 +275,9 @@ keep_logs() {
         # true about this one.
         [ "$log" -nt "$started" ] || continue
         # The directory is made only once there is something in it, so a run
-        # that died before it wrote a log leaves no empty one behind — and it is
-        # emptied first, so what a reader is handed is this run's logs rather
-        # than one from a failure that was already diagnosed.
+        # that died before it wrote a log leaves no empty one behind; whatever an
+        # earlier failure left was cleared when this run started.
         if [ "$copied" -eq 0 ]; then
-            rm -rf "$kept"
             mkdir -p "$kept" || return 0
             copied=1
         fi

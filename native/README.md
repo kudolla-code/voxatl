@@ -1938,8 +1938,10 @@ The headless proof, and why this Mac cannot show it:
     failed run ends through, which has to copy the logs its messages name — the
     run's own auval, the Intel scan's and the Rosetta probe's, all written in the
     work directory the trap then deletes — out to `dist/logs`, name each file it
-    kept so a remote reader knows what to fetch, and leave a green run with
-    nothing; each is extracted out of `build-dmg.sh` and driven with shims. A stub
+    kept so a remote reader knows what to fetch, clear that directory when the
+    run starts so an older failure's logs are never handed over as this one's,
+    and leave a run that wrote no log with no directory at all; each is extracted
+    out of `build-dmg.sh` and driven with shims. A stub
     that hangs for twenty seconds under a one-second ceiling gives, for each wait,
     the sentence a stalled run prints, the stop, and the death of the process it
     started. A second stub
