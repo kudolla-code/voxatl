@@ -150,11 +150,10 @@ fi
 # The image's root is the verifier's list, not a second copy of it: a name added
 # to tools/verify-image.sh's allowlist is required here too, and one removed stops
 # being required, so the two cannot contradict each other after a change to what
-# the image carries. Two entries are not required of any one image — the
-# --no-checks stamp is written instead of CHECKS.txt, and Plug-Ins-10.11 is only
-# staged by a run that could load it, and the verifier appends it only when the
-# volume has it — so nothing outside the verifier's list may ride in the root, and
-# neither of those two is required of an image that does not carry it.
+# the image carries. Plug-Ins-10.11 is the one entry not required of every image —
+# only a run that could load it stages it, and the verifier appends it only when
+# the volume has it — so nothing outside the verifier's list may ride in the root,
+# and that entry is required only of an image that carries it.
 verifier_list() { # verifier_list <array>: the quoted names that array holds
     sed -n "/^$1=(/,/)/p" "$root/tools/verify-image.sh" | grep -o '"[^"]*"' | tr -d '"'
 }
@@ -162,15 +161,6 @@ verifier_root=()
 while IFS= read -r name; do
     verifier_root+=("$name")
 done < <(verifier_list root_expected)
-verifier_system=()
-while IFS= read -r name; do
-    verifier_system+=("$name")
-done < <(verifier_list root_system)
-if [ "${#verifier_system[@]}" -ge 3 ]; then
-    ok "the verifier's system list could be read (${#verifier_system[@]} names)"
-else
-    fail "the verifier's system list could be read (${#verifier_system[@]} names)"
-fi
 if [ "${#verifier_root[@]}" -ge 5 ]; then
     ok "the verifier's root list could be read (${#verifier_root[@]} names)"
 else
@@ -181,9 +171,6 @@ fi
 # required; the verifier makes the same conditional append for the same reason
 [ -d "$vol/Plug-Ins-10.11" ] && verifier_root+=("Plug-Ins-10.11")
 for name in "${verifier_root[@]}"; do
-    case "$name" in
-        CHECKS-NOT-RUN.txt) continue ;;
-    esac
     present "the image carries $name" "$vol/$name"
 done
 for path in "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"; do
@@ -200,7 +187,7 @@ strays=""
 while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     allowed=0
-    for name in "${verifier_root[@]}" "${verifier_system[@]}"; do
+    for name in "${verifier_root[@]}"; do
         [ "$entry" = "$name" ] && { allowed=1; break; }
     done
     [ "$allowed" -eq 1 ] || strays="${strays}${strays:+, }$entry"

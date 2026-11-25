@@ -201,6 +201,12 @@ mkdir -p "$mnt/VoxAtl.app/Contents/Resources/app" "$mnt/Plug-Ins"
 # reads are the ones a real image carries; the cases that break them edit this copy.
 cp packaging/stage/VoxAtl.app/Contents/Info.plist "$mnt/VoxAtl.app/Contents/Info.plist"
 cp tools/install-plugins.sh "$mnt/Install Plug-Ins.command"
+# The two entries a real image also ships at its root. The verifier compares the
+# root as one list, so a fixture without them would fail every case for a reason
+# no image has: the image carries the stage's READ ME FIRST.txt and the link the
+# reader drags the app through.
+cp "packaging/stage/READ ME FIRST.txt" "$mnt/READ ME FIRST.txt"
+ln -s /Applications "$mnt/Applications"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
 ditto "$au_src" "$mnt/Plug-Ins/VoxAtl.component"
 ditto "$vst_src" "$mnt/Plug-Ins/VoxAtl.vst3"
@@ -1293,6 +1299,23 @@ expect_rc 1
 want "ok    the image carries no bundle but the AU and the VST3"
 want "FAIL  the volume's root holds .leftover"
 want "old-helper.command"
+
+# 36. a name the root list used to allow. .Trashes, .fseventsd, .Spotlight-V100,
+#     .TemporaryItems and .apdisk were listed so a writable mount could not fail an
+#     image nobody had touched; the image ships what build-dmg.sh stages and
+#     nothing else, so a directory with one of those names is planted, and refused
+#     like any other stray. The fixture makes it with mkdir, not a Finder visit, so
+#     the case cannot depend on a machine's FSEvents daemon.
+begin root-planted-system-dir
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+mkdir "$vol/.Trashes"
+printf 'junk\n' > "$vol/.Trashes/501"
+finish
+expect_rc 1
+want "ok    the image carries no bundle but the AU and the VST3"
+want "FAIL  the volume's root holds .Trashes"
 
 # 38. what a failed run leaves behind. Every message build-dmg.sh dies with names
 #     a log, and two of the places those logs live are gone by the time anyone

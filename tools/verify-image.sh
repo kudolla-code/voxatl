@@ -380,38 +380,39 @@ fi
 # The rule above looks for bundles, and an image is more than bundles: a .DS_Store
 # from a Finder visit, a forgotten .command, an old helper left behind by a run —
 # each would ride in the image and no check below would open it, because none of
-# them expects it. So the root is held to this list of entries a reader of the
-# image and the installer there actually use, and a name outside it fails with the
-# name in the line.
+# them expects it. So the root is held to exactly what the image ships: the
+# entries build-dmg.sh stages there, and Plug-Ins-10.11 for a run that staged it.
 #
-# The second group is what the system makes on a mounted writable volume by
-# itself: refusing those would fail an image nobody had touched, and they are not
-# shipped — they appear when this script mounts the file. .DS_Store is not among
-# them: Finder writes that one when a person browses the volume, and a browsed
-# image is exactly the one worth refusing, since the next person to browse it is
-# the one installing from it.
+# Nothing is allowed for macOS to have written by itself. .fseventsd,
+# .Spotlight-V100, .Trashes, .TemporaryItems and .apdisk were on the list so that
+# a writable mount could not fail an image nobody had touched — but the build
+# copies files in, no Finder is involved, and this script mounts read-only, so
+# none of them can appear in an image nobody has browsed. Listed, each was an
+# entry a planted directory could use, which is the practice this refuses.
+# CHECKS-NOT-RUN.txt is out for the same reason: a --no-checks image is refused
+# before the mount, so a root carrying that stamp never reaches here, and while it
+# was listed a run that stopped refusing could still pass this check.
 root_expected=("VoxAtl.app" "Plug-Ins" "Install Plug-Ins.command"
-               "CHECKS.txt" "CHECKS-NOT-RUN.txt" "READ ME FIRST.txt" "Applications")
-root_system=(".fseventsd" ".Spotlight-V100" ".Trashes" ".TemporaryItems" ".apdisk")
-root_allowed() { # root_allowed <name>: whether the image itself may carry it
-    local want
-    for want in "${root_expected[@]}" "${root_system[@]}"; do
-        [ "$1" = "$want" ] && return 0
-    done
-    return 1
+               "CHECKS.txt" "READ ME FIRST.txt" "Applications")
+[ -d "$vol/Plug-Ins-10.11" ] && root_expected+=("Plug-Ins-10.11")
+# One comparison, both sides sorted by the same tool with the same collation, so
+# the order ls happens to give is not part of the question. The diagnostics split
+# the difference only to say which side it is.
+root_found="$(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)"
+root_want="$(printf '%s\n' "${root_expected[@]}" | LC_ALL=C sort)"
+root_diff() { # root_diff <comm flag>: that side of the comparison, comma-joined
+    comm "$1" <(printf '%s\n' "$root_want") <(printf '%s\n' "$root_found") \
+        | paste -sd, - | sed 's/,/, /g'
 }
-if [ -d "$vol/Plug-Ins-10.11" ]; then
-    root_expected+=("Plug-Ins-10.11")
-fi
-root_extra=""
-while IFS= read -r entry; do
-    [ -n "$entry" ] || continue
-    root_allowed "$entry" || root_extra="${root_extra}${root_extra:+, }$entry"
-done < <(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)
-if [ -z "$root_extra" ]; then
+if [ "$root_found" = "$root_want" ]; then
     ok "the volume's root holds nothing but the files a reader and the installer expect"
 else
-    fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
+    root_extra="$(root_diff -13)"
+    if [ -n "$root_extra" ]; then
+        fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
+    else
+        fail "the volume's root is missing $(root_diff -23): build-dmg.sh stages every entry this image needs there"
+    fi
 fi
 
 # ---- one identity across the image -----------------------------------------

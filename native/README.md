@@ -2106,10 +2106,11 @@ The headless proof, and why this Mac cannot show it:
     an unconditional step would refuse the automatic half's pairing; the suite
     drives that step against a stub verifier as well as the record steps against
     written records. The
-    volume's root is held to a list of the entries a reader and the installer use,
-    so a `.DS_Store`, a forgotten `.command` and an old helper are refused by name
-    rather than shipping unread — the bundle rule only looks for bundles — and
-    there is a case planting the first two. Three further cases read the packaging run's script rather than
+    volume's root is held to exactly the entries `build-dmg.sh` stages there,
+    compared as one sorted list, so a `.DS_Store`, a forgotten `.command`, an old
+    helper — and a `.Trashes` nothing created, since the image mounts read-only —
+    are refused by name rather than shipping unread; the bundle rule only looks
+    for bundles, and there are cases planting the stray files and the directory. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's
