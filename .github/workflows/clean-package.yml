@@ -151,6 +151,12 @@ jobs:
       - name: the cancelled install's restore
         run: bash tools/legacy_swap_test.sh
 
+      # The supervisor the run's copies and Apple tools are watched by. Its whole
+      # point is that it does not kill, so the cases use stubs that outlive the
+      # limit: seconds, and no bundle or image needed.
+      - name: a slow copy is reported, not stopped
+        run: bash tools/slow_watch_test.sh
+
       # The JUCE clone is the longest download this run makes and the same bytes
       # every time: bootstrap.sh fetches one pinned commit, inside this command,
       # and refuses a tree that is not at it. Restoring the clone is keyed on that

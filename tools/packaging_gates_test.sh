@@ -978,6 +978,11 @@ cat > "$block_tree/run.sh" <<'RUN'
 set -u
 root="$1"; tree="$2"
 . "$root/tools/auval-ceiling.sh"
+# the block stages the pair with watch_slow, which reports a slow copy and lets it
+# finish; the real supervisor is sourced rather than stubbed, with a limit a local
+# copy of two folders never reaches
+. "$root/tools/slow-watch.sh"
+slow_after=5
 checks=1
 install=here
 workdir="$tree"

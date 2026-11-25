@@ -833,7 +833,11 @@ plain, unbounded `auval`: the first scan after the registrar restart can take
 minutes, and bounding it there would mean a second file at the volume's root — a
 contract on everyone who opens the image for a wait only the person installing is
 watching. The ceiling is the packaging run's (`tools/auval-ceiling.sh`), and a run
-skips the installer's scan rather than paying for it twice. The image is only ever
+skips the installer's scan rather than paying for it twice. The run's other
+waits — `hdiutil` create, attach and detach, the `ditto` copies, `codesign
+--verify`, `stapler` and the compiler — go through `tools/slow-watch.sh`, which
+reports what is still running after its limit and lets it finish: stopping a copy
+halfway is worse than waiting for it. The image is only ever
 rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be copied there
 first — the root README has the exact sequence.
 
@@ -1360,11 +1364,19 @@ anchored to their logs by `Tools/readme_counts.py`.
   folder holding neither bundle. Each case reads the exit status and the sentence
   a person would see, and each also fails if `Done.` appears: a run that carried
   on past a refusal is the thing this suite is for. Its last case is the positive
-  form of the refusal the suite was first asked for and no longer exists — the
-  installer reads nothing beside it, so one copied into a folder of its own must
-  install both bundles. HOME and TMPDIR are per case and `sw_vers`, `killall`,
-  `codesign`, `auval` and `uname` are stubs, so this Mac's system, Audio Unit list
-  and plug-in folders are never read; it needs macOS and nothing else.
+  form of that: the image is one file, so a script copied into a folder of its own
+  must install both bundles. HOME and TMPDIR are per case and `sw_vers`,
+  `killall`, `codesign`, `auval` and `uname` are stubs, so this Mac's system,
+  Audio Unit list and plug-in folders are never read; it needs macOS only.
+- `tools/slow_watch_test.sh`: the supervisor the run's copies and Apple tools are
+  watched by. `tools/slow-watch.sh` reports a command that is still running after
+  its limit and then waits for it — a stopped `ditto` leaves half a bundle in the
+  image's folder, a stopped `hdiutil` a volume mounted under a half-written image,
+  a stopped restore the Intel pair on this Mac — so the cases run stubs that
+  outlive their limit and ask whether the report named the pid, whether the stub
+  reached its last line, and whether the caller got the stub's own status rather
+  than the supervisor's. It needs bash and about ten seconds: no bundle, no image,
+  nothing macOS-only.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
   The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
   the run ends with — because reaching that branch inside `tools/build-dmg.sh`

@@ -221,12 +221,25 @@ printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/auval-step.sh"
 printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
+# the supervisor for the waits that must not be stopped: copies and Apple's own
+# tools, where finishing late is recoverable and half a copy is not
+. "$root/tools/slow-watch.sh"
+printf '%s\n' tools/slow-watch.sh >> "$tools_ran"
 # The host test is this tree's own binary, so a hang in it is a hang in the code
 # being packaged: a ceiling generous next to auval's, and raisable by the machine
 # that needs a longer one. Without it a wedged load spends the job's whole timeout
 # and leaves the log as the only clue.
 host_ceiling="${VOXATL_HOST_CEILING:-600}"
 case "$host_ceiling" in ''|*[!0-9]*) host_ceiling=600 ;; esac
+# What counts as slow for the copies and Apple tools watch_slow watches: seconds
+# on a healthy machine, and a couple of minutes on a loaded one is still a wait
+# worth reporting rather than a failure. The compiler is minutes on a cold tree,
+# so it gets a limit of its own instead of one number that is either noise or
+# useless to the other.
+slow_after="${VOXATL_SLOW_AFTER:-120}"
+case "$slow_after" in ''|*[!0-9]*) slow_after=120 ;; esac
+build_slow_after="${VOXATL_BUILD_SLOW_AFTER:-900}"
+case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # ---- what a failed run leaves behind --------------------------------------
 # Every message this run dies with names a log: some in this work directory,
 # which the trap below deletes with the record and the tool list, some at
@@ -448,7 +461,8 @@ fi
 # Every format target depends on its own dress step and runs it again after the
 # link, so this build — even one that relinks nothing after a configure — leaves
 # bundles that name the icon the gate reads.
-python3 -m cmake --build native/build --target VoxAtl_All \
+watch_slow "$build_slow_after" "the cmake build" \
+    python3 -m cmake --build native/build --target VoxAtl_All \
     host_test preset_test chain_test editor_snapshot rt_safety_test \
     golden_audio_test render_compare -j "$jobs"
 
@@ -694,8 +708,10 @@ if [ -f dist/legacy/VoxAtl.component/Contents/MacOS/VoxAtl ]; then
         && [ -n "$legacy_version" ] && [ -n "$legacy_built" ] \
         || die "dist/legacy carries no BUILD.txt saying what it was built for, with which version or when, so the record cannot claim anything about it: rebuild it with bash tools/build-legacy.sh"
     mkdir -p dist/stage/Plug-Ins-10.11
-    ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
-    ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
+    watch_slow "$slow_after" "staging the 10.11 AU" \
+        ditto dist/legacy/VoxAtl.component dist/stage/Plug-Ins-10.11/VoxAtl.component
+    watch_slow "$slow_after" "staging the 10.11 VST3" \
+        ditto dist/legacy/VoxAtl.vst3 dist/stage/Plug-Ins-10.11/VoxAtl.vst3
     # The panel's notice compares an installed bundle against the editor hash this
     # app carries, and a Mac on 10.11 through 11 is now the one that installs this
     # pair: an Intel build from older editor sources would show "not the ones this
@@ -777,7 +793,8 @@ require_headless_start() {
 if [ "$checks" -eq 1 ]; then
     step "checking the signatures"
     for bundle in "$app" dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3; do
-        codesign --verify --strict --verbose=1 "$bundle" || die "$bundle does not verify"
+        watch_slow "$slow_after" "codesign --verify $bundle" \
+            codesign --verify --strict --verbose=1 "$bundle" || die "$bundle does not verify"
     done
     note "signatures      the app and both plug-ins verify"
 
@@ -1512,7 +1529,8 @@ fi
 step "building the disk image"
 # a stale mount makes hdiutil fail with a permission error rather than say why
 if [ -d /Volumes/VoxAtl ]; then
-    hdiutil detach /Volumes/VoxAtl -force >/dev/null 2>&1 || true
+    watch_slow_quiet "$slow_after" "hdiutil detach the stale mount" \
+        hdiutil detach /Volumes/VoxAtl -force || true
 fi
 # The image has to say what it met, not just this run's scrollback: the filename
 # answers "were the checks run?" before anything is opened, the body says what
@@ -1671,12 +1689,14 @@ app_panel="$app/Contents/Resources/app"
 [ -f "$app_panel/about.html" ] || die "$app_panel/about.html is missing: the About page did not reach the app"
 cp "$record_file" "$app_panel/BUILD-RECORD.txt"
 sign "$app"
-codesign --verify --deep --strict --verbose=1 "$app" \
+watch_slow "$slow_after" "codesign --verify $app" \
+    codesign --verify --deep --strict --verbose=1 "$app" \
     || die "the app does not verify after its build record was written"
 say "the app now carries BUILD-RECORD.txt (About page: about.html)"
 
 discard_image
-hdiutil create -volname VoxAtl -srcfolder dist/stage -ov -format UDZO "$dmg" >/dev/null
+watch_slow_quiet "$slow_after" "hdiutil create $dmg" \
+    hdiutil create -volname VoxAtl -srcfolder dist/stage -ov -format UDZO "$dmg"
 
 if [ "$identity" != "-" ]; then
     sign "$dmg"
@@ -1688,8 +1708,8 @@ if [ "$notarise" -eq 1 ]; then
     xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait
 
     step "stapling the ticket to the image"
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
+    watch_slow "$slow_after" "xcrun stapler staple" xcrun stapler staple "$dmg"
+    watch_slow "$slow_after" "xcrun stapler validate" xcrun stapler validate "$dmg"
     spctl --assess --type open --context context:primary-signature --verbose "$dmg" \
         || die "Gatekeeper still rejects the image after stapling"
     say "the image is notarised and the ticket is stapled"
@@ -1768,10 +1788,12 @@ if mkdir -p "$(dirname "$target")" 2>/dev/null && [ -w "$(dirname "$target")" ] 
     && { [ ! -e "$target" ] || [ -w "$target" ]; }; then
     step "replacing $target with this image's app"
     rm -rf "$target" || die "could not remove the old $target"
-    ditto dist/stage/VoxAtl.app "$target" || die "could not copy the app to $target"
+    watch_slow "$slow_after" "copying the app to $target" \
+        ditto dist/stage/VoxAtl.app "$target" || die "could not copy the app to $target"
     diff -r dist/stage/VoxAtl.app "$target" >/dev/null \
         || die "the app installed at $target is not the one in this image"
-    codesign --verify --deep --strict "$target" \
+    watch_slow "$slow_after" "codesign --verify $target" \
+        codesign --verify --deep --strict "$target" \
         || die "the app at $target does not verify after installation"
     if [ "$install" = "here" ]; then
         say "installed $target (quit and reopen it to pick up this build)"
