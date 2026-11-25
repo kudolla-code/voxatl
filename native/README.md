@@ -940,6 +940,8 @@ default beside it when the variable is set to something that is not a number.
 | `python3 -m cmake -B` on a fresh tree | none | waits for the configure |
 | the image's `Install Plug-Ins.command` | none | waits for the install; its own `auval` runs only when it installs for this Mac, and the Intel pair's step asks it to skip that scan |
 | `editor_snapshot`, `layout_check.py`, `selftest_check.py` | none | waits for the tool; the last drives headless Chrome |
+| `status_check.py`, `parity_check.py`, `icon_check.py`, `vst3_validate.py` | none | waits for the tool; each reads the built app or a bundle and reports |
+| `param_ranges.py`, `readme_options.py`, `readme_counts.py`, `editor_stamp.py` | none | waits for the tool; they read the record, the README and the parameter contract |
 | `tools/verify-image.sh` over the finished image | none | waits for the verifier, whose own attach and detach are watched |
 
 So the launches that are actually bounded are the ones whose silence is a verdict
