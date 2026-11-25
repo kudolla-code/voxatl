@@ -6,10 +6,14 @@
 #
 # auval answers in seconds on a warm Audio Unit list and can take minutes on a cold
 # one: AudioComponentRegistrar holds that list, the installer restarts it, and the
-# first scan after that rebuilds every Audio Unit on the Mac. Both callers need the
-# wait to end — tools/install-plugins.sh, which the image carries and a person may
-# be watching, and tools/build-dmg.sh, which is a step of the packaging run — so the
-# ceiling lives here and the image carries this file beside the installer.
+# first scan after that rebuilds every Audio Unit on the Mac. The run's wait has to
+# end, because a job that stops there says nothing about the build — so its step and
+# its long launches come through here.
+#
+# The installer that ships in the image does not: it runs plain auval and reports
+# it. Bounding that wait would mean a second file at the volume's root, which is a
+# contract on everyone who opens the image for a wait only the person running the
+# install is actually watching.
 #
 # AUVAL_CEILING is 120 seconds unless VOXATL_AUVAL_CEILING says otherwise; a value
 # that is not a number falls back to 120 rather than turning the comparison into an

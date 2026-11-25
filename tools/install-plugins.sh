@@ -21,13 +21,13 @@
 #     broken";
 #   * AudioComponentRegistrar is restarted so the AU list a host reads is the new
 #     one, and `auval` runs when it is installed, because "does macOS see it at
-#     all" is the first question after an install. That validation is bounded,
-#     because the first scan after the restart can rebuild the list of every
-#     Audio Unit on the Mac; the ceiling itself is `auval-ceiling.sh`, which the
-#     image carries beside this script because tools/build-dmg.sh reads the same
-#     file. It also reports rather than fails — the copy and the signature are
-#     what was installed — so a packaging run, whose own step is the fatal one,
-#     sets VOXATL_SKIP_AUVAL=1 and validates once instead of twice.
+#     all" is the first question after an install. That validation is plain and
+#     unbounded, because this script is the one file the image ships: the first
+#     scan after the restart can rebuild the list of every Audio Unit on the Mac,
+#     and a person watching it wait is better than a second file to keep beside
+#     this one. It reports rather than fails — the copy and the signature are what
+#     was installed — so a packaging run, whose own step is the fatal one and is
+#     bounded, sets VOXATL_SKIP_AUVAL=1 and validates once instead of twice.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -60,14 +60,6 @@ fi
 [ -d "$SOURCE" ] || die "$SOURCE is not a folder"
 [ -n "${HOME:-}" ] || die "HOME is not set, so there is nowhere to install to"
 [ "$(uname -s)" = "Darwin" ] || die "these are macOS plug-ins"
-
-# The AU check at the end waits on a ceiling, and that ceiling is one file — read
-# here and by tools/build-dmg.sh, so the image carries it at the root beside this
-# script. Ask for it here, before anything is said or copied: an install that
-# stopped after replacing the plug-ins would be a failure a person has to undo.
-[ -f "$HERE/auval-ceiling.sh" ] \
-    || die "auval-ceiling.sh is missing beside $SELF: the image carries it, and the check needs its ceiling"
-. "$HERE/auval-ceiling.sh"
 
 # A Mac on 10.11 through 11 cannot load the bundles in Plug-Ins: their floor is
 # 12.0, and the image carries the Intel pair beside them for those systems. Only
@@ -132,10 +124,10 @@ else
     killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
 
     # This check reports and never fails the install, because the copy above is
-    # compared byte for byte and its signature verified: a scan that refuses, or
-    # never answers, says nothing about what was installed. A packaging run is the
-    # caller with a deadline and its own step, which is fatal — so it asks this one
-    # to stand down rather than paying for a second scan and logging two verdicts.
+    # compared byte for byte and its signature verified: a scan that refuses says
+    # nothing about what was installed. A packaging run has its own step, fatal and
+    # bounded, so it asks this one to stand down rather than paying for a second
+    # scan and logging two verdicts.
     if [ "${VOXATL_SKIP_AUVAL:-0}" = "1" ]; then
         say ""
         say "  auval left to the packaging run's own step"
@@ -144,22 +136,18 @@ else
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
         auval_rc=0
-        auval_within_ceiling "$auval_log" -v aufx Vx01 VxAt || auval_rc=$?
+        # Plain, and it can take minutes on a cold Audio Unit list: this is the
+        # install a person started, and waiting is the one thing the image cannot
+        # do for them without shipping a second file to bound it. The run's own
+        # check is the bounded one, and it skips this scan.
+        auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 || auval_rc=$?
         if [ "$auval_rc" -eq 0 ]; then
             say "  auval: AU VALIDATION SUCCEEDED"
-            rm -f "$auval_log"
-        elif [ "$auval_rc" -eq 2 ]; then
-            # Named, because "auval hung" is not a diagnosis, and a first scan
-            # after a registrar restart is why this one is slow.
-            say "  auval: gave up after ${AUVAL_CEILING}s, still running: auval -v aufx Vx01 VxAt"
-            say "  it rescans every Audio Unit on this Mac, and the registrar was"
-            say "  restarted above, so a first scan after a replace can be minutes."
-            say "  The copy above is compared and verified, so this is not a verdict on it."
             rm -f "$auval_log"
         else
             # The whole report is ~1200 lines, and this window is one a person may
             # close on their way past it: the last lines are the report, so they
-            # are printed and the file is dropped, as in the other two branches.
+            # are printed and the file is dropped.
             say "  auval: failed — last lines:"
             tail -15 "$auval_log" | sed 's/^/    /'
             rm -f "$auval_log"

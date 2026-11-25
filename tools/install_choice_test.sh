@@ -57,7 +57,6 @@ chmod +x "$stubs/sw_vers" "$stubs/codesign"
 image="$work/image"
 mkdir -p "$image"
 cp "$root/tools/install-plugins.sh" "$image/Install Plug-Ins.command"
-cp "$root/tools/auval-ceiling.sh" "$image/auval-ceiling.sh"
 chmod +x "$image/Install Plug-Ins.command"
 
 stage() { # stage <folder> <marker>: the two bundles, each carrying the marker

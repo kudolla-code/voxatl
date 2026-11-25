@@ -26,14 +26,15 @@ into `~/Library/Audio/Plug-Ins/Components` and `…/VST3`, compares each copy wi
 the image, clears the download flag, refreshes the AudioUnit list and runs
 `auval` — the same script `tools/build-dmg.sh` runs on every build, so the route a
 user takes is exercised there too, into a throwaway HOME unless `--install-here`
-is passed. Beside that script the image carries `auval-ceiling.sh`, the bound its
-`auval` runs under — two minutes — so a first scan after the registrar restart
-reports what it waited on instead of holding a Finder window; the installer reads
-it at start-up and stops if it is not there, and the packaging run's own check is
-bounded by the same file. `READ ME FIRST.txt` keeps the two manual copies as the
-alternative, plus the Gatekeeper steps and the `auval -v aufx Vx01 VxAt` check.
-The plug-ins are never installed by the app itself — that stays a plain launcher,
-and the copy is the user's.
+is passed. That installer is the whole image: its `auval` is plain and unbounded,
+because the first scan after the registrar restart can take minutes and the only
+way to bound it there would be a second file at the volume's root — a contract on
+everyone who opens the image for a wait only the person installing is watching.
+The bound belongs to the packaging run, whose own step is fatal and has one.
+`READ ME FIRST.txt` keeps the two manual copies as the alternative, plus the
+Gatekeeper steps and the `auval -v aufx Vx01 VxAt` check. The plug-ins are never
+installed by the app itself — that stays a plain launcher, and the copy is the
+user's.
 
 `tools/build-dmg.sh` ends by running that same script, but into a scratch `HOME`
 inside its own work directory: both bundles into `…/Library/Audio/Plug-Ins`, and

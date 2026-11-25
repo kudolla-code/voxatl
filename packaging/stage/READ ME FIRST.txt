@@ -58,12 +58,6 @@ saved by either works in the other.
    If macOS will not open the script — it is not notarised either — right-click
    → Open → Open. Nothing it does needs an administrator password.
 
-   The script reads a second file that sits beside it, "auval-ceiling.sh": how
-   many seconds the auval check may take before the installer stops waiting and
-   says what it was waiting on. Leave the two together — moved away from that
-   file, the installer refuses to start rather than run an unbounded check — and
-   the file does nothing on its own.
-
    The same two copies by hand, if you would rather:
 
        VoxAtl.component  →  ~/Library/Audio/Plug-Ins/Components/

@@ -45,9 +45,9 @@
 # no developer tools cannot be asked, and says so as a skip instead of answering.
 # Every expectation is read from the record — nothing here names an architecture,
 # a macOS version or a project version — and the record's own hashes are among
-# them: the two files the packaging run puts in the volume's root are held to the
-# fingerprints the record gives tools/install-plugins.sh and tools/auval-ceiling.sh,
-# and the stage and the other tools are held to this checkout when it is here.
+# them: the file the packaging run puts in the volume's root is held to the
+# fingerprint the record gives tools/install-plugins.sh, and the stage and the other
+# tools are held to this checkout when it is here.
 # Nothing is written to the image or to this Mac's plug-in folders.
 #
 # Usage: bash tools/verify-image.sh <image.dmg>   (exit 0 = every check passed)
@@ -268,13 +268,6 @@ fi
 
 present "$record" "CHECKS.txt"
 present "$vol/Install Plug-Ins.command" "Install Plug-Ins.command"
-# The ceiling that installer reads is the other file the packaging run puts in the
-# root, and the installer is what a person is asked to double-click: without it the
-# installer stops on its own first line rather than waiting a little too long, so
-# the image has to carry it, and the root list is where that is said — once,
-# whatever the record names, so an image and a record from before the file existed
-# do not each get a line about the same absence.
-present "$vol/auval-ceiling.sh" "auval-ceiling.sh"
 # The app is one path, and everything behind it reads it: a signature, a team and
 # a header check for an app that is not there would each fail on the same absence,
 # and so would the BUILD-RECORD.txt it carries. One line and a stop, as the
@@ -585,19 +578,17 @@ fi
 
 # ---- the hashes of what made the image -------------------------------------
 # The record names the stage it was built from and every tool it ran, by content
-# hash. A hash nobody reads back is decoration, so two of those are read here: the
-# files the packaging run copies into the volume's root — tools/install-plugins.sh
-# as "Install Plug-Ins.command", and tools/auval-ceiling.sh, the ceiling that
-# installer reads — are held to their fingerprints from the image alone, and each
-# is a presence line in the root list above, so their bytes and their being there
-# are each answered once; the stage
-# and the rest of the tools are held to this checkout, when the checkout is here.
+# hash. A hash nobody reads back is decoration, so the one fingerprint that has to
+# come from the image is read here: tools/install-plugins.sh, which the packaging
+# run copies into the volume's root as "Install Plug-Ins.command", and which the
+# root list above has already said is there. The stage and the other tools — the
+# ceiling the run's own step reads among them — are held to this checkout, when it
+# is here.
 
 tools_seen=0
 tree_ok=0
 tree_missing=0
 installer_checked=0
-ceiling_checked=0
 
 stage_line="$(sed -n 's/^stage  *//p' "$record" 2>/dev/null | head -1 || true)"
 stage_want=""
@@ -631,25 +622,20 @@ while IFS=' ' read -r tool want; do
     [ -n "$tool" ] || continue
     tools_seen=$((tools_seen + 1))
     case "$tool" in
-        tools/install-plugins.sh|tools/auval-ceiling.sh)
-            # The two files the packaging run puts in the volume's root, under the
-            # names it gives them there. Presence is the root list's answer for both
-            # alike, so this says what a file's bytes are and leaves an absent one
-            # to that line: one absence, one failure.
-            if [ "$tool" = "tools/install-plugins.sh" ]; then
-                in_image="$vol/Install Plug-Ins.command"
-                installer_checked=1
-            else
-                in_image="$vol/auval-ceiling.sh"
-                ceiling_checked=1
-            fi
-            in_name="${in_image#"$vol"/}"
+        tools/install-plugins.sh)
+            # The one file the packaging run puts in the volume's root, under the
+            # name it gives it there. Presence is the root list's answer, so this
+            # says what its bytes are and leaves an absent one to that line: one
+            # absence, one failure. Every other tool the record names is a file of
+            # this checkout.
+            in_image="$vol/Install Plug-Ins.command"
+            installer_checked=1
             if [ -f "$in_image" ]; then
                 got="$(shasum -a 256 "$in_image" | cut -c1-12)"
                 if [ "$got" = "$want" ]; then
-                    ok "the image's $in_name is $tool@$want"
+                    ok "the image's Install Plug-Ins.command is $tool@$want"
                 else
-                    fail "the image's $in_name hashes to $got; the record names $tool@$want"
+                    fail "the image's Install Plug-Ins.command hashes to $got; the record names $tool@$want"
                 fi
             fi ;;
         *)
@@ -671,9 +657,6 @@ if [ "$tools_seen" -eq 0 ]; then
 else
     if [ "$installer_checked" -eq 0 ]; then
         fail "the record names no fingerprint for tools/install-plugins.sh, so the image's Install Plug-Ins.command is unchecked"
-    fi
-    if [ "$ceiling_checked" -eq 0 ]; then
-        fail "the record names no fingerprint for tools/auval-ceiling.sh, so the image's auval-ceiling.sh is unchecked"
     fi
     if [ "$tree_ok" -gt 0 ]; then
         ok "the record's fingerprints are this checkout's for $tree_ok tools"

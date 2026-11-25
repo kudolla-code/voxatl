@@ -195,7 +195,6 @@ mkdir -p "$mnt/VoxAtl.app/Contents/Resources/app" "$mnt/Plug-Ins"
 # reads are the ones a real image carries; the cases that break them edit this copy.
 cp packaging/stage/VoxAtl.app/Contents/Info.plist "$mnt/VoxAtl.app/Contents/Info.plist"
 cp tools/install-plugins.sh "$mnt/Install Plug-Ins.command"
-cp tools/auval-ceiling.sh "$mnt/auval-ceiling.sh"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
 ditto "$au_src" "$mnt/Plug-Ins/VoxAtl.component"
 ditto "$vst_src" "$mnt/Plug-Ins/VoxAtl.vst3"
@@ -279,16 +278,6 @@ want_not() {
 }
 expect_rc() {
     [ "$rc" -eq "$1" ] || { printf 'FAIL  %s: exit %d, expected %d\n' "$name" "$rc" "$1"; problems=$((problems + 1)); }
-}
-expect_one_failure() {
-    # Exactly one, so a branch that fires twice, or whose case drags a neighbour
-    # in, is visible: the cases below remove one thing each, and the verifier
-    # should say one thing about it.
-    local count
-    count="$(grep -c '^FAIL  ' "$log" || true)"
-    [ "$count" -eq 1 ] \
-        || { printf 'FAIL  %s: expected 1 failure, got %s: %s\n' "$name" "$count" \
-               "$(grep '^FAIL  ' "$log" | paste -sd'; ' -)"; problems=$((problems + 1)); }
 }
 expect_zero_failures() {
     # The summary names the image it read, so a passing case has to carry this
@@ -541,6 +530,9 @@ record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
 cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 mkdir -p "$case_dir/tree/tools"
 cp tools/verify-image.sh "$case_dir/tree/tools/"
+# a real checkout holds the other tool the record names; leaving it out would
+# make this case about that absence instead of the stage hash it is here for
+cp tools/auval-ceiling.sh "$case_dir/tree/tools/"
 script="$case_dir/tree/tools/verify-image.sh"
 finish
 expect_rc 1
@@ -808,20 +800,7 @@ finish
 expect_rc 1
 want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plist is a plist in the image that this script does not read, so nothing holds its version and floor to the record"
 
-# 31. a ceiling file changed after the record was written: the second file the
-#     image's installer reads is held to its fingerprint too, so a swap that would
-#     change how long the image's own installer waits does not pass unread
-begin tampered-ceiling
-volume
-printf '#!/bin/bash\nAUVAL_CEILING=1\n' > "$vol/auval-ceiling.sh"
-tampered_ceiling_hash="$(shasum -a 256 "$vol/auval-ceiling.sh" | cut -c1-12)"
-record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
-cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-finish
-expect_rc 1
-want "FAIL  the image's auval-ceiling.sh hashes to $tampered_ceiling_hash; the record names tools/auval-ceiling.sh@$ceiling_hash"
-
-# 32. the packaging run asks the image's installer to leave auval to its own
+# 31. the packaging run asks the image's installer to leave auval to its own
 #     step. The installer's check reports and the run's is fatal, so both running
 #     means two scans of a cold list and two verdicts in one log; the call is what
 #     stops that, and only a real run can reach it.
@@ -838,7 +817,7 @@ for skip_call in 'VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins' \
     fi
 done
 
-# 33. every launch in the run waits under a ceiling. The auval and host_test calls
+# 32. every launch in the run waits under a ceiling. The auval and host_test calls
 #     sit inside a build this test cannot run, and each is a place a cold list or a
 #     wedged load can spend the job's whole timeout — so the shapes that were
 #     unbounded are what this looks for, and a launch that goes back to standing
@@ -878,36 +857,6 @@ else
     printf 'FAIL  %s: the Intel-execution probe is not bounded\n' "$name"
     problems=$((problems + 1))
 fi
-
-# 34. an image with no ceiling file. The root list names it whatever the record
-#     says, because without it the installer a person double-clicks stops on its
-#     first line: a missing file is one line here, not a silent pass and not a
-#     second complaint from the fingerprint loop, which only compares files it has.
-begin missing-ceiling-file
-volume
-rm -f "$vol/auval-ceiling.sh"
-record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
-cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-finish
-expect_rc 1
-want "FAIL  auval-ceiling.sh is missing or unreadable"
-expect_one_failure
-
-# 35. the record names no fingerprint for a ceiling file the image does carry: a
-#     hash nobody reads back is decoration, and so is a file nobody holds to one,
-#     so the missing line is its own failure — while the installer's line beside it
-#     still counts, which is what keeps this from being a record with no tools in it.
-begin unnamed-ceiling
-volume
-record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
-grep -v '^  tools/auval-ceiling\.sh ' "$vol/CHECKS.txt" > "$vol/CHECKS.txt.without"
-mv "$vol/CHECKS.txt.without" "$vol/CHECKS.txt"
-cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
-finish
-expect_rc 1
-want "FAIL  the record names no fingerprint for tools/auval-ceiling.sh, so the image's auval-ceiling.sh is unchecked"
-want_not "the record names no fingerprint for tools/install-plugins.sh"
-expect_one_failure
 
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"

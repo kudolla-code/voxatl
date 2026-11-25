@@ -828,14 +828,14 @@ rebuilds it as the guard's dependency.
 
 The macOS disk image (`dist/VoxAtl.dmg`, built from the repo root) carries both
 bundles in `Plug-Ins/`, next to the browser panel, with copy instructions in its
-`READ ME FIRST.txt`. Its root holds `Install Plug-Ins.command` and, beside it,
-`auval-ceiling.sh` — the ceiling that installer's `auval` check runs under, since
-a first scan after the registrar restart can take minutes. The installer reads it
-before it installs anything and stops if it is missing, so the two files travel
-together; the packaging run's own check is bounded by the same file, which is why
-it is copied into the volume's root rather than kept in `tools/`. The image is
-only ever rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be
-copied there first — the root README has the exact sequence.
+`READ ME FIRST.txt`, and one script at its root. `Install Plug-Ins.command` runs a
+plain, unbounded `auval`: the first scan after the registrar restart can take
+minutes, and bounding it there would mean a second file at the volume's root — a
+contract on everyone who opens the image for a wait only the person installing is
+watching. The ceiling is the packaging run's (`tools/auval-ceiling.sh`), and a run
+skips the installer's scan rather than paying for it twice. The image is only ever
+rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be copied there
+first — the root README has the exact sequence.
 
 The counts under *What was verified, and what could not be* are checked too,
 against the logs the packaging run writes rather than against anyone's memory:
@@ -1324,16 +1324,16 @@ anchored to their logs by `Tools/readme_counts.py`.
   the signature a stub, so nothing about the machine running it decides the
   answer.
 - `tools/install_auval_test.sh`: the auval branch of the installer — the only
-  script a user runs. Three answers, three reports, and no report is left
-  behind: it validates; it refuses, and the last lines are printed under a line
-  naming the failure; and the first scan after the registrar restart is still
-  running at a one-second ceiling, where the installer gives up, names the
-  command it waited on and says the restart is why it is slow. The ~1200-line
-  report behind each of those is a thing to read, not to keep, so it is printed
-  in its last lines and dropped — the window it appears in is often closed on the
-  way past. Every answer leaves the install itself at exit 0 — the copy and
-  the signature are what a refusal or a ceiling says nothing about — and a
-  throwaway-HOME install asks for none of it: no registrar restart, no auval.
+  script a user runs, and the whole of what the image carries. Two answers, two
+  reports, and no report is left behind: it validates; it refuses, and the last
+  lines are printed under a line naming the failure. The ~1200-line report behind
+  each is a thing to read, not to keep, so it is printed in its last lines and
+  dropped — the window it appears in is often closed on the way past. The wait
+  itself is plain and unbounded, so nothing here measures one: a bound in a
+  shipped script means a second file in the image, which is what this revert
+  removed. Every answer leaves the install itself at exit 0 — the copy and the
+  signature are what a refusal says nothing about — and a throwaway-HOME install
+  asks for none of it: no registrar restart, no auval.
   A packaging run asks for none of the scan either: `VOXATL_SKIP_AUVAL=1` still
   restarts the registrar — the run's own step needs the new list — and leaves the
   scan to that step. That is the split, and it is a rule rather than a
@@ -1345,7 +1345,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
   the run ends with — because reaching that branch inside `tools/build-dmg.sh`
   means CMake, JUCE and a bundle first; the ceiling it waits on is
-  `tools/auval-ceiling.sh`, the file the image's installer reads too. A stub
+  `tools/auval-ceiling.sh`, which the image does not carry — the installer it
+  ships runs plain `auval` and reports it. A stub
   `auval` on `PATH` and a one-second `VOXATL_AUVAL_CEILING` give the three
   answers: it validates, it refuses and prints its last lines, and the first
   scan after the registrar restart is still running at the ceiling — which has to
@@ -1771,9 +1772,8 @@ The headless proof, and why this Mac cannot show it:
     plist the verifier does not read, an AAX planted at the volume root, beside
     the AU and nested inside the app, an app plist naming another version, one
     claiming a floor the tree does not build, a record stating no version at all,
-    an installer — and an `auval-ceiling.sh` — whose bytes are not the ones the
-    record fingerprints, an image carrying no `auval-ceiling.sh`, a record naming
-    no fingerprint for the one it does carry, a `packaging/stage` that moved
+    an installer whose bytes are not the ones the record fingerprints, a
+    `packaging/stage` that moved
     since the record was written, a machine with no checkout, where the stage hash
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
