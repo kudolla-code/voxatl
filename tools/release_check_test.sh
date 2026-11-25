@@ -319,6 +319,14 @@ run_step() { # run_step <label> <exit it must take> <words its output must carry
 
 run_step "two records from one commit" 0 "same source  $commit"
 
+# The automatic half's ordinary pair: both artefacts are ad-hoc on a tag with no
+# certificate and no PACE credentials, and the comparison is a source check there
+# — so the guard's record carrying --allow-adhoc must still compare. The refusal
+# for that record is in the dispatch-only step, not in this one.
+printf 'commit          %s\nchecks          117, no failures, --allow-adhoc\n' "$commit" \
+    > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
+run_step "an ad-hoc pair the automatic half compares" 0 "same source  $commit"
+
 # The seam itself: each record is well formed, and they describe two builds.
 printf 'commit          91a0bb3c55de\nchecks          117, no failures\n' \
     > "$tree/aax/VoxAtl.aaxplugin.validated.txt"
@@ -423,6 +431,61 @@ if [ "$rc" -ne 0 ] && grep -qF 'not an identity this check knows' "$ship_tree/ou
     ok "an identity the check does not know is refused by name"
 else
     fail "an unknown signature line is refused (exit $rc: $(tail -1 "$ship_tree/out"))"
+fi
+
+# ---- the bundle's record, on a dispatch -------------------------------------
+# The guard's record is written for the ad-hoc bundle the build leaves, and says
+# so on its checks line; only the signer's record names a bundle Pro Tools loads.
+# A dispatch therefore refuses a pair leaning on the guard's record alone, while
+# the automatic half keeps pairing whichever record the run uploaded — a tag's
+# AAX run is ad-hoc unless PACE's credentials are there.
+bundle_step="$(step_body '--allow-adhoc')"
+if [ -n "$bundle_step" ]; then
+    ok "a step holds the bundle's record to one a release can ship"
+else
+    fail "release-check.yml has no step refusing the guard's record for an ad-hoc bundle: a release could pair a bundle Pro Tools will not load"
+fi
+bundle_condition="$(step_if '--allow-adhoc')"
+if [ "$bundle_condition" = "github.event_name == 'workflow_dispatch'" ]; then
+    ok "and only a dispatch runs that one too"
+else
+    fail "the bundle-record refusal is not dispatch-only (if: '${bundle_condition:-none}')"
+fi
+
+aax_tree="$work/aax-record"
+mkdir -p "$aax_tree/aax"
+printf '%s\n' "$bundle_step" > "$aax_tree/step.sh"
+guard="$aax_tree/aax/VoxAtl.aaxplugin.validated.txt"
+signed="$aax_tree/aax/VoxAtl.aaxplugin.signed.txt"
+run_bundle() { # run_bundle <the guard's checks line> <a signed record: 1 or 0>
+    printf 'sha256          21b8\ncommit          %s\nchecks          %s\n' \
+        "$commit" "$1" > "$guard"
+    rm -f "$signed"
+    [ "$2" = 0 ] \
+        || printf 'sha256          33c4\nsignature       Developer ID Application: PACE (ABCDE12345)\n' > "$signed"
+    rc=0
+    ( cd "$aax_tree" && bash "$aax_tree/step.sh" ) > "$aax_tree/out" 2>&1 || rc=$?
+}
+
+run_bundle "117, no failures, --allow-adhoc" 0
+if [ "$rc" -ne 0 ] && grep -qF 'sign-aax.sh' "$aax_tree/out"; then
+    ok "the guard's record for an ad-hoc bundle is refused, naming the signer"
+else
+    fail "the guard's record for an ad-hoc bundle is refused (exit $rc: $(tail -1 "$aax_tree/out"))"
+fi
+
+run_bundle "117, no failures, --allow-adhoc" 1
+if [ "$rc" -eq 0 ] && grep -qF 'the run signed the bundle' "$aax_tree/out"; then
+    ok "a run that signed came with the record a release reads, and is not refused"
+else
+    fail "a signed run's pair is refused (exit $rc: $(tail -1 "$aax_tree/out"))"
+fi
+
+run_bundle "117, no failures" 0
+if [ "$rc" -eq 0 ]; then
+    ok "a guard record from a bundle read without --allow-adhoc passes"
+else
+    fail "a guard record without --allow-adhoc is refused (exit $rc: $(tail -1 "$aax_tree/out"))"
 fi
 
 summary

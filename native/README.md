@@ -892,7 +892,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   Developer ID — none of which a runner has. That step has never run, so no
   bundle here has been signed the way Pro Tools reads one, and the release
   check's signed branch is proven on records written by hand rather than by a
-  signature.
+  signature, and a dispatch now refuses the guard's record on its own, so no
+  pair this job can make today would pass it.
 - **The image never carries the AAX.** Pro Tools loads only PACE-signed copies,
   so the format stays out of `dist/VoxAtl.dmg`: an `.aaxplugin` in the payload
   is a refusal in `tools/verify-image.sh`, not a second format shipped.
@@ -1627,9 +1628,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   both is therefore paired without anyone dispatching anything, and the mismatch
   is a red run rather than a step somebody has to recall. A dispatch also
   refuses an image whose record's signature line is ad-hoc, since that image
-  runs only on the Mac that built it; the automatic half does not, because a
-  source check must pair whatever the tag's two runs built. Finding the runs
-  from the commit is the point: two ids
+  runs only on the Mac that built it, and a bundle record that is the guard's
+  for an ad-hoc bundle, since only the signer's names one Pro Tools loads. The
+  automatic half does neither, because a source check must pair whatever the
+  tag's two runs built. Finding the runs from the commit is the point: two ids
   typed from memory can name runs of different commits, and nothing would say so
   until the records were compared. The comparison is still made afterwards,
   because a record says what the build saw while a run's SHA only says where it
@@ -1661,8 +1663,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   image record is held to the identity its signature line names: a Developer ID
   passes, and ad-hoc, absent and unknown lines are refused with the record and
   the reason named, by a step the suite holds to a dispatch alone, because the
-  automatic half must keep pairing. Ruby for the YAML, a stub `gh` for the
-  lookup, no run and no artifact;
+  automatic half must keep pairing. The bundle's record is held to the same
+  standard: the guard's record carrying `--allow-adhoc` is refused when no
+  signer's record came with it, a signed run's record passes, and that step is
+  held to a dispatch alone too. Ruby for the YAML, a stub `gh` for the lookup,
+  no run and no artifact;
   `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two

@@ -21,9 +21,10 @@ permissions:
 # The image's record needs no mount: the proof uploads dist/stage/CHECKS.txt
 # beside the image, and that file is the one the image carries (clean-package
 # ships no image on a green run, so a run of that job cannot feed this one). A
-# dispatch also holds that record to an identity a release can ship under, and
-# refuses one whose signature line is ad-hoc; the automatic half pairs without
-# that refusal, because it is a source check of whatever the tag built.
+# dispatch also holds both records to what a release ships: the image's signature
+# line must name a Developer ID rather than ad-hoc, and the bundle's record must
+# be the signer's, not the guard's for an ad-hoc bundle. The automatic half pairs
+# without either refusal, because it is a source check of whatever the tag built.
 # The
 # AAX run uploads its records: the guard's <bundle>.validated.txt, and
 # <bundle>.signed.txt when that run signed the bundle. The signed one is compared
@@ -165,6 +166,36 @@ jobs:
           set -euo pipefail
           gh run download "$AAX_RUN" -n aax-record -D aax
           test -f aax/VoxAtl.aaxplugin.validated.txt
+
+      # The bundle's half of the same question. The guard's record is written for
+      # whatever the build left, which is an ad-hoc bundle until tools/sign-aax.sh
+      # wraps it, and its `checks` line says so with `--allow-adhoc`. A release
+      # ships a bundle Pro Tools loads, and only the signer's record names one —
+      # the hash the guard read, the identity and the wrap configuration — so a
+      # dispatch refuses a run that uploaded the guard's record alone. The
+      # automatic half still pairs either record: a tag's AAX run is ad-hoc unless
+      # PACE's credentials are supplied, and refusing there would leave the pair
+      # uncompared, exactly as the image's refusal would.
+      - name: the bundle's record is one a release can ship
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          if [ -f aax/VoxAtl.aaxplugin.signed.txt ]; then
+            echo "the run signed the bundle: aax/VoxAtl.aaxplugin.signed.txt is its record"
+            exit 0
+          fi
+          record=aax/VoxAtl.aaxplugin.validated.txt
+          checks="$(sed -n 's/^checks  *//p' "$record" | head -1)"
+          case "$checks" in
+            *--allow-adhoc*)
+              echo "::error::$record is the guard's record for an ad-hoc bundle ('$checks'): Pro Tools will not load it, so a release pairs a bundle signed with tools/sign-aax.sh and its .signed.txt, which needs vars.PACE_SIGNING and PACE's credentials"
+              exit 1 ;;
+            "")
+              echo "::error::$record states no checks line, so nothing there says what the guard passed"
+              exit 1 ;;
+            *)
+              echo "the guard recorded a bundle it read without --allow-adhoc: $checks" ;;
+          esac
 
       # The signer's record is compared when the run uploaded one: a release ships
       # a PACE-signed bundle, and <bundle>.signed.txt is the only record that
