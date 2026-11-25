@@ -1859,7 +1859,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   digest it wrote beside the image, with the step that holds the downloaded image
   to that digest executed in a tree laid out as the download leaves it: the
   published image passes, different bytes fail before anything mounts them, and an
-  artifact without the digest is refused by name — and
+  artifact without the digest is refused by name; its place ahead of the release
+  verifier is pinned by step order, so the file that gets mounted is the one that
+  matched — and
   `aax.yml` still uploading `aax-record` with both of a bundle's records, the
   guard's and the signer's — since a rename there would leave the step reading an
   empty directory while every producer stayed green. The step that finds the runs

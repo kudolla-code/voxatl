@@ -786,6 +786,16 @@ if [ "$digest_if" = "env.IMAGE_SOURCE == 'proof'" ]; then
 else
     fail "the digest step is gated differently from the download it follows (if: '${digest_if:-none}')"
 fi
+# Before the verifier, not after it: a check that ran once the image had been
+# mounted and signed off would leave the pair and the release verdict resting on
+# bytes nothing compared to the run's own file.
+digest_at="$(step_index 'shasum -a 256 -c VoxAtl.dmg.sha256')"
+release_at="$(step_index 'verify-image.sh --release')"
+if [ -n "$digest_at" ] && [ -n "$release_at" ] && [ "$digest_at" -lt "$release_at" ]; then
+    ok "and runs before the release verifier, so the image it mounts is the one that matched"
+else
+    fail "the digest step is at ${digest_at:-none} and the release verifier at ${release_at:-none}: the verifier would mount an image nothing compared"
+fi
 dig="$work/digest"
 mkdir -p "$dig/image/dist/stage"
 printf 'not a disk image, but bytes to hash\n' > "$dig/image/dist/VoxAtl.dmg"
