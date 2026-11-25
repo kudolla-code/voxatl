@@ -118,6 +118,24 @@ expect "the AU is where a host looks for it" yes \
 expect "the registrar was restarted before auval ran, and not the other way" \
     "killall auval" "$(paste -sd' ' "$calls")"
 
+# ---- the same bundles a second time restart nothing ----------------------
+# A --install-here packaging run installs once for its checks — auval, the AU's
+# ranges, the AU half of the host test — and again at the end to leave the build
+# behind. The second copy is the same bytes, so the registrar is not restarted
+# for it: the list it would rebuild is the one the first copy already refreshed.
+dir="$work/again"
+rm -rf "$dir"
+mkdir -p "$dir/tmp"
+: > "$dir/calls"
+out=""; rc=0
+out="$(CALLS="$dir/calls" TMPDIR="$dir/tmp" HOME="$work/ok/home" \
+    PATH="$work/auval-ok:$stubs:$PATH" \
+    bash "$image/Install Plug-Ins.command" "$image/Plug-Ins" 2>&1)" || rc=$?
+expect "installing the same bundles again succeeds" 0 "$rc"
+has "and says they were already there" "$out" "already installed"
+expect "and restarts no registrar for a copy it did not make" 0 \
+    "$(grep -c '^killall$' "$dir/calls" || true)"
+
 # ---- it refuses -----------------------------------------------------------
 install bad auval-bad 0
 expect "a refusal is not a failed install" 0 "$rc"

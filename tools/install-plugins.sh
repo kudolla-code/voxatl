@@ -19,9 +19,12 @@
 #     downloaded disk image, and a host asked to load a quarantined bundle refuses
 #     it with a message about the developer, which reads as "the plug-in is
 #     broken";
-#   * AudioComponentRegistrar is restarted so the AU list a host reads is the new
-#     one, and `auval` runs when it is installed, because "does macOS see it at
-#     all" is the first question after an install. That scan is plain and
+#   * AudioComponentRegistrar is restarted when a copy changed something, so the AU
+#     list a host reads is the new one, and `auval` runs when it is installed,
+#     because "does macOS see it at all" is the first question after an install.
+#     A second install of the same bytes restarts nothing: a packaging run with
+#     --install-here installs once for its checks and once to leave the build
+#     behind, and the second copy has no list to refresh. That scan is plain and
 #     unbounded: the image ships this script and nothing beside it, and the first
 #     scan after the restart can rebuild every Audio Unit on the Mac — a wait only
 #     the person installing is watching. It reports rather than fails — the copy
@@ -88,6 +91,7 @@ say "  $SOURCE"
 say ""
 
 installed=0
+copied=0
 for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
     name="${pair%%:*}"
     dest="${pair#*:}"
@@ -95,8 +99,17 @@ for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
     to="$dest/$name"
     [ -d "$from" ] || continue
     mkdir -p "$dest" || die "cannot create $dest"
-    rm -rf "$to" || die "cannot replace $to"
-    cp -R "$from" "$to" || die "cannot copy $name into $dest"
+    # The same bytes are left where they are: removing and re-copying them changes
+    # nothing a DAW can see, and it is the one moment a host could load a bundle
+    # that is half written. It is also what makes the restart below conditional,
+    # since a run that installs for its checks and again to leave the build behind
+    # copies the same bundles twice.
+    same=0
+    [ -d "$to" ] && diff -r "$from" "$to" >/dev/null 2>&1 && same=1
+    if [ "$same" -eq 0 ]; then
+        rm -rf "$to" || die "cannot replace $to"
+        cp -R "$from" "$to" || die "cannot copy $name into $dest"
+    fi
     # a downloaded image carries the flag; a host refuses a flagged bundle
     xattr -dr com.apple.quarantine "$to" 2>/dev/null || true
     diff -r "$from" "$to" >/dev/null || die "the installed $name is not the one in $SOURCE"
@@ -106,7 +119,12 @@ for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
     codesign --verify --deep --strict "$to" >/dev/null 2>&1 \
         || die "the installed $name does not verify, so the copy in $SOURCE is damaged — get the image again"
     installed=$((installed + 1))
-    say "  installed $to"
+    if [ "$same" -eq 1 ]; then
+        say "  already installed $to"
+    else
+        copied=$((copied + 1))
+        say "  installed $to"
+    fi
 done
 
 [ "$installed" -gt 0 ] || die "$SOURCE holds neither $AU_NAME nor $VST_NAME"
@@ -122,8 +140,13 @@ if [ "${VOXATL_INSTALL_SANDBOX:-0}" = "1" ]; then
     say "  installing into a throwaway HOME: this Mac's Audio Unit list and auval are left alone"
 else
     # The AU list is a cache: a host that was open before the copy keeps the old
-    # one until this restarts. Failure here is normal with no host running.
-    killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+    # one until this restarts. Failure here is normal with no host running. Only a
+    # copy can make the list stale — the Intel pair a run installs and the bundles
+    # this run's own auval step then waits on are all copies — so an install of the
+    # same bytes leaves the list, and the scan after it, as it found them.
+    if [ "$copied" -gt 0 ]; then
+        killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+    fi
 
     # This check reports and never fails the install: the copy above is compared
     # byte for byte and its signature verified, so a scan that refuses says nothing
