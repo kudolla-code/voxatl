@@ -948,6 +948,17 @@ skip. Everything a certificate or Apple's tooling is asked to do is either
 reported and waited out, or not bounded at all: notarisation in particular has
 no ceiling here, because Apple's queue is not this run's to shorten.
 
+Whichever branch ends a launch, the process group it led is swept. A `host_test`
+that exited while a helper it started still ran would otherwise leave that helper
+holding the bundle, the plug-in folder or the log, and the poll would report a
+finished step over it — the same leak the ceiling stops, one second earlier. A
+survivor found after a normal exit is named on stderr and stopped, but the
+exit status is not changed: a non-zero answer already means the ceiling, and a
+leak reported as a timeout would name the wrong failure. A child that called
+`setsid` has left the group and cannot be reached. `packaging_gates_test.sh`'s
+`leaves-a-child-behind` is the case, with a command that leaves nothing as its
+control.
+
 The counts under *What was verified, and what could not be* are checked too,
 against the logs the packaging run writes rather than against anyone's memory:
 `Tools/readme_counts.py`

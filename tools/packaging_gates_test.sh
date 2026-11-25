@@ -1111,6 +1111,86 @@ else
     problems=$((problems + 1))
 fi
 
+# 32b. a command that finishes while something it started is still running. The
+#      ceiling is never reached, so the poll answers 0 — and before this case that
+#      pass stood over a grandchild still holding whatever the step had touched.
+#      The group is swept on a normal exit too; the survivor is named on stderr and
+#      the exit status does not change, because callers read a non-zero answer as
+#      the ceiling and a timeout would name the wrong failure. The control at the
+#      end is what keeps the notice meaningful: a command that leaves nothing says
+#      nothing, or every run would print it.
+name=leaves-a-child-behind
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+leave_tree="$work/leave-group"
+mkdir -p "$leave_tree"
+cat > "$leave_tree/exit.sh" <<'STUB'
+#!/bin/sh
+sleep 30 &
+printf '%s\n' "$!" > "$GRANDCHILD_PID"
+exit 0
+STUB
+chmod +x "$leave_tree/exit.sh"
+cat > "$leave_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+run_within_ceiling 10 "$tree/log" "$tree/exit.sh"
+printf 'ceiling %s\n' "$?"
+RUN
+leave_status=0
+( cd "$leave_tree" && GRANDCHILD_PID="$leave_tree/grandchild.pid" \
+    bash "$leave_tree/run.sh" "$root" "$leave_tree" ) > "$leave_tree/out" 2>&1 \
+    || leave_status=$?
+if [ "$leave_status" -eq 0 ] && grep -qx 'ceiling 0' "$leave_tree/out"; then
+    printf '  ok    a command that exits on its own is a pass, not a ceiling stop\n'
+else
+    printf 'FAIL  %s: the poll answered %d (%s)\n' "$name" "$leave_status" \
+        "$(tr '\n' '|' < "$leave_tree/out")"
+    problems=$((problems + 1))
+fi
+pid="$(cat "$leave_tree/grandchild.pid" 2>/dev/null || true)"
+if [ -z "$pid" ]; then
+    printf 'FAIL  %s: the stub never wrote the grandchild pid, so the case proved nothing\n' "$name"
+    problems=$((problems + 1))
+elif gone "$pid"; then
+    printf '  ok    and the grandchild it left is stopped before the pass is reported\n'
+else
+    printf 'FAIL  %s: the grandchild outlived a command that had already exited (pid %s)\n' \
+        "$name" "$pid"
+    problems=$((problems + 1))
+fi
+if grep -q 'note: the command exited with 1 process(es) still running' "$leave_tree/out"; then
+    printf '  ok    and the survivor is named, so a leak is visible rather than swept quietly\n'
+else
+    printf 'FAIL  %s: the swept survivor is not reported (%s)\n' "$name" \
+        "$(tr '\n' '|' < "$leave_tree/out")"
+    problems=$((problems + 1))
+fi
+cat > "$leave_tree/clean.sh" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+chmod +x "$leave_tree/clean.sh"
+cat > "$leave_tree/clean-run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+run_within_ceiling 10 "$tree/clean.log" "$tree/clean.sh"
+printf 'ceiling %s\n' "$?"
+RUN
+clean_status=0
+( cd "$leave_tree" && bash "$leave_tree/clean-run.sh" "$root" "$leave_tree" ) \
+    > "$leave_tree/clean.out" 2>&1 || clean_status=$?
+if [ "$clean_status" -eq 0 ] && grep -qx 'ceiling 0' "$leave_tree/clean.out" \
+        && ! grep -q 'note:' "$leave_tree/clean.out"; then
+    printf '  ok    and a command that leaves nothing prints no notice\n'
+else
+    printf 'FAIL  %s: a clean exit reported a survivor or failed (%s)\n' "$name" \
+        "$(tr '\n' '|' < "$leave_tree/clean.out")"
+    problems=$((problems + 1))
+fi
+
 # 33. a release image that is ad-hoc. The verifier says what it sees either way;
 #     what --release adds is that seeing it is not enough — an ad-hoc image runs on
 #     the Mac that built it, and a release is a Developer ID signature with the

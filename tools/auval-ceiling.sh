@@ -24,14 +24,36 @@ case "$AUVAL_CEILING" in ''|*[!0-9]*) AUVAL_CEILING=120 ;; esac
 
 # The poll itself, which asks nothing about auval: any command, any ceiling.
 # 0 = it finished, and RUN_STATUS holds its exit status; 2 = it was still running
-# at the ceiling, so it was stopped, and RUN_STATUS is 143. A poll, because macOS
+# at the ceiling, so it was stopped, and RUN_STATUS is 143. Either way the group
+# the command led is swept, so a finish does not leave a survivor behind and a
+# pass cannot be reported over one; a survivor found after a normal exit is
+# named on stderr rather than turned into a failure. A poll, because macOS
 # has no `timeout`: `kill -0` sees a child until bash reaps it, so a run that
 # finishes ends the loop within a second of doing so. auval was its first user —
 # tools/build-dmg.sh also puts its host_test launches through it, which is why it
 # is a command runner rather than a validator.
+# group_survivors <pgid>: the pids still in that group, one per line. The leader
+# is reaped before either branch asks, so `kill -0` on it says nothing about what
+# it left behind; only the members can.
+group_survivors() {
+    # -A is not optional: BSD ps lists only the caller's terminal without it, and
+    # a command this poll started has no terminal at all.
+    ps -A -o pid=,pgid= 2>/dev/null | awk -v group="$1" '$2 == group { print $1 }' || true
+}
+
+# stop_group <pgid>: -TERM the group, or the pid where the shell gave the command
+# no group of its own, and print how many processes were still there. Both
+# branches use it: the ceiling to give up, a normal exit to leave nothing behind.
+stop_group() {
+    local found
+    found="$(group_survivors "$1" | grep -c . || true)"
+    kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null
+    printf '%s\n' "$found"
+}
+
 RUN_STATUS=0
 run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
-    local ceiling="$1" log="$2" waited=0 pid monitor=0
+    local ceiling="$1" log="$2" waited=0 pid monitor=0 survivors
     shift 2
     RUN_STATUS=0
     # The command is given a process group of its own, so the ceiling stops what
@@ -58,13 +80,27 @@ run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
         # spawned, so -TERM reaches both. A group that was never created — a
         # shell without job control, a command that left it — falls back to the
         # pid, which is what this always did.
-        kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+        stop_group "$pid" >/dev/null
         wait "$pid" 2>/dev/null
         RUN_STATUS=143
         return 2
     fi
     wait "$pid" 2>/dev/null
     RUN_STATUS=$?
+    # The command answered, so its status is the answer — but anything it left
+    # running is stopped here rather than at the end of the job: a pass reported
+    # over a process still holding the bundle, the plug-in folder or the log is
+    # the leak the ceiling branch exists to stop, one second earlier. It does not
+    # change the status, because callers read a non-zero answer as "stopped at the
+    # ceiling" and a timeout would name the wrong failure. The leak is reported
+    # instead, and a command that leaves nothing says nothing. A child that called
+    # setsid left this group and cannot be reached from here.
+    survivors="$(stop_group "$pid")"
+    case "$survivors" in
+        0|'') ;;
+        *) printf 'note: the command exited with %s process(es) still running; they were stopped\n' \
+               "$survivors" >&2 ;;
+    esac
     return 0
 }
 
