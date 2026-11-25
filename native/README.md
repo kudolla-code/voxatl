@@ -1329,9 +1329,12 @@ anchored to their logs by `Tools/readme_counts.py`.
 - `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step and
   named in one of these bullets. A suite nothing runs is a file, not a gate —
   `tools/legacy_swap_test.sh` sat in the tree unwired until this test existed —
-  and a suite nothing names is one the next person never finds. The step is read
-  out of each job's `run:` text, so a `pull_request.paths` entry or a comment
-  naming the file is not one. It then asks whether that job could ever fire on
+  and a suite nothing names is one the next person never finds. It also parses
+  every `tools/*.sh` with `bash -n`, because most of those are run by a Mac, a
+  runner or a person rather than by this job: a script cut short would pass every
+  gate that only reads it as text and fail on the machine that runs it. The step
+  is read out of each job's `run:` text, so a `pull_request.paths` entry or a
+  comment naming the file is not one. It then asks whether that job could ever fire on
   what the suite guards: a suite's subjects are its own file plus the files it
   names under `tools/` and `.github/` — a workflow whose step it reads, the
   Dependabot config it parses — and any other path it names that git tracks,

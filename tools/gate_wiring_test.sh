@@ -180,6 +180,41 @@ if [ -n "${GATE_WIRING_SELF_RUN:-}" ]; then
     summary
     exit 1
 fi
+
+# ---- every tool script parses ------------------------------------------------
+# A tools/*.sh cut short — by a merge, a bad edit, a write that stopped — parses
+# as far as it goes and fails only when something runs it, and most of these are
+# run by a Mac, a runner or a person rather than by this job: the suites that grep
+# them for call sites read them as text and pass whatever the syntax. bash -n
+# reads a file and executes none of it, so every one is swept here, and a scratch
+# tree holding one script cut in half proves the sweep names it — a sweep that
+# stopped calling bash -n, or one that named every file it saw, fails that case.
+unparsed() { # unparsed <dir>: the .sh files there bash -n refuses, comma-joined
+    local file out=""
+    for file in "$1"/*.sh; do
+        [ -f "$file" ] || continue
+        bash -n "$file" 2>/dev/null || out="${out}${out:+, }$(basename "$file")"
+    done
+    printf '%s\n' "$out"
+}
+scripts=$(set -- "$root"/tools/*.sh; printf '%s\n' "$#")
+bad="$(unparsed "$root/tools")"
+if [ -z "$bad" ]; then
+    ok "all $scripts tools/*.sh scripts parse"
+else
+    fail "$bad does not parse: a script cut short would pass every gate that only reads it as text"
+fi
+parsed_tree="$tmp/parse-tree"
+mkdir -p "$parsed_tree"
+cp "$root/tools/keep-logs.sh" "$parsed_tree/whole.sh"
+printf '#!/usr/bin/env bash\nif [ -n "x" ]; then\n' > "$parsed_tree/truncated.sh"
+planted="$(unparsed "$parsed_tree")"
+if [ "$planted" = truncated.sh ]; then
+    ok "and a script cut short is named by it, beside one that parses"
+else
+    fail "the sweep does not name the one truncated script it was given (it said '${planted:-nothing}' of whole.sh and truncated.sh)"
+fi
+
 trigger_of() { head -n 1 "$prs/$(basename "$1")"; }
 paths_of() { tail -n +2 "$prs/$(basename "$1")"; }
 
