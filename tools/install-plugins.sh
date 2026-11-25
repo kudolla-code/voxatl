@@ -30,7 +30,12 @@
 #     the person installing is watching. It reports rather than fails — the copy
 #     and the signature are what was installed — so a packaging run, whose own step
 #     is the fatal one and is bounded, sets VOXATL_SKIP_AUVAL=1 and validates once
-#     instead of twice.
+#     instead of twice;
+#   * a marker beside the two folders, at
+#     ~/Library/Audio/Plug-Ins/.voxatl-legacy-swap, is read and removed. It is what
+#     a packaging run leaves when a SIGKILL or a runner that ends with the job stops
+#     it mid-swap, with no trap to put the shipped pair back: this install is that
+#     way back, and it clears the record it answered.
 #
 # Nothing here needs an administrator password: both destinations are under the
 # user's own ~/Library, and the system-wide /Library folders are deliberately not
@@ -128,6 +133,27 @@ for pair in "$AU_NAME:$AU_DEST" "$VST_NAME:$VST_DEST"; do
 done
 
 [ "$installed" -gt 0 ] || die "$SOURCE holds neither $AU_NAME nor $VST_NAME"
+
+# A packaging run killed outright — a SIGKILL, or a runner that ended with the job
+# — runs no trap, so the Intel 10.11 pair its step installed may be what is here,
+# and this marker beside the two folders is the only record of it. This install is
+# the way back, whether it copied the shipped pair (macOS 12 or later) or the Intel
+# one (10.11–11, which is what such a Mac asked for): the folders are now what
+# someone asked for by running this, so the record has done its job. The name is
+# written out here because the image ships this file alone and cannot source
+# tools/legacy-swap.sh, which writes it.
+#
+# VOXATL_LEGACY_SWAP is set on the installs a packaging run makes inside the swap
+# itself: the record is that run's, written before its Intel pair went on and
+# removed when the shipped one is back, so answering it here would erase it in the
+# middle of the swap it describes.
+swap_marker="$HOME/Library/Audio/Plug-Ins/.voxatl-legacy-swap"
+if [ "${VOXATL_LEGACY_SWAP:-0}" != "1" ] && [ -f "$swap_marker" ]; then
+    say ""
+    say "  a packaging run was interrupted while the Intel 10.11 build was installed:"
+    say "  the bundles just installed replace it, so its record is removed."
+    rm -f "$swap_marker"
+fi
 
 # The Audio Unit list and auval below are about this Mac, not about the folder the
 # bundles went into. tools/build-dmg.sh installs into a throwaway HOME to prove

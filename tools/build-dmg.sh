@@ -895,10 +895,26 @@ step "checking the plug-ins were built from the editor sources in this tree"
             # because its copy and signature are what got installed. Asking it to
             # stand down leaves one scan of a cold list instead of two, and one
             # verdict in this log instead of two.
+            # A run killed outright — SIGKILL, or a runner that ended with the job
+            # — ran no trap, so the Intel 10.11 pair its step installed is what
+            # this Mac is holding, with nothing else recording it. The marker that
+            # step writes is that record, and this run installs the shipped pair
+            # anyway: put it back first, from the same installer and folder, with
+            # the scan left to the bounded step below as everywhere else here.
+            VOXATL_SKIP_AUVAL=1 legacy_swap_recover "$register_now" dist/plugins \
+                || die "a previous run left the Intel 10.11 build installed and the shipped bundles could not be put back"
             VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins </dev/null \
                 || die "the installer could not install the bundles in dist/plugins"
             say "the built AU and VST3 are installed for this user"
         else
+            # Nothing in this branch writes to this Mac's folders, so a marker left
+            # by a killed run is reported rather than acted on: a sandbox install
+            # that repaired the real HOME would be the surprise.
+            if [ -f "$(legacy_swap_marker_path)" ]; then
+                say "a previous --install-here run was killed while the Intel 10.11 build was installed:"
+                say "  run the image's Install Plug-Ins.command, or this build with --install-here, to put the shipped pair back"
+                say "  its record is $(legacy_swap_marker_path)"
+            fi
             HOME="$sandbox_home" VOXATL_INSTALL_SANDBOX=1 \
                 "$register_now" dist/plugins </dev/null \
                 || die "the installer could not install the bundles in dist/plugins"
@@ -1402,6 +1418,11 @@ fi
 # leave that Intel AU installed in place of the shipped one, with nothing left to
 # put it back. So the restore is armed before dist/legacy goes on and is run from
 # the exit trap at the top of this script, which INT and TERM also exit through.
+# SIGKILL and a runner that ends with the job run no trap at all, so the arm also
+# writes a marker beside the two folders, tools/legacy-swap.sh's
+# legacy_swap_marker_path; this run reads it before it installs, the shipped
+# installer reads it, and whichever comes first puts the shipped pair back and
+# clears it.
 # Whether this Mac can execute the Intel build at all, which is a question macOS
 # may answer with a Rosetta dialog and then wait on: bounded, so a run with nobody
 # at the keyboard records a skip here rather than stopping on a prompt, and the

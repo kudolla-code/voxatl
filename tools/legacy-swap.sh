@@ -20,15 +20,52 @@
 #       Run the restore from EXIT. INT and TERM are turned into an exit — 130 and
 #       143, the codes a shell reports for them — because a signal does not run an
 #       EXIT trap by itself, so a Ctrl-C would skip the restore entirely.
+#
+#   legacy_swap_recover <installer> <shipped-plugins-dir>
+#       Put back what a run that could not run a trap left. SIGKILL and a runner
+#       that ends with the job are the two ways a run stops with none of the above
+#       running, and between them sits the Intel pair, installed with nothing
+#       recording it. The marker below is that record: written by the arm, before
+#       the pair goes on, and removed once the shipped bundles are back. This reads
+#       it and does the restore a dead run owed. 0 = nothing pending, or it is
+#       back; anything else = still pending, and the marker is still there.
+#
+# The marker sits beside the two folders it describes, at
+# ~/Library/Audio/Plug-Ins/.voxatl-legacy-swap, because that is the state it is
+# about and it outlives every work directory and every machine a job runs on. Its
+# name is written out here and in tools/install-plugins.sh, which the image ships
+# alone and cannot source this file: the two have to agree, so
+# tools/legacy_swap_test.sh drives both against one sandbox HOME.
 
 legacy_swap_installer=""
 legacy_swap_back=""
+legacy_swap_marker=""
 legacy_swap_pending=0
+
+legacy_swap_marker_path() {
+    printf '%s/Library/Audio/Plug-Ins/.voxatl-legacy-swap\n' "${HOME:-}"
+}
 
 legacy_swap_arm() {
     legacy_swap_installer="$1"
     legacy_swap_back="$2"
+    # Recorded before the Intel pair goes on, because the stop this is for can
+    # come between the two and runs no trap at all. A marker a run killed before
+    # the install leaves behind is harmless — the next reader installs the shipped
+    # pair over the shipped pair — where one written afterwards records nothing.
+    legacy_swap_marker="$(legacy_swap_marker_path)"
     legacy_swap_pending=1
+    # Every install from here to the restore is the swap in progress, so the
+    # installer must not answer the marker: it is this file's record to clear, and
+    # answering it would erase the record in the middle of the swap it describes.
+    VOXATL_LEGACY_SWAP=1
+    export VOXATL_LEGACY_SWAP
+    if ! { mkdir -p "$(dirname "$legacy_swap_marker")" 2>/dev/null &&
+           printf 'voxatl legacy swap pending\ninstalled %s\npid %s\n' \
+               "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$$" > "$legacy_swap_marker" 2>/dev/null; }; then
+        printf 'warning: could not write %s, so a run killed outright would leave the Intel pair with no record of it\n' \
+               "$legacy_swap_marker" >&2
+    fi
 }
 
 legacy_swap_restore() {
@@ -49,6 +86,9 @@ legacy_swap_restore() {
         return "$status"
     fi
     legacy_swap_pending=0
+    unset VOXATL_LEGACY_SWAP
+    # The record goes with the state it recorded.
+    [ -z "$legacy_swap_marker" ] || rm -f "$legacy_swap_marker"
     return 0
 }
 
@@ -59,4 +99,28 @@ legacy_swap_traps() { # legacy_swap_traps <command after the restore>
     trap "legacy_swap_restore || true; $1" EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+}
+
+legacy_swap_recover() { # legacy_swap_recover <installer> <shipped-plugins-dir>
+    local marker status=0
+    marker="$(legacy_swap_marker_path)"
+    [ -f "$marker" ] || return 0
+    printf 'a previous run was interrupted while the Intel 10.11 build was installed (%s)\n' \
+           "$(sed -n 's/^installed //p' "$marker" | head -1)"
+    if [ ! -x "$1" ] || [ ! -d "$2" ]; then
+        printf "error: the shipped plug-ins are not at %s, so they could not be put back: run the image's Install Plug-Ins.command\n" \
+               "$2" >&2
+        return 1
+    fi
+    "$1" "$2" </dev/null >"${LEGACY_SWAP_LOG:-/tmp/voxatl-legacy-recover.log}" 2>&1 || status=$?
+    if [ "$status" -ne 0 ]; then
+        printf 'error: putting the shipped plug-ins back failed (log: %s)\n' \
+               "${LEGACY_SWAP_LOG:-/tmp/voxatl-legacy-recover.log}" >&2
+        return "$status"
+    fi
+    # The installer answers the marker too; this keeps the promise true of any
+    # installer this is handed.
+    rm -f "$marker"
+    printf 'the shipped plug-ins are back\n'
+    return 0
 }

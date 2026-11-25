@@ -12,6 +12,13 @@
 # Intel build installed, so the assertion is known to be able to fail. One more
 # run is not cancelled at all, so the step's own restore is checked too.
 #
+# One run is killed outright, with SIGKILL, which no trap sees: there the marker
+# the arm writes is the only record that the Intel pair is installed, and the two
+# readers of it are driven against that state — the image's installer, which a
+# person runs, and legacy_swap_recover, which is what the next packaging run does
+# before it installs anything. Each has to put the shipped pair back and remove
+# the marker.
+#
 # Nothing here reaches this Mac's plug-ins: HOME is inside the sandbox, and auval
 # and killall are stood in for, because the question is what the restore leaves
 # on disk rather than whether macOS can load it.
@@ -66,6 +73,14 @@ contains "the packaging arms the restore this test interrupts" \
          'legacy_swap_arm "$legacy_installer" dist/plugins' "$step"
 contains "the packaging puts the shipped bundles back through it" \
          'legacy_swap_restore \' "$step"
+# and what a run killed outright leaves behind is put back by the next one, from
+# the same installer and folder it installs with anyway
+contains "the packaging puts back what a killed run left, before it installs" \
+         'legacy_swap_recover "$register_now" dist/plugins' "$packaging"
+
+marker_of() { # marker_of <box> — the record the arm writes, where it belongs
+    printf '%s/Library/Audio/Plug-Ins/.voxatl-legacy-swap\n' "$1/home"
+}
 
 au_marker() { # au_marker <box> — what the installed Audio Unit says it is
     "$1/home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl" 2>/dev/null
@@ -184,6 +199,9 @@ drive() { # drive <box> <TERM|INT|go> <on|off> — returns the driver's exit sta
     # and a workdir the exit trap has yet to remove.
     au_marker "$box" > "$box/installed-before"
     [ -e "$box/workdir/keep" ] && : > "$box/workdir-before"
+    # The record of the swap, which has to be there before the pair is: a run
+    # killed between the two leaves it and nothing else.
+    [ -e "$(marker_of "$box")" ] && : > "$box/marker-before"
     case "$how" in
         go)  : > "$box/go" ;;
         *)   kill -"$how" "$pid" ;;
@@ -205,8 +223,11 @@ cancelled() { # cancelled <signal> <expected exit status>
     rc=$?
     expect "the Intel AU was installed before the $1" intel "$(cat "$box/installed-before")"
     expect "a run cancelled with $1 exits $2" "$2" "$rc"
+    expect "the marker was written before the Intel pair went on" yes \
+           "$([ -e "$box/marker-before" ] && echo yes || echo no)"
     expect "the shipped AU is back after $1" shipped "$(au_marker "$box")"
     expect "the shipped VST3 is back after $1" shipped "$(vst_marker "$box")"
+    absent "the marker is gone once the shipped pair is back" "$(marker_of "$box")"
     # cleanup: the exit trap removes the run's scratch directory, and the restore
     # is one install pass from the shipped folder rather than a second one.
     expect "the run had a workdir before the $1" yes "$([ -e "$box/workdir-before" ] && echo yes)"
@@ -247,6 +268,10 @@ control() {
     rc=$?
     expect "with no restore armed, TERM is the shell's own 143" 143 "$rc"
     expect "with no restore armed, the Intel AU is still installed" intel "$(au_marker "$box")"
+    # This is the state SIGKILL leaves, and the marker has to be in it: without
+    # one nothing on the Mac says which pair is installed.
+    expect "with no restore armed, the marker is still there to be read" yes \
+           "$([ -e "$(marker_of "$box")" ] && echo yes || echo no)"
 }
 
 # A restore that cannot run has not restored anything, so it must not disarm and
@@ -261,11 +286,81 @@ missing_installer() {
     expect "the Intel AU is still installed when the restore could not run" intel "$(au_marker "$box")"
 }
 
+# ---- killed outright: the marker is all there is ---------------------------
+
+killed() {
+    local box rc out
+    box="$(new_box)"
+    boxes="$boxes $box"
+    drive "$box" KILL on
+    rc=$?
+    expect "a run killed with SIGKILL runs no trap, so it exits 137" 137 "$rc"
+    expect "the Intel AU is still installed after the kill" intel "$(au_marker "$box")"
+    if [ -f "$(marker_of "$box")" ]; then
+        ok "the marker survives the kill: the only record of the Intel pair"
+    else
+        fail "the marker did not survive the kill, so nothing records the swap"
+    fi
+    contains "and it says when the swap happened" 'installed ' "$(marker_of "$box")"
+    contains "and which run it was" 'pid ' "$(marker_of "$box")"
+    # The image's installer is the way back a person has, and it is this file.
+    out="$(HOME="$box/home" PATH="$box/stubs:$PATH" \
+        "$box/installer/Install Plug-Ins.command" "$box/shipped" 2>&1)" || true
+    case "$out" in
+        *"a packaging run was interrupted while the Intel 10.11 build was installed"*)
+            ok "the installer says what interrupted run it is replacing" ;;
+        *) fail "the installer says nothing about the interrupted run ($out)" ;;
+    esac
+    expect "the shipped AU is back after the installer ran" shipped "$(au_marker "$box")"
+    expect "the shipped VST3 is back after the installer ran" shipped "$(vst_marker "$box")"
+    absent "and the marker is gone, the record answered" "$(marker_of "$box")"
+}
+
+# The next packaging run's half of the same: legacy_swap_recover, and nothing else.
+recovered() {
+    local box rc again out
+    box="$(new_box)"
+    boxes="$boxes $box"
+    drive "$box" KILL on
+    cat > "$box/recover" <<'REC'
+#!/usr/bin/env bash
+set -u
+. "$SWAP_LIB"
+legacy_swap_recover "$SWAP_INSTALLER" "$SWAP_SHIPPED"
+REC
+    chmod +x "$box/recover"
+    rc=0
+    out="$(HOME="$box/home" PATH="$box/stubs:$PATH" SWAP_LIB="$subject" \
+        SWAP_INSTALLER="$box/installer/Install Plug-Ins.command" \
+        SWAP_SHIPPED="$box/shipped" LEGACY_SWAP_LOG="$box/recover.log" \
+        bash "$box/recover" 2>&1)" || rc=$?
+    expect "the next run's recovery reports success" 0 "$rc"
+    case "$out" in
+        *"interrupted while the Intel 10.11 build was installed"*)
+            ok "and says which state it found" ;;
+        *) fail "the recovery says nothing about what it found ($out)" ;;
+    esac
+    expect "the shipped AU is back after the next run" shipped "$(au_marker "$box")"
+    expect "the shipped VST3 is back after the next run" shipped "$(vst_marker "$box")"
+    absent "and the recovery removed the marker" "$(marker_of "$box")"
+    # With nothing pending it is a no-op, not an install: a run on a clean Mac
+    # must not touch the folders.
+    again=0
+    HOME="$box/home" PATH="$box/stubs:$PATH" SWAP_LIB="$subject" \
+        SWAP_INSTALLER="$box/installer/Install Plug-Ins.command" \
+        SWAP_SHIPPED="$box/shipped" LEGACY_SWAP_LOG="$box/recover2.log" \
+        bash "$box/recover" >"$box/recover2.out" 2>&1 || again=$?
+    expect "a recovery with nothing pending succeeds" 0 "$again"
+    absent "and runs no installer for it" "$box/recover2.log"
+}
+
 cancelled TERM 143
 cancelled INT 130
 uncancelled
 control
 missing_installer
+killed
+recovered
 
 printf '\nswap  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

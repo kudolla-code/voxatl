@@ -1550,8 +1550,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   sandbox `HOME` over a marked Intel bundle, sends TERM and then INT, and
   requires the shipped AU and VST3 to be back with 143 or 130; one control run
   takes the traps away and requires the same signal to leave the Intel build
-  installed, so the assertion is known to be able to fail. `auval` and `killall`
-  are stood in for and none of it reaches this Mac's plug-ins. It needs
+  installed, so the assertion is known to be able to fail. One is killed with
+  SIGKILL, which no trap sees: the marker the arm writes beside the two folders,
+  `~/Library/Audio/Plug-Ins/.voxatl-legacy-swap`, is then the only record that
+  the Intel pair is installed, and both of its readers are driven against that
+  state — the image's installer, which a person runs, and `legacy_swap_recover`,
+  which the next packaging run calls before it installs — each putting the
+  shipped pair back and clearing the marker. `auval` and `killall` are stood in
+  for and none of it reaches this Mac's plug-ins. It needs
   `codesign` for an ad-hoc signature and about twenty seconds, and
   `clean-package.yml` runs it before the package.
 - `tools/headless_proof_test.sh`: `tools/headless_proof.sh`'s recording, diff and
