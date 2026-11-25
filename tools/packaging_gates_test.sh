@@ -846,11 +846,17 @@ done
 name=build-dmg-waits-are-bounded
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
-if grep -Fq 'legacy_auval="$(arch -x86_64 auval' tools/build-dmg.sh; then
-    printf 'FAIL  %s: the Intel auval is back in a command substitution\n' "$name"
+# The Intel auval has to be the poll's, under the auval ceiling — not merely not
+# the command substitution it used to be. Its own line is the one the poll runs, so
+# the line before the launch is where that shows; the ceiling's name in the message
+# a stall prints is a second occurrence and says nothing about the call.
+if grep -Fq 'legacy_auval="$(arch -x86_64 auval' tools/build-dmg.sh \
+    || ! grep -B1 -F 'arch -x86_64 auval -v aufx Vx01 VxAt' tools/build-dmg.sh \
+        | grep -Fq 'run_within_ceiling "$AUVAL_CEILING"'; then
+    printf "FAIL  %s: the Intel auval is not the poll's, so nothing bounds it\n" "$name"
     problems=$((problems + 1))
 else
-    printf '  ok    the Intel auval is not a bare command substitution\n'
+    printf "  ok    the Intel auval is the poll's, under the auval ceiling\n"
 fi
 if grep -Eq '^ *("\$host_test"|arch -x86_64 "\$host_test")[^|]* > ' tools/build-dmg.sh; then
     printf 'FAIL  %s: a host_test launch still redirects on its own line, so nothing bounds it\n' "$name"
