@@ -283,18 +283,48 @@ fi
 # ---- a host test that never answers --------------------------------------
 host_tree="$(make_tree hosts)"
 ok_auval "$host_tree"
-# the host_test stub above answers at once, so this case uses a hanging one
+# the host_test stub above answers at once, so this case uses a hanging one,
+# which writes its pid for the same reason the auval one does: a ceiling that
+# reported a stop while the host it opened kept running is the failure a
+# sentence alone cannot see.
+# A host opens a host, so the stub spawns something and waits for it: the pid the
+# ceiling knows is not the only process a stopped step could leave behind, and a
+# case that watched only that one would pass while the host it opened kept the
+# bundle.
 cat > "$host_tree/bin/host_test" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$$" > "$HOST_PID"
 printf 'host\n' >> "$CALLS"
-exec sleep 60
+sleep 60 &
+printf '%s\n' "$!" > "$HOST_CHILD"
+wait
 STUB
 chmod +x "$host_tree/bin/host_test"
-run_case "$host_tree" VOXATL_HOST_CEILING="$ceiling"
+run_case "$host_tree" VOXATL_HOST_CEILING="$ceiling" \
+    HOST_PID="$host_tree/host.pid" HOST_CHILD="$host_tree/host-child.pid"
 expect "a host test still running at its ceiling stops the step" 1 "$case_rc"
 has "and the error names that ceiling too" "$(cat "$host_tree/out")" \
     "the host test on the 10.11 build was still running after ${ceiling}s"
 restored_before_stop "and the plug-ins are put back before this stop as well" "$host_tree"
+for pair in "host:host.pid" "child:host-child.pid"; do
+    role="${pair%%:*}"
+    pid="$(cat "$host_tree/${pair#*:}" 2>/dev/null || true)"
+    if [ -z "$pid" ]; then
+        # A stub killed before it wrote its pid proves nothing, which is the
+        # failure the one-second ceiling produced once in three runs here.
+        fail "the host_test stub never wrote the $role pid, so the case proved nothing"
+        continue
+    fi
+    # A child is reparented when its parent dies, so it gets a moment to leave the
+    # process table rather than read as alive while it is an unclaimed zombie.
+    i=0
+    while [ "$i" -lt 30 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$pid" 2>/dev/null; then
+        fail "the $role process outlived the host ceiling (pid $pid)"
+    else
+        ok "the $role process it started is gone"
+    fi
+done
 if [ "$case_wait" -lt 45 ]; then
     ok "and the host test was stopped, not waited out (${case_wait}s for a 60s stub)"
 else

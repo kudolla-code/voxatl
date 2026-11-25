@@ -1437,7 +1437,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   read the order from what happened rather than from the text: the pair is copied
   before anything is armed, and the restore is the last thing before every stop —
   a scan or a host test still running at a three-second ceiling, an installer or
-  a scan that refuses — each after the plug-ins are back. A BUILD.txt that does
+  a scan that refuses — each after the plug-ins are back. A stop leaves nothing
+  of either: the scan's pid is checked, and the host stub spawns a process and
+  waits for it, so the child the ceiling never knew about is held to the same
+  standard as the pid it did. A BUILD.txt that does
   not say all four, one bundle of the two and a pair from other editor sources
   are the three stops before anything is copied or armed; a probe that cannot
   answer, a Mac without Rosetta and a run that cannot load an Audio Unit are the
