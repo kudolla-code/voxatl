@@ -235,6 +235,15 @@ cancelled() { # cancelled <signal> <expected exit status>
     expect "the restore ran as one install pass after $1" 2 \
            "$(grep -c '  installed ' "$box/restore.log" 2>/dev/null || echo 0)"
     contains "the restore installed from the shipped folder after $1" "$box/shipped" "$box/restore.log"
+    # The installer's scan is its own, plain and unbounded, and the run's bounded
+    # step has already asked: the restore puts the bytes back, not a second scan.
+    contains "the restore leaves the installer's scan out after $1" \
+           'auval left to the packaging run' "$box/restore.log"
+    if grep -q 'auval: AU VALIDATION SUCCEEDED\|auval: failed' "$box/restore.log"; then
+        fail "the restore's installer scanned auval again after $1"
+    else
+        ok "and nothing in the restore scanned auval after $1"
+    fi
     # The log says the installer ran over the shipped folder; this says what it
     # left behind, which is the guarantee the trap exists for.
     for bundle in Components/VoxAtl.component VST3/VoxAtl.vst3; do
@@ -258,6 +267,8 @@ uncancelled() {
     expect "a run that reaches the restore itself exits 0" 0 "$rc"
     expect "the shipped AU is back after the step's own restore" shipped "$(au_marker "$box")"
     expect "the shipped VST3 is back after the step's own restore" shipped "$(vst_marker "$box")"
+    contains "the step's own restore leaves the installer's scan out" \
+           'auval left to the packaging run' "$box/restore.log"
 }
 
 control() {

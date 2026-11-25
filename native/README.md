@@ -1611,7 +1611,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   packaging run is cancelled between installing `dist/legacy` and putting the
   shipped bundles back. It drives the real `tools/install-plugins.sh` in a
   sandbox `HOME` over a marked Intel bundle, sends TERM and then INT, and
-  requires the shipped AU and VST3 to be back with 143 or 130; one control run
+  requires the shipped AU and VST3 to be back with 143 or 130, and that the
+  restore's install carried `VOXATL_SKIP_AUVAL=1` rather than scanning auval a
+  second time after the run's bounded step has already asked; one control run
   takes the traps away and requires the same signal to leave the Intel build
   installed, so the assertion is known to be able to fail. One is killed with
   SIGKILL, which no trap sees: the marker the arm writes beside the two folders,

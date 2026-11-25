@@ -14,7 +14,10 @@
 #   legacy_swap_restore
 #       Put them back, once. Returns the installer's status and stays armed when
 #       it fails, so the exit trap tries again rather than leaving the Intel build
-#       on the Mac with nothing pending.
+#       on the Mac with nothing pending. The installer's own auval scan is stood
+#       down: this run's bounded step has already asked, and a run stopped by a
+#       signal has no step left to ask, so the restore owes the bytes and not a
+#       second scan of a cold list.
 #
 #   legacy_swap_traps <command to run after the restore>
 #       Run the restore from EXIT. INT and TERM are turned into an exit — 130 and
@@ -77,6 +80,10 @@ legacy_swap_restore() {
     if [ ! -x "$legacy_swap_installer" ]; then
         status=1
     else
+        # The installer's scan is its own, plain and unbounded, and reports rather
+        # than fails; the run's bounded step has already asked, so this puts the
+        # bytes back and leaves that scan out of it rather than scanning twice.
+        VOXATL_SKIP_AUVAL=1 \
         "$legacy_swap_installer" "$legacy_swap_back" </dev/null \
             >"${LEGACY_SWAP_LOG:-/tmp/voxatl-legacy-restore.log}" 2>&1 || status=$?
     fi
