@@ -122,6 +122,19 @@ jobs:
             gh run list --workflow "$1" --commit "$sha" --status success \
               --limit 1 --json databaseId --jq '.[0].databaseId'
           }
+          # A release ships the image a --notarise build made, and one commit can
+          # have several proof runs: an ad-hoc rebuild afterwards is newer, and
+          # taking the newest would hand the release check that one — which its
+          # record refusal then rejects, while the run that could ship sits beside
+          # it. The proof names each run after the build it made (run-name reads
+          # vars.NOTARISE_RELEASE), so a dispatch asks for the newest successful
+          # run whose title says notarised, and none is a refusal that names the
+          # variable rather than a pair with the wrong image.
+          notarised_run_of() { # the newest successful proof run that was notarised
+            gh run list --workflow headless-proof.yml --commit "$sha" --status success \
+              --limit 20 --json databaseId,displayTitle \
+              --jq '[.[] | select(.displayTitle | test("notarised"))][0].databaseId'
+          }
           unpaired() { # unpaired <workflow file> <why a dispatch refuses>
             if [ "$automatic" -eq 1 ]; then
               echo "no successful $1 run for $sha yet: nothing to pair from this one, and whichever producer finishes second compares the pair"
@@ -155,9 +168,16 @@ jobs:
             echo "IMAGE_SOURCE=given" >> "$GITHUB_ENV"
             image_run=""
           else
-            image_run="$(run_of headless-proof.yml)"
+            # The automatic half is a source check on a tag's pair, so the newest
+            # successful run of each producer is what it compares; only a
+            # dispatch is choosing the image a release would ship.
+            if [ "$automatic" -eq 1 ]; then
+              image_run="$(run_of headless-proof.yml)"
+            else
+              image_run="$(notarised_run_of)"
+            fi
             [ -n "$image_run" ] || unpaired headless-proof.yml \
-              "an image has to be built from this commit, or named by the dispatch with the image a tools/build-dmg.sh --notarise run wrote and its sha256, before it can be paired with a bundle"
+              "a release pairs the image a tools/build-dmg.sh --notarise run made, and this commit has no successful proof run built with NOTARISE_RELEASE=true — set it and run the proof, or name an image of your own with its sha256. An ad-hoc run of the same commit is not that image"
             echo "IMAGE_SOURCE=proof" >> "$GITHUB_ENV"
             echo "IMAGE_RUN=$image_run" >> "$GITHUB_ENV"
           fi

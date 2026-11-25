@@ -890,8 +890,13 @@ before anything mounts it, so a download that stopped short fails by name instea
 of reaching the release verifier as bytes nobody published. The release check is
 then a dispatch naming a `commit`, an https URL for the image, and the digest from
 `dist/VoxAtl.dmg.sha256` — or, with no image named, one that takes the newest
-headless proof's image for that commit, which is the notarised one when
-`NOTARISE_RELEASE` was set for it. That proof puts the image to
+headless proof run for that commit whose title says `notarised`. The proof names
+each run after the build it made (`run-name` reads `vars.NOTARISE_RELEASE`), so an
+ad-hoc rebuild of the same commit, which is newer by definition, cannot shadow
+the image a release would ship; a commit with no such run is a refusal naming
+`NOTARISE_RELEASE`, not a pair with whatever proof run happens to be newest. Only
+the dispatch filters that way: a tag's automatic pairing is a source check and
+still takes the newest successful run of each producer. That proof puts the image to
 `tools/verify-image.sh --release` before uploading it, so the artefact a dispatch
 is handed has already met the mode the dispatch will use. Which steps refuse, what each refusal is, and why the
 automatic half has none of them — it pairs the newest successful run of each
@@ -1867,7 +1872,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   empty directory while every producer stayed green. The step that finds the runs
   is run too, against a stub `gh`: both workflows are asked for the one commit,
   successful runs only, the ids reach the steps that download them, and a commit
-  with no AAX run is refused by the workflow's name. A named image is the other
+  with no AAX run is refused by the workflow's name. A dispatch's image run is
+  the newest proof run whose title says `notarised`: the ad-hoc id is handed back
+  as what a newer rebuild would be, and the step must take the other one, ask for
+  `displayTitle` to do it, refuse with `NOTARISE_RELEASE` named when no run says
+  so, while the automatic half still takes the newest and asks nothing about how
+  it was built. The proof's own `run-name` is read out and must still say
+  `notarised` from `vars.NOTARISE_RELEASE`, since that title is the only place a
+  run states how it was built. A named image is the other
   way in: the lookup asks for no headless run then, a missing sha256, a hash that
   is not a digest and a URL that is not https are each refused by name, and a
   named image with no bundle run is still refused. The fetch step is run against

@@ -177,12 +177,27 @@ case " $inputs " in
     *) fail "the dispatch takes an image with no sha256: the job would trust whatever the URL served" ;;
 esac
 
+# The proof's run title is the only place a run says how it was built, and the
+# dispatch's lookup filters on it: a title that stopped naming the switch would
+# make every dispatch find nothing, which is the failure this pin is for.
+proof_title="$(ruby -ryaml -e 'print(YAML.load_file(ARGV[0])["run-name"].to_s)' \
+    "$root/.github/workflows/headless-proof.yml" 2>/dev/null)"
+case "$proof_title" in
+    *NOTARISE_RELEASE*notarised*)
+        ok "the proof names each run after the build it made" ;;
+    *)
+        fail "headless-proof.yml's run-name does not say notarised from vars.NOTARISE_RELEASE (got: '${proof_title:-none}'): the dispatch's lookup would never match" ;;
+esac
+
 stub="$work/bin"
 mkdir -p "$stub"
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_CALLS"
 case "$*" in
+    # The notarised lookup asks for displayTitle and has the jq applied here, so
+    # the stub answers what that query would: the notarised id, or nothing.
+    *displayTitle*) [ -z "${STUB_NOTARISED:-}" ] || printf '%s\n' "$STUB_NOTARISED" ;;
     *headless-proof.yml*) [ -z "${STUB_IMAGE:-}" ] || printf '%s\n' "$STUB_IMAGE" ;;
     *aax.yml*) [ -z "${STUB_AAX:-}" ] || printf '%s\n' "$STUB_AAX" ;;
 esac
@@ -198,9 +213,14 @@ run_lookup() { # run_lookup <image id or empty> <aax id or empty> <commit> [name
     ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
         GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="$3" \
         GIVEN_IMAGE="${4:-}" GIVEN_SHA="${5:-}" \
-        STUB_IMAGE="$1" STUB_AAX="$2" bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
+        STUB_IMAGE="$1" STUB_AAX="$2" STUB_NOTARISED="${NOTARISED:-}" \
+        bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
 }
 
+# A dispatch now wants the run that was built with the certificate, so the cases
+# that expect an image run say which one that is; the ad-hoc ids they pass stay
+# what a newer run of the same commit would be.
+NOTARISED=4111
 run_lookup 4111 4222 ""
 if [ "$rc" -eq 0 ]; then
     ok "a successful run of each workflow exits 0"
@@ -318,8 +338,36 @@ else
     fail "an image with no CHECKS.txt is read as a pair (exit $rc: $(tail -1 "$fetch_tree/out"))"
 fi
 
+# The image a dispatch pairs is the one the certificate built, not the newest
+# proof run: an ad-hoc rebuild of the same commit is newer by definition, and the
+# pair would be refused on its record while the notarised run sat beside it.
+NOTARISED=4109
+run_lookup 4111 4222 ""
+if [ "$rc" -eq 0 ] && grep -qx 'IMAGE_RUN=4109' "$work/env"; then
+    ok "an ad-hoc run newer than the notarised one does not shadow it"
+else
+    fail "the newest proof run is taken even though it is ad-hoc (exit $rc, env: $(tr '\n' ' ' < "$work/env"))"
+fi
+if grep -qF 'displayTitle' "$work/calls" && grep -qF 'notarised' "$work/calls"; then
+    ok "and the run's own title is what picks it"
+else
+    fail "the lookup does not ask for the run title (calls: $(tr '\n' ' ' < "$work/calls"))"
+fi
+# Nothing notarised for the commit is a refusal naming the variable, not a pair
+# with whatever ad-hoc run happens to be there.
+NOTARISED=""
+run_lookup 4111 4222 ""
+if [ "$rc" -eq 1 ] && grep -qF 'NOTARISE_RELEASE' "$work/out" \
+        && ! grep -q '^IMAGE_RUN=' "$work/env"; then
+    ok "a dispatch with only ad-hoc runs refuses, naming NOTARISE_RELEASE"
+else
+    fail "a dispatch with only ad-hoc runs pairs one anyway (exit $rc, env: $(tr '\n' ' ' < "$work/env"))"
+fi
+NOTARISED=""
+
 # One workflow with no successful run for the commit is a refusal that names it:
 # the ordinary way to meet it is dispatching while the proof is still building.
+NOTARISED=4111
 run_lookup 4111 "" ""
 if [ "$rc" -eq 1 ]; then
     ok "no AAX run for the commit exits 1"
@@ -333,6 +381,7 @@ else
 fi
 
 # A named commit is the one asked about, not the dispatch's own.
+NOTARISED=4111
 run_lookup 4111 4222 91a0bb3c55de
 if grep -qF -- '--commit 91a0bb3c55de' "$work/calls"; then
     ok "a named commit is the one asked about"
@@ -437,9 +486,25 @@ run_event() { # run_event <image id or empty> <aax id or empty> <head sha> <conc
     ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
         GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="" \
         GITHUB_EVENT_NAME=workflow_run FINISHED="$4" FINISHED_AT="$3" \
-        STUB_IMAGE="$1" STUB_AAX="$2" bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
+        STUB_IMAGE="$1" STUB_AAX="$2" STUB_NOTARISED="${NOTARISED:-}" \
+        bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
 }
 
+# The automatic half is a source check on a tag's pair, not a choice of what to
+# ship: it keeps the newest successful run even when an older one was notarised.
+NOTARISED=4109
+run_event 4111 4222 91a0bb3c55de success
+if [ "$rc" -eq 0 ] && grep -qx 'IMAGE_RUN=4111' "$work/env"; then
+    ok "a tag's pairing still takes the newest run of the commit"
+else
+    fail "the automatic half now filters by title (env: $(tr '\n' ' ' < "$work/env"))"
+fi
+if ! grep -qF 'displayTitle' "$work/calls"; then
+    ok "and asks nothing about how the run was built"
+else
+    fail "the automatic half asks for run titles, which would leave a tag unpaired when the newest is ad-hoc"
+fi
+NOTARISED=""
 run_event 4111 4222 91a0bb3c55de success
 if [ "$rc" -eq 0 ] && grep -qx 'AAX_RUN=4222' "$work/env"; then
     ok "a finished producer with both runs pairs them"

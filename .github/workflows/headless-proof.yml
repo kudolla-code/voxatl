@@ -1,4 +1,11 @@
 name: headless packaging proof
+# The run names the build it made, and that name is what a release dispatch reads:
+# vars is one of the contexts run-name may use, and a commit can have an ad-hoc
+# proof run newer than the notarised one, so the release check asks for the run
+# whose title says notarised rather than for the newest. Renaming this without
+# updating release-check.yml makes the dispatch find nothing, which is a refusal
+# that names the variable rather than a release paired with the wrong image.
+run-name: "headless packaging proof (${{ vars.NOTARISE_RELEASE == 'true' && 'notarised' || 'ad-hoc' }})"
 
 permissions:
   contents: read
