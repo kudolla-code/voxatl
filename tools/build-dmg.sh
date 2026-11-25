@@ -1670,9 +1670,18 @@ installer="dist/stage/Install Plug-Ins.command"
 # The image's own installer, with the bundles that just passed every check: one
 # implementation, so what this run gets is what a user dragging the app across
 # folders gets, including the quarantine clear. Only --install-here refreshes this
-# Mac's Audio Unit list and validates it, because only then is that list about the
-# bundles just installed.
-HOME="$install_home" VOXATL_INSTALL_SANDBOX="$sandbox_install" \
+# Mac's Audio Unit list, because only then is that list about the bundles just
+# installed.
+#
+# The installer's own scan is stood down here too. Its auval is plain and
+# unbounded — the image's contract, because the person who runs it is the only
+# one watching that wait — and on a cold list it can hold a run past the job's
+# timeout with nothing to read. This call copies the same bytes into the same
+# folders that the bounded step above has already scanned in this run, so the
+# second scan would buy no verdict and cost the ceiling. The install here, the
+# 10.11 restore and this call are the three places the run asks for the skip; a
+# person running Install Plug-Ins.command still gets that scan.
+VOXATL_SKIP_AUVAL=1 HOME="$install_home" VOXATL_INSTALL_SANDBOX="$sandbox_install" \
     "$installer" dist/plugins </dev/null \
     || die "the installer could not install the bundles in dist/plugins"
 authority="$(codesign -dv "$install_home/Library/Audio/Plug-Ins/Components/VoxAtl.component" 2>&1 \

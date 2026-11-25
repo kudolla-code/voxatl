@@ -938,7 +938,7 @@ default beside it when the variable is set to something that is not a number.
 | `spctl --assess` after stapling | none | waits for Gatekeeper |
 | `codesign --sign` of a Developer ID (`--timestamp`) | none | waits for Apple's timestamp server |
 | `python3 -m cmake -B` on a fresh tree | none | waits for the configure |
-| the image's `Install Plug-Ins.command` | none | waits for the install; its own `auval` runs only when it installs for this Mac, and the Intel pair's step asks it to skip that scan |
+| the image's `Install Plug-Ins.command` | none | waits for the install; its own `auval` runs only when it installs for this Mac, and the run asks it to skip that scan — the bounded step has already scanned the pair it copies |
 | `editor_snapshot`, `layout_check.py`, `selftest_check.py` | none | waits for the tool; the last drives headless Chrome |
 | `status_check.py`, `parity_check.py`, `icon_check.py`, `vst3_validate.py` | none | waits for the tool; each reads the built app or a bundle and reports |
 | `param_ranges.py`, `readme_options.py`, `readme_counts.py`, `editor_stamp.py` | none | waits for the tool; they read the record, the README and the parameter contract |

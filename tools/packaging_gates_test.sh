@@ -846,6 +846,30 @@ else
     problems=$((problems + 1))
 fi
 
+# 31b. the same question asked of the final install, which is the one that reaches
+#      this Mac's plug-in folders: its auval is the installer's plain, unbounded
+#      one, and the run's bounded step has already scanned the pair it copies. A
+#      call that stopped asking for the skip would spend a job's timeout on a cold
+#      list and print a second verdict over the first, and only a real --install-here
+#      run would reach it.
+name=build-dmg-final-install-skips-auval
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+if awk -v call='"$installer" dist/plugins' '
+    FNR == 1 { prev = "" }
+    {
+        if (index($0, call) &&
+            (index($0, "VOXATL_SKIP_AUVAL=1") || index(prev, "VOXATL_SKIP_AUVAL=1")))
+            found = 1
+        prev = $0
+    }
+    END { exit !found }' tools/build-dmg.sh; then
+    printf '  ok    the final install asks the installer to leave auval to the run\047s step\n'
+else
+    printf 'FAIL  %s: the final install hands no VOXATL_SKIP_AUVAL=1 to the installer\n' "$name"
+    problems=$((problems + 1))
+fi
+
 # 32. every launch in the run waits under a ceiling. The auval and host_test calls
 #     sit inside a build this test cannot run, and each is a place a cold list or a
 #     wedged load can spend the job's whole timeout — so the shapes that were
