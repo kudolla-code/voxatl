@@ -92,6 +92,13 @@ jobs:
       - name: the 10.11 step's blocks
         run: bash tools/legacy_block_test.sh
 
+      # The release image's gated path in the headless job, which needs a
+      # certificate, an Apple account and a Mac: the keychain import and teardown
+      # are executed against a stub security, so the refusals, the identity
+      # exported and the always() teardown are decided without any of them.
+      - name: the notarised path
+        run: bash tools/notarise_path_test.sh
+
       # A failing suite prints the last lines of what it read and names the log
       # they came from, in a work directory its own exit trap removes; on a hosted
       # runner the machine goes with the job, so those names point at nothing.
@@ -138,6 +145,9 @@ jobs:
 
       - name: the 10.11 step's blocks
         run: bash tools/legacy_block_test.sh
+
+      - name: the notarised path
+        run: bash tools/notarise_path_test.sh
 
       # The same logs, from the job that runs the same suites on the shell a Mac's
       # steps really have: a suite that passes on 5.1 and fails there is the one

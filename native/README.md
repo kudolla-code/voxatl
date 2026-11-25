@@ -933,7 +933,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   is a refusal in `tools/verify-image.sh`, not a second format shipped.
 - **Developer ID and notarisation are unexercised.** Packaging here signs
   ad-hoc, which skips the Gatekeeper verdicts `tools/verify-image.sh` would
-  otherwise count, and no image has been stapled. The verifier's `--release`
+  otherwise count, and no image has been stapled. The headless proof now has a
+  gated path that would make one — `vars.NOTARISE_RELEASE`, the certificate and
+  the notary credentials as secrets, a keychain that exists for one run and is
+  deleted under `always()` — and it has never run there either: what is proven is
+  the wiring, with `security` stubbed and no certificate on disk. What it cannot
+  say until a real run happens is whether Apple accepts the upload, whether the
+  secret holds the right certificate, and whether a self-hosted runner is given
+  the secrets at all. The verifier's `--release`
   mode is the one path held to a Developer ID and a stapled ticket, and it is
   proven only against stubbed `codesign`, `spctl` and `xcrun`; no real signature
   or ticket has met it. `release-check.yml` runs it on a dispatch, on the image
@@ -1432,6 +1439,20 @@ anchored to their logs by `Tools/readme_counts.py`.
   one-second ceiling stops it and names what waited. `packaging_gates_test.sh`
   needs built bundles to make its images; nothing here does, so a bare checkout
   runs these with the wiring job.
+- `tools/notarise_path_test.sh`: the headless proof's gated release image, and
+  the switch that keeps every other run ad-hoc. When the repository sets
+  `NOTARISE_RELEASE` and carries `DEVELOPER_ID_P12` plus Apple's three
+  credentials, a step imports the certificate into a keychain that exists for one
+  run and the proof adds `--notarise`; the job's last step deletes the keychain
+  under `always()` whatever happened. None of that can be decided on a checkout —
+  there is no certificate here and no Apple account — so the two step bodies are
+  read out of `headless-proof.yml` and executed against stubbed `security`,
+  `base64` and `uuidgen`: each missing secret is refused before the keychain is
+  made, an Apple Development identity is refused by name, the identity that is
+  there is exported from `find-identity`, and the teardown puts the login
+  keychain's search list back before it deletes the keychain, twice over. The
+  proof's own `packaging_flags` is extracted and run both ways, so the unset
+  switch is the ad-hoc build.
 - `tools/legacy_step_test.sh`: the 10.11 pair's two steps, driven. Both are
   `tools/legacy-step.sh`'s: `legacy_copy` stages `dist/legacy` into the image's
   `Plug-Ins-10.11` after reading the four things its `BUILD.txt` says and holding

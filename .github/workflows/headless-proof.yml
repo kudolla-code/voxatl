@@ -42,6 +42,12 @@ permissions:
 # step could pass while proving nothing: the summary must match whole and the line
 # naming the VST3 the host opened is required too.
 
+# The image is ad-hoc unless the repository asks for a release one, and that path
+# is gated twice: `vars.NOTARISE_RELEASE` says a run may use a Developer ID, and
+# the secrets have to be there or the import refuses before anything is signed.
+# A run without the variable — every fork, and every pull request, which this
+# workflow does not even trigger — builds the ad-hoc image it has always built.
+#
 on:
   workflow_dispatch:        # the proof is a deliberate run, not a per-push gate
   push:
@@ -198,10 +204,83 @@ jobs:
           "$rt_test" --selftest
           "$rt_test"
 
+      # A release image needs a Developer ID certificate and Apple's notary, and
+      # neither belongs in a machine's login keychain. When the repository sets
+      # NOTARISE_RELEASE and carries the secrets, this step imports the
+      # certificate into a keychain that exists for this run only; the packaging
+      # then signs and submits the image, and the job's last step deletes the
+      # keychain whatever happened. Without the variable nothing is imported, so a
+      # fork or a pull request builds the ad-hoc image as before.
+      - name: the Developer ID keychain
+        if: vars.NOTARISE_RELEASE == 'true'
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Every refusal is before the keychain is made: a run asked to release
+          # that is missing a secret should not leave one behind for the next.
+          [ -n "${P12:-}" ] \
+            || { echo "::error::secrets.DEVELOPER_ID_P12 is empty: a release image is signed with the Developer ID certificate's .p12, base64-encoded"; exit 1; }
+          [ -n "${P12_PASSWORD:-}" ] \
+            || { echo "::error::secrets.DEVELOPER_ID_PASSWORD is empty: the .p12 cannot be imported without it"; exit 1; }
+          [ -n "${APPLE_ID:-}" ] \
+            || { echo "::error::secrets.APPLE_ID is empty: notarisation needs Apple's account as well as the certificate"; exit 1; }
+          [ -n "${APPLE_TEAM_ID:-}" ] \
+            || { echo "::error::secrets.APPLE_TEAM_ID is empty: notarisation needs the team the certificate belongs to"; exit 1; }
+          [ -n "${APPLE_APP_PASSWORD:-}" ] \
+            || { echo "::error::secrets.APPLE_APP_PASSWORD is empty: notarisation needs an app-specific password for Apple's notary"; exit 1; }
+          keychain="$RUNNER_TEMP/developer-id.keychain-db"
+          keychain_password="$(uuidgen)"
+          p12="$RUNNER_TEMP/developer-id.p12"
+          mkdir -p "$RUNNER_TEMP"
+          umask 077
+          # -D is the decode flag on the macOS this job runs on.
+          printf '%s' "$P12" | base64 -D > "$p12"
+          # This machine is not a hosted runner: the keychain search list is a user
+          # setting that outlives the job, so what was there before is saved, and
+          # the teardown puts it back rather than leaving a path to a deleted file.
+          security list-keychains -d user | tr -d '"' | sed 's/^ *//' \
+            > "$RUNNER_TEMP/keychains.before"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12" -k "$keychain" -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$p12"
+          # codesign has to use the key with nobody at this machine to answer a
+          # password prompt, which is a hang rather than a refusal.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" >/dev/null
+          set --
+          while IFS= read -r kc; do
+              [ -n "$kc" ] || continue
+              set -- "$@" "$kc"
+          done < "$RUNNER_TEMP/keychains.before"
+          security list-keychains -d user -s "$keychain" "$@"
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)"/\1/p' | head -1)"
+          if [ -z "$identity" ]; then
+              echo "::error::$keychain holds no Developer ID Application identity — an Apple Development certificate cannot sign a release"
+              exit 1
+          fi
+          echo "the keychain holds: $identity"
+          printf 'SIGN_IDENTITY=%s\n' "$identity" >> "$GITHUB_ENV"
+          printf 'VOXATL_NOTARISE=1\n' >> "$GITHUB_ENV"
+
       # One command, as the README says. The step fails on any non-zero code and
       # the annotation says which refusal it was; a run that succeeded needs no
       # notice, because the log's last lines say what it did.
       - name: run the proof
+        env:
+          # Only read when the keychain step set VOXATL_NOTARISE: an ad-hoc run
+          # passes them to build-dmg, which never asks for them without --notarise.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           set +e
           bash tools/headless_proof.sh
@@ -377,3 +456,26 @@ jobs:
           name: headless-diagnostics
           path: dist/headless-record
           if-no-files-found: warn
+
+      # Last, and under always(), because a certificate left in a keychain is a
+      # signing identity for whoever runs next on this Mac. The search list is a
+      # user setting that outlives the job, so the login keychain that was there
+      # before is put back before the run's keychain is deleted.
+      - name: the Developer ID keychain goes
+        if: always() && vars.NOTARISE_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/developer-id.keychain-db"
+          if [ -s "$RUNNER_TEMP/keychains.before" ]; then
+              set --
+              while IFS= read -r kc; do
+                  [ -n "$kc" ] || continue
+                  set -- "$@" "$kc"
+              done < "$RUNNER_TEMP/keychains.before"
+              if [ "$#" -gt 0 ]; then
+                  security list-keychains -d user -s "$@" 2>/dev/null || true
+              fi
+          fi
+          security delete-keychain "$keychain" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/keychains.before"
+          echo "the Developer ID keychain is gone"

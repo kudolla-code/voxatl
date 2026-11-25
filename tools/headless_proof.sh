@@ -7,7 +7,14 @@
 #
 # It refuses to start on a Mac with someone logged in at the console, then runs
 # `VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install` and reports where that
-# run stopped. VOXATL_HEADLESS=1 makes the test binaries take the display-less
+# run stopped.
+#
+# With VOXATL_NOTARISE=1 — set by the workflow's keychain step, and only when the
+# repository carries a Developer ID certificate and Apple's credentials — the
+# same command adds `--notarise`: build-dmg.sh signs with the identity that
+# keychain holds, submits the image and staples the ticket. This script decides
+# nothing about whether those credentials are there; a fork or a pull request has
+# neither the variable nor the secrets, so it builds the ad-hoc image as before. VOXATL_HEADLESS=1 makes the test binaries take the display-less
 # path; build-dmg.sh is what then insists each log shows it, so this script keeps
 # no copy of the gate list, and excuses nothing: a failure exits 1 whatever it says.
 #
@@ -391,14 +398,28 @@ esac
 # "changed nothing", which is what happened.
 printf '%s\n' "$run_dir" > "$state_root/last" 2>/dev/null
 
-say "no console login ($owner): packaging with VOXATL_HEADLESS=1 --no-install"
+# What this run asks build-dmg.sh for beyond --no-install. `--notarise` is the
+# only thing it may add, and the switch is the workflow's: this script forwards
+# it, and build-dmg.sh refuses the flag when no identity or credentials are
+# present, so a misconfigured release run fails in build-dmg's own words rather
+# than halfway through a signing step.
+packaging_flags() {
+    case "${VOXATL_NOTARISE:-}" in
+        1) printf ' --notarise' ;;
+    esac
+}
+pkg_flags="$(packaging_flags)"
+
+say "no console login ($owner): packaging with VOXATL_HEADLESS=1 --no-install$pkg_flags"
 
 pkg_log=/tmp/voxatl-headless-packaging.log
 
 # A stop is the packaging run's own: the last step it entered and the error under
 # it are the whole report, because nothing here is excused.
 pkg_status=0
-if VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install > "$pkg_log" 2>&1; then
+# Unquoted on purpose: packaging_flags prints nothing or one whole argument, and
+# quoting it would pass an empty argument to build-dmg.
+if VOXATL_HEADLESS=1 bash tools/build-dmg.sh --no-install $pkg_flags > "$pkg_log" 2>&1; then
     stop_evidence="packaging finished"
 else
     pkg_status=1
