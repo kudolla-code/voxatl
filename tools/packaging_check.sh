@@ -28,7 +28,7 @@ set -u
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root" || exit 2
 
-all=(legacy_swap auval_step bundle_rule slow_watch legacy_step install_choice
+all=(legacy_swap auval_step legacy_block bundle_rule slow_watch legacy_step install_choice
      install_auval publish_hash floor_rule release_check same_source
      packaging_gates gate_wiring)
 

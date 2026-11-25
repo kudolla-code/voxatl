@@ -86,6 +86,12 @@ jobs:
       - name: the packaging run's auval step
         run: bash tools/auval_step_test.sh
 
+      # The 10.11 step's probe and its two scans, driven without a bundle: the
+      # probe is executed against a stub arch, so the ceiling that stops a Rosetta
+      # prompt is tested on a checkout that has never built anything.
+      - name: the 10.11 step's blocks
+        run: bash tools/legacy_block_test.sh
+
       # A failing suite prints the last lines of what it read and names the log
       # they came from, in a work directory its own exit trap removes; on a hosted
       # runner the machine goes with the job, so those names point at nothing.
@@ -129,6 +135,9 @@ jobs:
 
       - name: the packaging run's auval step
         run: bash tools/auval_step_test.sh
+
+      - name: the 10.11 step's blocks
+        run: bash tools/legacy_block_test.sh
 
       # The same logs, from the job that runs the same suites on the shell a Mac's
       # steps really have: a suite that passes on 5.1 and fails there is the one

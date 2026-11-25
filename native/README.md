@@ -1425,6 +1425,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   reached its last line, and whether the caller got the stub's own status rather
   than the supervisor's. It needs bash and about ten seconds: no bundle, no image,
   nothing macOS-only.
+- `tools/legacy_block_test.sh`: the 10.11 step's blocks that need no bundle —
+  the Intel auval and host test both under the run's ceilings, the installer call
+  with its own scan stood down, and the probe executed: a stub `arch` answers at
+  once under the 30s default, refuses with its own sentence, and hangs until a
+  one-second ceiling stops it and names what waited. `packaging_gates_test.sh`
+  needs built bundles to make its images; nothing here does, so a bare checkout
+  runs these with the wiring job.
 - `tools/legacy_step_test.sh`: the 10.11 pair's two steps, driven. Both are
   `tools/legacy-step.sh`'s: `legacy_copy` stages `dist/legacy` into the image's
   `Plug-Ins-10.11` after reading the four things its `BUILD.txt` says and holding
@@ -1934,9 +1941,8 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Four run the run's own waits rather than their text — the range
-    dump, the host test, the state round trip and the Intel probe, which a
-    hanging `arch` stops at a one-second ceiling — and a fifth the cleanup a
+    allowance. Three run the run's own waits rather than their text — the range
+    dump, the host test and the state round trip — and a fourth the cleanup a
     failed run ends through, which has to copy the logs its messages name — the
     run's own auval, the Intel scan's and the Rosetta probe's, all written in the
     work directory the trap then deletes — out to `dist/logs`, name each file it
