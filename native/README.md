@@ -848,24 +848,57 @@ to. It is written so each claim is answered by a file rather than by this
 paragraph — the file is named where the claim is, and the suite that drives the
 file is named beside it.
 
-**The credentials.** A `Developer ID Application` certificate, whose identity
-string is `--identity` or `SIGN_IDENTITY`, and either `NOTARY_PROFILE` — a
-keychain profile from `xcrun notarytool store-credentials` — or `APPLE_ID` +
-`APPLE_TEAM_ID` + `APPLE_APP_PASSWORD`. The refusal is the build's own:
-`tools/build-dmg.sh` stops before compiling anything when `--notarise` is asked
-for with an ad-hoc identity or with no credential of either kind, and says which.
-The CI half of that rule is the keychain step in
-`.github/workflows/headless-proof.yml`, gated on `vars.NOTARISE_RELEASE`, which
-refuses each missing secret before it makes a keychain; that step's body is run
-against a stub `security` by `tools/notarise_path_test.sh`, so the gate, the
-refusals and the teardown are decided without a certificate.
+**Prerequisites.**
 
-**Building it.** `tools/build-dmg.sh --notarise …` on the Mac that holds the
-certificate — or the same run through the headless proof, where the switch above
-adds `--notarise` through `packaging_flags` in `tools/headless_proof.sh` and
+- A `Developer ID Application` certificate in a keychain this Mac can use.
+  `security find-identity -v -p codesigning` lists it; its identity string is
+  what `--identity` or `SIGN_IDENTITY` takes. An ad-hoc signature is refused by
+  `tools/build-dmg.sh` itself; an Apple Development certificate is refused by the
+  proof's keychain step, which accepts only an identity whose kind is
+  `Developer ID Application` — the build's own check is the ad-hoc one, and
+  notarisation would reject the other later.
+- Apple's notary credentials, in one of the two shapes below.
+- Xcode's command line tools: `xcrun -f notarytool` and `xcrun -f stapler` both
+  answer, because the build submits with the first and validates with the
+  second.
+- A clean checkout of the commit being released. `git status --porcelain` empty:
+  the record carries a bare commit only when the tree matched it, and
+  `tools/same_source.sh` refuses a record that says the tree had changed.
+- For a tag release, an AAX run for the same commit, signed with the PACE
+  credentials, since a release pairs the image with that bundle's record.
+
+**The notary credentials.** Either a stored keychain profile, which is what
+`NOTARY_PROFILE` names:
+
+    xcrun notarytool store-credentials VOXATL-NOTARY \
+        --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+        --password "$APPLE_APP_PASSWORD"
+
+or the three values themselves — `APPLE_ID`, `APPLE_TEAM_ID` and
+`APPLE_APP_PASSWORD`, an app-specific password from Apple's account page. The
+build's refusal is its own, and it names which of the two shapes is missing:
+`tools/build-dmg.sh` stops before compiling anything when `--notarise` is asked
+for with an ad-hoc identity or with no credential of either kind. The CI half of
+that rule is the keychain step in `.github/workflows/headless-proof.yml`, gated on
+`vars.NOTARISE_RELEASE`, which refuses each missing secret before it makes a
+keychain: `DEVELOPER_ID_P12` (base64 of the certificate and key),
+`DEVELOPER_ID_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`. That
+step's body is run against a stub `security` by `tools/notarise_path_test.sh`, so
+the gate, the refusals and the teardown are decided without a certificate.
+
+**Building it.** On the Mac that holds the certificate:
+
+    SIGN_IDENTITY="Developer ID Application: Example Ltd (TEAM123456)" \
+    NOTARY_PROFILE=VOXATL-NOTARY \
+        tools/build-dmg.sh --notarise
+
+(or `--identity` for the first, and the three `APPLE_*` values instead of the
+profile). The same run can be made through the headless proof, where the switch
+above adds `--notarise` through `packaging_flags` in `tools/headless_proof.sh` and
 nothing else. What happens then is that script's notarisation block, in its own
 order: sign the image, `notarytool submit --wait`, `stapler staple`,
-`stapler validate`, `spctl --assess`. Its waits are the table below.
+`stapler validate`, `spctl --assess`. Its waits are the table below — and the
+submit is the one with no ceiling of its own, which is what the table says.
 
 **What the record must say.** `tools/verify-image.sh` is the reader, and
 `--release` is the mode that matters: it holds the record's `signature` line to a
@@ -908,8 +941,9 @@ pair comparison is `tools/same_source.sh`'s.
 **What green means.** That the image and the bundle's record name one commit with
 one tree, and — when both records carry a Developer ID — one signature; that the
 image's signature and stapled ticket are a Developer ID a
-downloader can open; and that the bundle's record is the signer's, not the
-guard's for the ad-hoc build. It publishes nothing: the workflow holds
+downloader can open; that the file the job paired is the bytes the run published,
+held to the digest in its own artifact before anything mounted it; and that the
+bundle's record is the signer's, not the guard's for the ad-hoc build. It publishes nothing: the workflow holds
 `contents: read` and `actions: read`, uploads nothing on success, and the release
 is assembled by hand from the two runs. The assets it has to carry are the image,
 its `.sha256`, `CHECKS.txt`, and the signed AAX bundle with its `.validated.txt`
