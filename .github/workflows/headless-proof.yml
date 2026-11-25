@@ -431,6 +431,7 @@ jobs:
           name: voxatl-dmg
           path: |
             dist/VoxAtl.dmg
+            dist/VoxAtl.dmg.sha256
             dist/stage/CHECKS.txt
             /tmp/voxatl-headless-packaging.log
           if-no-files-found: warn

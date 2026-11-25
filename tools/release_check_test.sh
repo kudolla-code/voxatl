@@ -111,6 +111,11 @@ if printf '%s\n' "$image_paths" | grep -qF 'dist/stage/CHECKS.txt'; then
 else
     fail "headless-proof.yml's voxatl-dmg artifact no longer carries dist/stage/CHECKS.txt"
 fi
+if printf '%s\n' "$image_paths" | grep -qF 'dist/VoxAtl.dmg.sha256'; then
+    ok "the proof uploads the digest beside the image, in the same artifact"
+else
+    fail "headless-proof.yml's voxatl-dmg artifact no longer carries dist/VoxAtl.dmg.sha256: the downloaded image would come with nothing saying which bytes the run published"
+fi
 aax_paths="$(upload "$root/.github/workflows/aax.yml" aax-record)"
 if printf '%s\n' "$aax_paths" | grep -qF 'VoxAtl.aaxplugin.validated.txt'; then
     ok "the AAX run uploads the bundle's validation record as aax-record"
@@ -230,13 +235,16 @@ fi
 # they are stubs here: what is decided is the order (fetch, hash, read the
 # record), the file the record lands in, and that a hash that does not match or
 # an image with no record stops the job rather than being verified anyway.
-fetch="$(step_body 'shasum -a 256 -c')"
+# The pipe is what tells this step's digest check from the proof's, which calls
+# shasum without one: before the pipe, the digest step added for the proof's
+# artifact matched here too and the fetch case ran both bodies in one shell.
+fetch="$(step_body '| shasum -a 256 -c -')"
 if [ -n "$fetch" ]; then
     ok "a step fetches the image a dispatch named and checks its hash"
 else
     fail "release-check.yml has no step fetching a named image"
 fi
-fetch_condition="$(step_if 'shasum -a 256 -c')"
+fetch_condition="$(step_if '| shasum -a 256 -c -')"
 if [ "$fetch_condition" = "env.IMAGE_SOURCE == 'given'" ]; then
     ok "and it runs only for a named image"
 else
@@ -756,6 +764,52 @@ if [ "$rc" -eq 0 ]; then
     ok "a checks line that names the flag without carrying it is not a refusal"
 else
     fail "a checks line naming --allow-adhoc without the flag refuses (exit $rc: $(tail -1 "$aax_tree/out"))"
+fi
+
+# ---- the proof's image, held to the digest the run published --------------
+# The image and its .sha256 come out of one artifact, and the run they came from
+# is the one chosen for this commit above: checking the file against the digest
+# is what catches a download that stopped short, or bytes that do not match what
+# the run wrote, before a mount turns it into a verdict about an image nobody
+# published. The step body is executed in a tree laid out as the download leaves
+# it, so the path, the basename `shasum -c` expects and the refusal that stops the
+# job are all decided here rather than in a workflow nobody can run.
+digest_step="$(step_body 'shasum -a 256 -c VoxAtl.dmg.sha256')"
+if [ -n "$digest_step" ]; then
+    ok "a step holds the proof's image to the digest its artifact carries"
+else
+    fail "release-check.yml never checks dist/VoxAtl.dmg.sha256: a truncated download would reach the release verifier"
+fi
+digest_if="$(step_if 'shasum -a 256 -c VoxAtl.dmg.sha256')"
+if [ "$digest_if" = "env.IMAGE_SOURCE == 'proof'" ]; then
+    ok "and runs on the proof's image, which is how both a tag and a bare dispatch get theirs"
+else
+    fail "the digest step is gated differently from the download it follows (if: '${digest_if:-none}')"
+fi
+dig="$work/digest"
+mkdir -p "$dig/image/dist/stage"
+printf 'not a disk image, but bytes to hash\n' > "$dig/image/dist/VoxAtl.dmg"
+( cd "$dig/image/dist" && shasum -a 256 VoxAtl.dmg > VoxAtl.dmg.sha256 )
+run_digest() { rc=0; ( cd "$dig" && bash -c "$digest_step" ) > "$dig/out" 2>&1 || rc=$?; }
+run_digest
+if [ "$rc" -eq 0 ] && grep -qF 'VoxAtl.dmg: OK' "$dig/out"; then
+    ok "the image the run published passes it"
+else
+    fail "the published image does not pass its own digest (exit $rc: $(tail -1 "$dig/out"))"
+fi
+printf 'bytes from somewhere else\n' > "$dig/image/dist/VoxAtl.dmg"
+run_digest
+if [ "$rc" -ne 0 ] && grep -qF 'FAILED' "$dig/out"; then
+    ok "and an image whose bytes differ fails before anything mounts it"
+else
+    fail "a replaced image passes the digest step (exit $rc: $(tail -1 "$dig/out"))"
+fi
+rm -f "$dig/image/dist/VoxAtl.dmg.sha256"
+run_digest
+if [ "$rc" -ne 0 ] && grep -qF 'carries no dist/VoxAtl.dmg.sha256' "$dig/out"; then
+    ok "and an artifact that stopped carrying the digest is refused by name"
+else
+    fail "an artifact with no digest file passes the step (exit $rc: $(tail -1 "$dig/out"))"
 fi
 
 summary

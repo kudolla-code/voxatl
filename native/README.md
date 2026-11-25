@@ -883,8 +883,12 @@ one. The verifier's refusals and its one acceptance are fixtures in
 and to asking it on the dispatch half only.
 
 **Tag and dispatch.** A `v*` tag wakes the headless proof, which uploads the
-image, its `CHECKS.txt` and its packaging log. The release check is then a
-dispatch naming a `commit`, an https URL for the image, and the digest from
+image, the `dist/VoxAtl.dmg.sha256` the build wrote beside it, its `CHECKS.txt`
+and its packaging log. Whatever takes the image out of that artifact — a
+`workflow_run` pairing or a dispatch with no image named — puts it to that digest
+before anything mounts it, so a download that stopped short fails by name instead
+of reaching the release verifier as bytes nobody published. The release check is
+then a dispatch naming a `commit`, an https URL for the image, and the digest from
 `dist/VoxAtl.dmg.sha256` — or, with no image named, one that takes the newest
 headless proof's image for that commit, which is the notarised one when
 `NOTARISE_RELEASE` was set for it. That proof puts the image to
@@ -1851,7 +1855,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   another commit is refused by name, a bundle built from a changed tree is
   refused, and a missing record is refused rather than
   read as agreement. It also checks the two halves the step depends on — the
-  proof's `voxatl-dmg` artifact still carrying `dist/stage/CHECKS.txt`, and
+  proof's `voxatl-dmg` artifact still carrying `dist/stage/CHECKS.txt` and the
+  digest it wrote beside the image, with the step that holds the downloaded image
+  to that digest executed in a tree laid out as the download leaves it: the
+  published image passes, different bytes fail before anything mounts them, and an
+  artifact without the digest is refused by name — and
   `aax.yml` still uploading `aax-record` with both of a bundle's records, the
   guard's and the signer's — since a rename there would leave the step reading an
   empty directory while every producer stayed green. The step that finds the runs

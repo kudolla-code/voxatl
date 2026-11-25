@@ -201,6 +201,25 @@ jobs:
           gh run download "$IMAGE_RUN" -n voxatl-dmg -D image
           test -f image/dist/stage/CHECKS.txt
 
+      # The image and the digest build-dmg.sh wrote beside it, both out of the one
+      # artifact: a download cut short, a resumed curl that stopped early or an
+      # asset replaced in the upload fails here, naming the file, instead of at a
+      # mount that reports something confusing about bytes nobody published. It
+      # runs for both halves that take the proof's image — a tag's automatic pair
+      # and a dispatch with no image named — because both read the same artifact.
+      # A dispatch that names its own image is held to the sha256 it names, in the
+      # step above.
+      - name: the image is the one the run published
+        if: env.IMAGE_SOURCE == 'proof'
+        run: |
+          set -euo pipefail
+          digest=image/dist/VoxAtl.dmg.sha256
+          [ -f "$digest" ] \
+            || { echo "::error::the run's artifact carries no dist/VoxAtl.dmg.sha256: nothing beside the image says which bytes it published"; exit 1; }
+          # The file names the image by its basename, the way build-dmg.sh writes
+          # it, so the check runs where the image is.
+          ( cd image/dist && shasum -a 256 -c VoxAtl.dmg.sha256 )
+
       # What a dispatch asks of the image alone: that its record names an identity
       # a release can ship under. An ad-hoc signature describes an image that opens
       # on the Mac that built it and nowhere else, and every image a runner makes is
