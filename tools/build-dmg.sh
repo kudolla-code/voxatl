@@ -1665,15 +1665,12 @@ fi
 # deliberately says nothing to check against.
 if [ "$checks" -eq 1 ]; then
     step "verifying the image against its record"
-    if [ "$notarise" -eq 1 ]; then
-        # --notarise is the release build, so it is held to what a release means:
-        # a Developer ID signature and the stapled ticket, not merely an image that
-        # matches its own record.
-        bash tools/verify-image.sh --release "$dmg" \
-            || die "$dmg does not match the record it carries, or is not the Developer ID image a release needs (the FAIL lines above say where)"
-    else
-        bash tools/verify-image.sh "$dmg" || die "$dmg does not match the record it carries (the FAIL lines above say where)"
-    fi
+    # Not --release: a --notarise run has already refused an ad-hoc identity,
+    # stapled the ticket and had Gatekeeper assess the file, and this verifier
+    # refuses a Developer ID record whose image carries no ticket, so the flag
+    # could not refuse anything here that these lines have not. It is for judging
+    # a downloaded image before it ships.
+    bash tools/verify-image.sh "$dmg" || die "$dmg does not match the record it carries (the FAIL lines above say where)"
 else
     step "not verifying the image against its record"
     say "--no-checks wrote a record with nothing to verify; $dmg is unverified."

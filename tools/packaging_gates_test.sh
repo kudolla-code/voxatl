@@ -876,6 +876,16 @@ finish
 expect_rc 1
 want "ok    the record says ad-hoc and the image names no signer"
 want "FAIL  the record says ad-hoc, so this image runs only on the Mac that built it"
+# The flag after the image is a typo; dropped, it would report the pass the flag
+# exists to prevent, so the call is refused instead.
+misuse=0
+PATH="$stub:$PATH" bash "$script" "$img" --release > "$case_dir/misuse.log" 2>&1 || misuse=$?
+if [ "$misuse" -eq 2 ] && grep -Fq 'usage: verify-image.sh [--release] <image.dmg>' "$case_dir/misuse.log"; then
+    printf '  ok    a flag after the image is a usage error, not a plain check\n'
+else
+    printf 'FAIL  %s: a trailing --release answered %d instead of refusing the call\n' "$name" "$misuse"
+    problems=$((problems + 1))
+fi
 
 # 34. the same flag on an image that is a release one: a Developer ID the record
 #     names, a signature that matches it and the ticket stapled. Without this case
