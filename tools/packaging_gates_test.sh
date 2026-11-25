@@ -1201,6 +1201,144 @@ want "ok    the image carries no bundle but the AU and the VST3"
 want "FAIL  the volume's root holds .leftover"
 want "old-helper.command"
 
+# 38. what a failed run leaves behind. Every message build-dmg.sh dies with names
+#     a log, and two of the places those logs live are gone by the time anyone
+#     reads it: the work directory its exit trap deletes, and /tmp, which a hosted
+#     runner discards with the machine. The cleanup that copies them out is
+#     extracted and run at both exits, so a green run keeping nothing and a failed
+#     one keeping its own logs are both executed rather than read.
+name=build-dmg-keeps-logs
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+logs_tree="$work/kept-logs"
+mkdir -p "$logs_tree"
+# Bounded by the second margin `}`: these two functions sit together and neither
+# holds a brace of its own, so a rewrite that loses one leaves a short extraction.
+awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit}' \
+    tools/build-dmg.sh > "$logs_tree/cleanup.sh"
+if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
+    && grep -q '^keep_logs() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh"; then
+    printf '  ok    the cleanup and the logs it keeps come out of build-dmg.sh\n'
+else
+    printf 'FAIL  %s: keep_logs and run_cleanup could not be extracted from build-dmg.sh\n' "$name"
+    problems=$((problems + 1))
+fi
+# The flag is only honest at the very end: set any earlier, a run that died after
+# it would keep nothing, which is the failure this case exists for.
+last_line="$(awk 'NF { line = $0 } END { print line }' tools/build-dmg.sh)"
+if grep -Fq "legacy_swap_traps 'run_cleanup'" tools/build-dmg.sh \
+    && [ "$last_line" = 'build_ok=1' ]; then
+    printf '  ok    and the exit trap runs it, and only the last line says the run finished\n'
+else
+    printf 'FAIL  %s: the trap does not run the cleanup, or build_ok=1 is not the last line (%s)\n' \
+        "$name" "${last_line:-empty}"
+    problems=$((problems + 1))
+fi
+cat > "$logs_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"; build_ok="$3"
+workdir="$tree/workdir"; started="$workdir/started"
+. "$tree/cleanup.sh"
+run_cleanup
+RUN
+# d. a run that died before it wrote a log leaves no empty directory to upload.
+#    Before the /tmp fixture below exists, so the only logs in sight are older than
+#    this run's stamp.
+early="$logs_tree/early"
+mkdir -p "$early/workdir"
+cp "$logs_tree/cleanup.sh" "$early/"
+: > "$early/workdir/started"
+early_rc=0
+bash "$logs_tree/run.sh" "$early/fakeroot" "$early" 0 > "$early/out" 2>&1 || early_rc=$?
+if [ "$early_rc" -eq 0 ] && [ ! -e "$early/fakeroot/dist/logs" ] \
+    && ! grep -Fq 'logs kept in' "$early/out"; then
+    printf '  ok    and a failure with no log at all leaves nothing to upload\n'
+else
+    printf 'FAIL  %s: a run with no logs made a directory or named one (%s)\n' "$name" "$(tr '\n' '|' < "$early/out")"
+    problems=$((problems + 1))
+fi
+# A /tmp log from a build that has already been read: older than this run's stamp,
+# so it is not this run's failure and must not be uploaded as one.
+stale_log="/tmp/voxatl-fixture.stale.log"
+fresh_log="/tmp/voxatl-fixture.run.log"
+printf 'an earlier run\n' > "$stale_log"
+touch -t 201901010000 "$stale_log"
+make_run() { # make_run <dir>: a work directory holding two of the logs and the record
+    rm -rf "$1"
+    mkdir -p "$1/workdir"
+    cp "$logs_tree/cleanup.sh" "$1/"
+    : > "$1/workdir/started"
+    # The stamp is the run's own first file and the logs come a second later, as
+    # they do in the run; -nt is read at a second's resolution, so the order has
+    # to be a second apart to be the order.
+    sleep 1
+    printf 'auval said no\n'        > "$1/workdir/auval.log"
+    printf '10.11 auval said no\n'  > "$1/workdir/legacy-auval.log"
+    printf 'the record\n'           > "$1/workdir/record"
+}
+# a. a run that failed leaves its logs where the workflow uploads them — and
+#    only this run's, so a log one from an earlier failure is not handed over as
+#    if it were this run's diagnosis.
+failed="$logs_tree/failed"
+make_run "$failed"
+mkdir -p "$failed/fakeroot/dist/logs"
+printf 'an earlier failure\n' > "$failed/fakeroot/dist/logs/earlier-failure.log"
+printf 'this run\n' > "$fresh_log"
+kept_rc=0
+VOXATL_LOG_DIR= bash "$logs_tree/run.sh" "$failed/fakeroot" "$failed" 0 \
+    > "$failed/out" 2>&1 || kept_rc=$?
+kept="$failed/fakeroot/dist/logs"
+if [ "$kept_rc" -eq 0 ] && [ ! -e "$failed/workdir" ]; then
+    printf '  ok    a failed run cleans up through the trap and stops saying so at 0\n'
+else
+    printf 'FAIL  %s: the cleanup answered %d or left the work directory (%s)\n' \
+        "$name" "$kept_rc" "$(tr '\n' '|' < "$failed/out")"
+    problems=$((problems + 1))
+fi
+if [ -f "$kept/auval.log" ] && [ -f "$kept/legacy-auval.log" ] \
+    && grep -Fq 'auval said no' "$kept/auval.log" \
+    && [ ! -e "$kept/record" ] && [ -f "$kept/voxatl-fixture.run.log" ] \
+    && [ ! -e "$kept/voxatl-fixture.stale.log" ] \
+    && [ ! -e "$kept/earlier-failure.log" ]; then
+    printf '  ok    and keeps this run\047s logs, dropping the one an earlier failure left\n'
+else
+    printf 'FAIL  %s: what was kept is not this run\047s logs (%s)\n' "$name" "$(ls "$kept" 2>/dev/null | tr '\n' ' ')"
+    problems=$((problems + 1))
+fi
+if grep -Fq "logs kept in $kept" "$failed/out"; then
+    printf '  ok    and says where they are, so a reader of the failure can find them\n'
+else
+    printf 'FAIL  %s: the run did not name the directory it kept (%s)\n' "$name" "$(tr '\n' '|' < "$failed/out")"
+    problems=$((problems + 1))
+fi
+# b. a run that finished keeps nothing, so a local build grows no directory
+clean="$logs_tree/clean"
+make_run "$clean"
+clean_rc=0
+bash "$logs_tree/run.sh" "$clean/fakeroot" "$clean" 1 > "$clean/out" 2>&1 || clean_rc=$?
+if [ "$clean_rc" -eq 0 ] && [ ! -e "$clean/workdir" ] \
+    && [ ! -e "$clean/fakeroot/dist/logs" ] \
+    && ! grep -Fq 'logs kept in' "$clean/out"; then
+    printf '  ok    a run that finished removes the work directory and keeps no log\n'
+else
+    printf 'FAIL  %s: a clean finish kept something (%s)\n' "$name" "$(tr '\n' '|' < "$clean/out")"
+    problems=$((problems + 1))
+fi
+# c. VOXATL_LOG_DIR, which is how a person reads them without the directory this
+#    case would otherwise write into
+here="$logs_tree/here"
+make_run "$here"
+VOXATL_LOG_DIR="$here/kept" bash "$logs_tree/run.sh" "$here/fakeroot" "$here" 0 \
+    > "$here/out" 2>&1 || true
+if [ -f "$here/kept/auval.log" ] && [ ! -e "$here/fakeroot/dist/logs" ]; then
+    printf '  ok    and VOXATL_LOG_DIR puts them where it says instead\n'
+else
+    printf 'FAIL  %s: VOXATL_LOG_DIR was not honoured (%s)\n' "$name" "$(tr '\n' '|' < "$here/out")"
+    problems=$((problems + 1))
+fi
+rm -f "$stale_log" "$fresh_log"
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'

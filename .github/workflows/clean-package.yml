@@ -257,3 +257,19 @@ jobs:
             dist/stage/CHECKS-NOT-RUN.txt
             ${{ runner.temp }}/package.log
           if-no-files-found: warn
+
+      # The logs the run's own messages point at. Every `die` in build-dmg.sh
+      # names one — the auval verdict, the Intel probe, the 10.11 auval, the host
+      # and ranges runs — and two of those places are gone once the job ends: the
+      # work directory its exit trap deletes, and /tmp, which a hosted runner
+      # throws away with the machine. The run copies them out to dist/logs before
+      # it removes the work directory, so this is a copy of a copy: on a runner
+      # it is the only one, and it is what a failure is read from. A green run
+      # keeps none of it.
+      - name: the logs the run's messages point at, when it failed
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: clean-package-logs
+          path: dist/logs
+          if-no-files-found: warn

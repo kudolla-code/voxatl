@@ -910,8 +910,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   `build-dmg.sh`, and only an install-capable run stages it into the image, so
   a `--no-install` run validates its `BUILD.txt` and plists and leaves it out.
 - **The failure upload has no test.** `clean-package.yml`'s
-  `clean-package-record` artifact parses as YAML and nothing more; no failed run
-  has produced one.
+  `clean-package-record` and `clean-package-logs` artifacts parse as YAML and
+  nothing more; no failed run has produced one. What the second would carry is
+  tested — the cleanup that copies a failed run's logs out is driven at both
+  exits — but the `uses:` step itself is named and skipped here, so which files
+  reach the runner's artifact store is unread.
 - **Ruby is assumed.** Four suites read the workflows with it —
   `tools/gate_wiring_test.sh`, `tools/step_bodies_test.sh`,
   `tools/release_check_test.sh` and `tools/juce_pin_test.sh` — as does
@@ -1801,10 +1804,12 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Two more run the run's code rather than its text: the range dump
+    allowance. Three more run the run's code rather than its text: the range dump
     step, and the whole Intel 10.11 block — the swap, the installer told not to
     scan, both bounded waits, the restore and the staging — are extracted out of
-    `build-dmg.sh` and driven with shims. A stub that hangs for twenty seconds
+    `build-dmg.sh` and driven with shims, as is the cleanup a failed run ends
+    through, which has to copy the logs its own messages name out to `dist/logs`
+    and leave a green run with nothing. A stub that hangs for twenty seconds
     under a one-second ceiling gives the sentence a stalled run prints, the stop
     and the death of the process it started; the block case also runs the same
     block three more ways, so the swap is read from the order the shims record,

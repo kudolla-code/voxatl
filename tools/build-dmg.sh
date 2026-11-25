@@ -176,7 +176,8 @@ record=""
 # Both live in one directory that a single trap deletes however this script
 # stops — `die` included — and the closing steps read the tool list up to the
 # last one, so it has to survive until the exit trap runs rather than be removed
-# by hand at each end.
+# by hand at each end. What that trap does on the way out is below: a failed run
+# keeps its logs before the directory goes.
 workdir="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-build.XXXXXX")"
 
 # Where the install goes. A release build runs on somebody's Mac, and the two
@@ -225,7 +226,47 @@ printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
 # and leaves the log as the only clue.
 host_ceiling="${VOXATL_HOST_CEILING:-600}"
 case "$host_ceiling" in ''|*[!0-9]*) host_ceiling=600 ;; esac
-legacy_swap_traps 'rm -rf "$workdir"'
+# ---- what a failed run leaves behind --------------------------------------
+# Every message this run dies with names a log: some in this work directory,
+# which the trap below deletes with the record and the tool list, some at
+# /tmp/voxatl-*.log, which a hosted runner throws away with the machine. A
+# failure nobody can read is a failure nobody can act on, so anything but a
+# clean finish copies them out first — to dist/logs unless VOXATL_LOG_DIR names
+# another place — and .github/workflows/clean-package.yml uploads that
+# directory when the job fails. A green run keeps nothing: its logs are in the
+# job log, and a local build does not grow a directory nobody asked for.
+build_ok=0
+started="$workdir/started"
+: > "$started"
+keep_logs() {
+    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log copied=0
+    for log in "$workdir"/*.log /tmp/voxatl-*.log; do
+        [ -f "$log" ] || continue
+        # Only this run's: a /tmp log older than the stamp belongs to a build
+        # whose failure has already been read, and uploading it says nothing
+        # true about this one.
+        [ "$log" -nt "$started" ] || continue
+        # The directory is made only once there is something in it, so a run
+        # that died before it wrote a log leaves no empty one behind — and it is
+        # emptied first, so what a reader is handed is this run's logs rather
+        # than one from a failure that was already diagnosed.
+        if [ "$copied" -eq 0 ]; then
+            rm -rf "$kept"
+            mkdir -p "$kept" || return 0
+            copied=1
+        fi
+        cp "$log" "$kept/" 2>/dev/null || true
+    done
+    if [ "$copied" -eq 1 ]; then
+        printf 'logs kept in %s\n' "$kept"
+    fi
+    return 0
+}
+run_cleanup() { # the exit trap: a failed run's logs, then the work directory
+    [ "$build_ok" -eq 1 ] || keep_logs
+    rm -rf "$workdir"
+}
+legacy_swap_traps 'run_cleanup'
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
 python3() {  # remember the script a step is running, then run it for real
@@ -1743,3 +1784,6 @@ fi
 
 step "done"
 publish_hash
+# The one line a successful run ends on: until it is here, the cleanup keeps the
+# logs, so a failure between any two steps above still leaves them to read.
+build_ok=1
