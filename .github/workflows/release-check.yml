@@ -272,16 +272,20 @@ jobs:
             exit 0
           fi
           record=aax/VoxAtl.aaxplugin.validated.txt
-          checks="$(sed -n 's/^checks  *//p' "$record" | head -1)"
-          case "$checks" in
-            *--allow-adhoc*)
+          # The guard appends its flags after the verdict, comma-separated:
+          # "117, no failures, --allow-adhoc". Matching that as a substring would
+          # also refuse a line that names the flag without carrying it, so the
+          # value is held between commas and the flag matched as one item of the
+          # list. One sed and no `head`: every record has one checks line, and
+          # under pipefail a closed pipe is a failed step.
+          checks="$(sed -n 's/^checks  *//p' "$record")"
+          case ", $checks," in
+            *", --allow-adhoc,"*)
               echo "::error::$record is the guard's record for an ad-hoc bundle ('$checks'): Pro Tools will not load it, so a release pairs a bundle signed with tools/sign-aax.sh and its .signed.txt, which needs vars.PACE_SIGNING and PACE's credentials"
               exit 1 ;;
-            "")
+            ", ,")
               echo "::error::$record states no checks line, so nothing there says what the guard passed"
               exit 1 ;;
-            *)
-              echo "the guard recorded a bundle it read without --allow-adhoc: $checks" ;;
           esac
 
       # The signer's record is compared when the run uploaded one: a release ships

@@ -651,6 +651,16 @@ if [ "$bundle_condition" = "github.event_name == 'workflow_dispatch'" ]; then
 else
     fail "the bundle-record refusal is not dispatch-only (if: '${bundle_condition:-none}')"
 fi
+# The two refusals answer one question about two artefacts, and neither is worth
+# much alone: an ad-hoc image with a signed bundle, or a Developer ID image with
+# a guard record, still describes a release nobody can install both halves of.
+# Both being dispatch-only is what the automatic half depends on, so the pair is
+# held to the same condition rather than each to its own literal.
+if [ "${condition:-}" = "${bundle_condition:-}" ] && [ -n "${condition:-}" ]; then
+    ok "and carries the image refusal's own condition, so the pair cannot drift"
+else
+    fail "the two dispatch refusals differ (image: '${condition:-none}', bundle: '${bundle_condition:-none}'): one artefact would be held to a release and the other not"
+fi
 
 aax_tree="$work/aax-record"
 mkdir -p "$aax_tree/aax"
@@ -686,6 +696,16 @@ if [ "$rc" -eq 0 ]; then
     ok "a guard record from a bundle read without --allow-adhoc passes"
 else
     fail "a guard record without --allow-adhoc is refused (exit $rc: $(tail -1 "$aax_tree/out"))"
+fi
+
+# The flag has to be carried, not merely named. Before the comma-delimited match
+# this line was refused for saying the bundle was read without the flag, which is
+# the opposite of what it reports.
+run_bundle "117, no failures, read without --allow-adhoc" 0
+if [ "$rc" -eq 0 ]; then
+    ok "a checks line that names the flag without carrying it is not a refusal"
+else
+    fail "a checks line naming --allow-adhoc without the flag refuses (exit $rc: $(tail -1 "$aax_tree/out"))"
 fi
 
 summary
