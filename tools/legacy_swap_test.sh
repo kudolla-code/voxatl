@@ -47,9 +47,10 @@ absent() { if [ -e "$2" ]; then fail "$1 ($2 is there)"; else ok "$1"; fi }
 # ---- the setup this test drives is the packaging's -------------------------
 
 # A test of a shared file proves nothing if the packaging stops using it, so the
-# four lines build-dmg.sh has to have are checked here: it sources this file,
+# four lines the packaging has to have are checked here: it sources this file,
 # puts its workdir in the same exit trap, arms before the Intel build goes on and
-# restores after it.
+# restores after it. The last two are in the 10.11 step, which is where the Intel
+# build goes on and comes back off, and the first two are still in build-dmg.sh.
 packaging="$root/tools/build-dmg.sh"
 contains "the packaging sources the restore setup this test drives" \
          'tools/legacy-swap.sh' "$packaging"
@@ -60,10 +61,11 @@ contains "the packaging removes its workdir from the same exit trap" \
          'legacy_swap_traps '\''run_cleanup'\''' "$packaging"
 contains "and the cleanup that trap names removes it" \
          'rm -rf "$workdir"' "$packaging"
+step="$root/tools/legacy-step.sh"
 contains "the packaging arms the restore this test interrupts" \
-         'legacy_swap_arm "$legacy_installer" dist/plugins' "$packaging"
+         'legacy_swap_arm "$legacy_installer" dist/plugins' "$step"
 contains "the packaging puts the shipped bundles back through it" \
-         'legacy_swap_restore \' "$packaging"
+         'legacy_swap_restore \' "$step"
 
 au_marker() { # au_marker <box> — what the installed Audio Unit says it is
     "$1/home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl" 2>/dev/null
