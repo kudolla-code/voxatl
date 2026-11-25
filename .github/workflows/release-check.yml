@@ -123,6 +123,18 @@ jobs:
           gh run download "$IMAGE_RUN" -n voxatl-dmg -D image
           test -f image/dist/stage/CHECKS.txt
 
+      # The image itself, not only its record: a record can be honest about an
+      # ad-hoc signature and still describe something that opens on the Mac that
+      # built it and nowhere else. `--release` refuses that, and a ticket nobody
+      # stapled, which is what makes an image a release one rather than a proof
+      # one. Every image this job can see was built on a runner, and a runner has
+      # no certificate, so the refusal is the ordinary answer here until a
+      # --notarise build is the artefact being paired.
+      - name: the image is one a release can ship
+        run: |
+          set -euo pipefail
+          bash tools/verify-image.sh --release image/dist/VoxAtl.dmg
+
       # Both records the AAX run uploaded, into the same directory, so the step
       # below finds whichever of the two that run left.
       - name: the AAX run's records

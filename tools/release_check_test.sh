@@ -338,5 +338,50 @@ printf 'commit          91a0bb3c55de\n' > "$tree/aax/VoxAtl.aaxplugin.signed.txt
 run_step "a signed bundle from another commit, beside a guard record that agrees" 1 \
     "the image names $commit and the bundle 91a0bb3c55de"
 
+# ---- the image is one a release can ship ------------------------------------
+# The record says what the build saw; the image says what a downloader gets. The
+# verifier's --release mode refuses the ad-hoc record every runner produces, and a
+# ticket nobody stapled, so it is the one check that tells a release image from a
+# proof one — and this job, holding both artefacts, is where it belongs. The step
+# body is run against a stub verify-image.sh: the flag, the path, and the fact that
+# a refusal fails the job.
+ship="$(step_body 'verify-image.sh --release')"
+if [ -n "$ship" ]; then
+    ok "a step holds the downloaded image to the release mode"
+else
+    fail "release-check.yml has no step running verify-image.sh --release: an ad-hoc image would pass every gate"
+fi
+ship_tree="$work/ship"
+mkdir -p "$ship_tree/tools" "$ship_tree/image/dist"
+cat > "$ship_tree/tools/verify-image.sh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" > "$SHIP_ARGS"
+exit "${SHIP_RC:-0}"
+STUB
+chmod +x "$ship_tree/tools/verify-image.sh"
+printf '%s\n' "$ship" > "$ship_tree/step.sh"
+run_ship() { # run_ship <what the stub verify-image.sh answers>
+    rc=0
+    ( cd "$ship_tree" && SHIP_ARGS="$ship_tree/args" SHIP_RC="$1" \
+        bash "$ship_tree/step.sh" ) > "$ship_tree/out" 2>&1 || rc=$?
+}
+run_ship 0
+if [ "$(cat "$ship_tree/args" 2>/dev/null)" = "--release image/dist/VoxAtl.dmg" ]; then
+    ok "and asks about the downloaded image, in release mode"
+else
+    fail "the step does not run verify-image.sh --release on image/dist/VoxAtl.dmg (args: $(cat "$ship_tree/args" 2>/dev/null))"
+fi
+if [ "$rc" -eq 0 ]; then
+    ok "a release image passes that step"
+else
+    fail "a release image passes that step (got $rc: $(tail -1 "$ship_tree/out"))"
+fi
+run_ship 1
+if [ "$rc" -ne 0 ]; then
+    ok "an image the release mode refuses fails the job"
+else
+    fail "the verifier's refusal does not fail the job"
+fi
+
 summary
 [ "$failures" -eq 0 ]
