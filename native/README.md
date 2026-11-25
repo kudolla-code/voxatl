@@ -840,6 +840,40 @@ halfway is worse than waiting for it. The image is only ever
 rebuilt from `dist/plugins/`, so a fresh `VoxAtl_All` build has to be copied there
 first — the root README has the exact sequence.
 
+### The waits a run makes
+
+Two supervisors, and the difference between them is the point: a ceiling that
+stops (`tools/auval-ceiling.sh`) is for waits where no answer is a failed check,
+and one that only reports (`tools/slow-watch.sh`) is for copies and Apple tools,
+where a stopped `ditto` leaves half a bundle in the image and a stopped `hdiutil`
+a volume mounted under a half-written file. The table is `tools/build-dmg.sh`
+plus `tools/legacy-step.sh`, which it sources; every value falls back to the
+default beside it when the variable is set to something that is not a number.
+
+| Waited on | Ceiling | When it runs out |
+| --- | --- | --- |
+| `host_test --ranges`, `host_test`, `host_test --state` | `VOXATL_HOST_CEILING`, 600 s | fatal: the run stops, naming the command and its log |
+| `auval`, the run's own scan | `VOXATL_AUVAL_CEILING`, 120 s | fatal; the step is skipped outright when no AU was installed |
+| Intel `auval` (`arch -x86_64`) | `VOXATL_AUVAL_CEILING`, 120 s | fatal, after the shipped pair is restored |
+| Intel `host_test` (`arch -x86_64`) | `VOXATL_HOST_CEILING`, 600 s | fatal, after the shipped pair is restored |
+| Rosetta probe (`arch -x86_64 /usr/bin/true`) | `VOXATL_INTEL_PROBE_CEILING`, 30 s | a skip: `Plug-Ins-10.11` is dropped, the reason noted, the image still written |
+| the cmake build, with the test targets it builds | `VOXATL_BUILD_SLOW_AFTER`, 900 s | reported only; the build finishes or fails on its own |
+| Intel pair staging, the app copy, `codesign --verify` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a copy or a seal that fails is fatal, a slow one is waited out |
+| `hdiutil create`, `hdiutil detach`, `stapler staple`, `stapler validate` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a broken image is caught by the verifier afterwards |
+| `xcrun notarytool submit --wait` | none | waits for Apple, however long the queue is |
+| `spctl --assess` after stapling | none | waits for Gatekeeper |
+| `codesign --sign` of a Developer ID (`--timestamp`) | none | waits for Apple's timestamp server |
+| `python3 -m cmake -B` on a fresh tree | none | waits for the configure |
+| the image's `Install Plug-Ins.command` | none | waits for the install; its own `auval` runs only when it installs for this Mac, and the Intel pair's step asks it to skip that scan |
+| `editor_snapshot`, `layout_check.py`, `selftest_check.py` | none | waits for the tool; the last drives headless Chrome |
+| `tools/verify-image.sh` over the finished image | none | waits for the verifier, whose own attach and detach are watched |
+
+So the launches that are actually bounded are the ones whose silence is a verdict
+— three host tests and two scans — and the Rosetta probe, whose silence is a
+skip. Everything a certificate or Apple's tooling is asked to do is either
+reported and waited out, or not bounded at all: notarisation in particular has
+no ceiling here, because Apple's queue is not this run's to shorten.
+
 The counts under *What was verified, and what could not be* are checked too,
 against the logs the packaging run writes rather than against anyone's memory:
 `Tools/readme_counts.py`
