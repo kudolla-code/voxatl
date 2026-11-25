@@ -136,9 +136,8 @@ has "and says the list and auval were left alone" "$out" \
 has_not "and never asks whether macOS can load it" "$out" \
     "checking that macOS can load the Audio Unit"
 # ---- a packaging run leaves the scan to its own fatal step ---------------
-# build-dmg.sh sets this for --install-here, because its own auval step is the one
-# that can fail the build: the installer's would be a second scan of the same cold
-# list and a second verdict in the same log.
+# build-dmg.sh sets this where its own auval step is the one that can fail the
+# build: a second scan would be another verdict in the same log.
 install skip auval-ok 0 1
 expect "the installer still succeeds when the scan is left to the run" 0 "$rc"
 has "and says where it went" "$out" "auval left to the packaging run's own step"

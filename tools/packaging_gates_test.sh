@@ -811,16 +811,26 @@ want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plis
 # 31. the packaging run asks the image's installer to leave auval to its own
 #     step. The installer's check reports and the run's is fatal, so both running
 #     means two scans of a cold list and two verdicts in one log; the call is what
-#     stops that, and only a real run can reach it.
+#     stops that, and only a real run can reach it. What is pinned is the
+#     invocation and the variable on it — not the whole line, so wrapping the call
+#     is not a failure while dropping the variable still is.
 name=build-dmg-auval-left-to-step
 cases=$((cases + 1))
 printf '\n== %s\n' "$name"
-for skip_call in 'VOXATL_SKIP_AUVAL=1 "$register_now" dist/plugins' \
-                 'VOXATL_SKIP_AUVAL=1 "$legacy_installer" dist/legacy'; do
-    if grep -Fq -- "$skip_call" tools/build-dmg.sh; then
+for skip_call in '"$register_now" dist/plugins' '"$legacy_installer" dist/legacy'; do
+    if awk -v call="$skip_call" '
+        { line[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++)
+                if (index(line[i], call) &&
+                    (index(line[i], "VOXATL_SKIP_AUVAL=1") ||
+                     (i > 1 && index(line[i - 1], "VOXATL_SKIP_AUVAL=1"))))
+                    exit 0
+            exit 1
+        }' tools/build-dmg.sh; then
         printf '  ok    the run asks the installer to leave auval alone: %s\n' "$skip_call"
     else
-        printf 'FAIL  %s: build-dmg.sh does not carry: %s\n' "$name" "$skip_call"
+        printf 'FAIL  %s: nothing hands %s a VOXATL_SKIP_AUVAL=1\n' "$name" "$skip_call"
         problems=$((problems + 1))
     fi
 done

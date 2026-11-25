@@ -126,11 +126,10 @@ else
     # one until this restarts. Failure here is normal with no host running.
     killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
 
-    # This check reports and never fails the install, because the copy above is
-    # compared byte for byte and its signature verified: a scan that refuses says
-    # nothing about what was installed. A packaging run has its own step, fatal and
-    # bounded, so it asks this one to stand down rather than paying for a second
-    # scan and logging two verdicts.
+    # This check reports and never fails the install: the copy above is compared
+    # byte for byte and its signature verified, so a scan that refuses says nothing
+    # about what was installed. A packaging run has its own step, fatal and
+    # bounded, so it asks this one to stand down.
     if [ "${VOXATL_SKIP_AUVAL:-0}" = "1" ]; then
         say ""
         say "  auval left to the packaging run's own step"
@@ -141,8 +140,7 @@ else
         auval_rc=0
         # Plain, and it can take minutes on a cold Audio Unit list: this is the
         # install a person started, and waiting is the one thing the image cannot
-        # do for them without shipping a second file to bound it. The run's own
-        # check is the bounded one, and it skips this scan.
+        # do for them without shipping a second file to bound it.
         auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 || auval_rc=$?
         if [ "$auval_rc" -eq 0 ]; then
             say "  auval: AU VALIDATION SUCCEEDED"
