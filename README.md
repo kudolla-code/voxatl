@@ -26,7 +26,7 @@ into `~/Library/Audio/Plug-Ins/Components` and `…/VST3`, compares each copy wi
 the image, clears the download flag, refreshes the AudioUnit list and runs
 `auval` — the same script `tools/build-dmg.sh` runs on every build, so the route a
 user takes is exercised there too, into a throwaway HOME unless `--install-here`
-is passed. That installer is the whole image: its `auval` is plain and unbounded,
+is passed. That installer is self-contained: `auval` there is plain and unbounded,
 because the first scan after the registrar restart can take minutes and the only
 way to bound it there would be a second file at the volume's root — a contract on
 everyone who opens the image for a wait only the person installing is watching.

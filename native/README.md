@@ -1387,8 +1387,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   pair and says it will not load there. The version is a `sw_vers` on `PATH` and
   the signature a stub, so nothing about the machine running it decides the
   answer.
-- `tools/install_auval_test.sh`: the installer — the only script a user runs,
-  and the whole of what the image carries — in both halves. Its auval branch has
+- `tools/install_auval_test.sh`: the installer — the only script a user runs —
+  in both halves. Its auval branch has
   two answers, two reports, and no report left behind: it validates; it refuses,
   and the last lines are printed under a line naming the failure, because the
   ~1200-line report is a thing to read rather than keep. The wait is plain and
@@ -1411,10 +1411,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   neither bundle. Each case reads the exit status, the sentence a person would
   see, and that `Done.` never appears: a run that carried on past a refusal is
   the thing this half is for. Its last case is the positive form of that: the
-  image is one file, so a script copied into a folder of its own must install
-  both bundles. `killall`, `codesign`, `sw_vers`, `auval`, `uname` and the
-  failing `cp` are stubs, HOME and TMPDIR are per case, so this Mac's system,
-  Audio Unit list and plug-in folders are never read; it needs macOS only.
+  image carries no helper for the installer, so a script copied into a folder of
+  its own must install both bundles. `killall`, `codesign`, `sw_vers`, `auval`,
+  `uname` and the failing `cp` are stubs, HOME and TMPDIR are per case, so this
+  Mac's system, Audio Unit list and plug-in folders are never read; it needs
+  macOS only.
 - `tools/slow_watch_test.sh`: the supervisor the run's copies and Apple tools are
   watched by. `tools/slow-watch.sh` reports a command that is still running after
   its limit and then waits for it — a stopped `ditto` leaves half a bundle in the
