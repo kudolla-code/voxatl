@@ -1799,7 +1799,13 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. The verifier's `--release` mode has a case each way: an ad-hoc
+    allowance. Two more run ceilings rather than matching them: the range dump's
+    step and the 10.11 auval block are extracted out of `build-dmg.sh` and given a
+    stub that hangs for twenty seconds with a one-second ceiling, so the sentence
+    a stalled run prints, the run's stop and the death of the process it started
+    are executed — `arch` is stubbed there too, so the case does not depend on
+    Rosetta being installed. The verifier's `--release` mode has a case each way:
+    an ad-hoc
     record it refuses, and a Developer ID image carrying its ticket it still
     accepts. `build-dmg.sh` does not pass it — a `--notarise` run has already
     refused an ad-hoc identity and stapled the ticket before it verifies, so the

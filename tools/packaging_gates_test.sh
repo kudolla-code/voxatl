@@ -876,6 +876,164 @@ else
     problems=$((problems + 1))
 fi
 
+# 36. the range dump's ceiling, executed. Until now the only pin on it was the
+#     shape of the call, and a stub that hangs answers what the grep cannot: the
+#     sentence a stalled run prints, and that the run stops rather than waiting.
+#     The step is extracted from build-dmg.sh and run with its own functions
+#     shimmed, as the plist step is, so it is the run's code that is driven.
+name=build-dmg-ranges-ceiling
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+ranges_tree="$work/ranges"
+mkdir -p "$ranges_tree/bin"
+# Bounded at the statement after it, not at the sentence it asserts: a run that
+# dropped the sentence would otherwise leave the extraction running to the end of
+# build-dmg.sh, and the case would execute a build instead of failing.
+awk '/^    run_within_ceiling "\$host_ceiling" "\$ranges_dump"/ {on=1}
+     on && /^    \[ "\$RUN_STATUS" -eq 0 \]/ {exit}
+     on {print}' tools/build-dmg.sh > "$ranges_tree/step.sh"
+# Only that something came out: what it says is the assertions below, and a guard
+# on the sentence would call a changed message an extraction failure.
+if [ -s "$ranges_tree/step.sh" ]; then
+    printf '  ok    the range dump step comes out of build-dmg.sh\n'
+else
+    printf 'FAIL  %s: the range dump step could not be extracted from build-dmg.sh\n' "$name"
+    problems=$((problems + 1))
+fi
+cat > "$ranges_tree/bin/host_test" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$$" > "$HOST_PID"
+exec sleep 20
+STUB
+chmod +x "$ranges_tree/bin/host_test"
+cat > "$ranges_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+host_ceiling="${VOXATL_HOST_CEILING:-600}"
+host_test="$tree/bin/host_test"
+ranges_dump="$tree/ranges.tsv"
+host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
+step() { printf '== %s\n' "$*"; }
+say()  { printf '%s\n' "$*"; }
+note() { printf 'NOTE %s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+. "$tree/step.sh"
+RUN
+ranges_status=0
+ranges_start=$SECONDS
+( cd "$ranges_tree" && HOST_PID="$ranges_tree/pid" VOXATL_HOST_CEILING=1 \
+    PATH="$ranges_tree/bin:$PATH" bash "$ranges_tree/run.sh" "$root" "$ranges_tree" ) \
+    > "$ranges_tree/out" 2>&1 || ranges_status=$?
+ranges_wait=$((SECONDS - ranges_start))
+if [ "$ranges_status" -eq 1 ]; then
+    printf '  ok    a range dump still running at the ceiling stops the run\n'
+else
+    printf 'FAIL  %s: the run answered %d instead of stopping\n' "$name" "$ranges_status"
+    problems=$((problems + 1))
+fi
+if grep -Fq "error: host_test was still running after 1s, so the range dump was stopped: $ranges_tree/bin/host_test --ranges (full log: $ranges_tree/ranges.tsv)" "$ranges_tree/out"; then
+    printf '  ok    and says what it was waiting on, how long, and which log\n'
+else
+    printf 'FAIL  %s: the ceiling sentence is not the one the run prints (%s)\n' "$name" "$(tr '\n' '|' < "$ranges_tree/out")"
+    problems=$((problems + 1))
+fi
+ranges_pid="$(cat "$ranges_tree/pid" 2>/dev/null || true)"
+if [ -n "$ranges_pid" ] && kill -0 "$ranges_pid" 2>/dev/null; then
+    printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' "$name" "$ranges_pid"
+    problems=$((problems + 1))
+else
+    printf '  ok    and the host_test it started is gone\n'
+fi
+if [ "$ranges_wait" -le 6 ]; then
+    printf '  ok    it stopped the dump instead of waiting it out (%ss for a 20s stub)\n' "$ranges_wait"
+else
+    printf 'FAIL  %s: the ceiling did not stop the dump (%ss for a 20s stub)\n' "$name" "$ranges_wait"
+    problems=$((problems + 1))
+fi
+
+# 37. the 10.11 auval's ceiling, executed. The block only runs inside a build
+#     with an installed Intel pair, but its text is a script: extracted and given
+#     a hanging auval and a one-second ceiling, it records the verdict and the
+#     sentence, and the run's own die is then run against them.
+name=build-dmg-legacy-auval-ceiling
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+legacy_tree="$work/legacy-auval"
+mkdir -p "$legacy_tree/bin"
+# Bounded at the next statement the run makes, for the same reason: the block
+# ends before the host test, whatever its sentences say.
+awk '/^            legacy_auval_rc=0$/ {on=1}
+     on && /^        if \[ "\$legacy_status" -eq 0 \]; then$/ {exit}
+     on {print}' tools/build-dmg.sh > "$legacy_tree/step.sh"
+if [ -s "$legacy_tree/step.sh" ]; then
+    printf '  ok    the 10.11 auval block comes out of build-dmg.sh\n'
+else
+    printf 'FAIL  %s: the 10.11 auval block could not be extracted from build-dmg.sh\n' "$name"
+    problems=$((problems + 1))
+fi
+grep -m1 'the 10.11 build did not load, so it is not staged' tools/build-dmg.sh \
+    > "$legacy_tree/die.sh"
+cat > "$legacy_tree/bin/auval" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$$" > "$AUVAL_PID"
+exec sleep 20
+STUB
+# arch is stubbed too: the stub runs natively, so this case tests the ceiling and
+# not whether the machine running it has Rosetta to put an x86_64 shell on.
+cat > "$legacy_tree/bin/arch" <<'STUB'
+#!/bin/sh
+while [ "${1#-}" != "$1" ]; do shift; done
+[ "$#" -gt 0 ] || { printf 'arch: no command\n' >&2; exit 1; }
+exec "$@"
+STUB
+chmod +x "$legacy_tree/bin/auval" "$legacy_tree/bin/arch"
+cat > "$legacy_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+workdir="$tree"
+legacy_status=0
+legacy_why=""
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+. "$tree/step.sh"
+printf 'LEGACY_STATUS=%s\n' "$legacy_status"
+printf 'LEGACY_WHY=%s\n' "$legacy_why"
+. "$tree/die.sh"
+RUN
+legacy_status_rc=0
+legacy_start=$SECONDS
+( cd "$legacy_tree" && AUVAL_PID="$legacy_tree/pid" VOXATL_AUVAL_CEILING=1 \
+    PATH="$legacy_tree/bin:$PATH" bash "$legacy_tree/run.sh" "$root" "$legacy_tree" ) \
+    > "$legacy_tree/out" 2>&1 || legacy_status_rc=$?
+legacy_wait=$((SECONDS - legacy_start))
+if grep -Fxq 'LEGACY_STATUS=1' "$legacy_tree/out" && [ "$legacy_status_rc" -eq 1 ]; then
+    printf '  ok    a stalled 10.11 auval is recorded as a failure, and the run dies\n'
+else
+    printf 'FAIL  %s: the block answered %d, status %s\n' "$name" "$legacy_status_rc" "$(grep -F 'LEGACY_STATUS=' "$legacy_tree/out" || echo none)"
+    problems=$((problems + 1))
+fi
+if grep -Fq 'error: auval on the 10.11 build was still running after 1s (arch -x86_64 auval -v aufx Vx01 VxAt, on the Intel copy the registrar had just been told about), so it was stopped: the 10.11 build did not load' "$legacy_tree/out"; then
+    printf '  ok    and the error the run ends with carries the reason and the remedy\n'
+else
+    printf 'FAIL  %s: the run error does not carry the ceiling (%s)\n' "$name" "$(tr '\n' '|' < "$legacy_tree/out")"
+    problems=$((problems + 1))
+fi
+legacy_pid="$(cat "$legacy_tree/pid" 2>/dev/null || true)"
+if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
+    printf 'FAIL  %s: the auval it started outlived the ceiling (pid %s)\n' "$name" "$legacy_pid"
+    problems=$((problems + 1))
+else
+    printf '  ok    and the auval it started is gone\n'
+fi
+if [ "$legacy_wait" -le 6 ]; then
+    printf '  ok    it stopped the scan instead of waiting it out (%ss for a 20s stub)\n' "$legacy_wait"
+else
+    printf 'FAIL  %s: the ceiling did not stop the scan (%ss for a 20s stub)\n' "$name" "$legacy_wait"
+    problems=$((problems + 1))
+fi
+
 # 33. a release image that is ad-hoc. The verifier says what it sees either way;
 #     what --release adds is that seeing it is not enough — an ad-hoc image runs on
 #     the Mac that built it, and a release is a Developer ID signature with the
