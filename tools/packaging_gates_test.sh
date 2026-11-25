@@ -877,15 +877,95 @@ else
     printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
     problems=$((problems + 1))
 fi
-# The probe is in the 10.11 step now, and tools/legacy_step_test.sh drives it
-# with a stub that never answers; pinned here is that it is still bounded.
-if grep -Fq 'run_within_ceiling "$legacy_probe_ceiling"' tools/legacy-step.sh \
-    && grep -Fq 'arch -x86_64 /usr/bin/true' tools/legacy-step.sh \
-    && grep -Fq 'legacy_probe_ceiling="${VOXATL_INTEL_PROBE_CEILING:-30}"' tools/legacy-step.sh \
-    && ! grep -Fq 'elif ! arch -x86_64 /usr/bin/true' tools/legacy-step.sh; then
-    printf '  ok    the Rosetta probe waits at most 30s by default, and a prompt is a skip\n'
+# The Intel probe's ceiling, executed. What stood here read the call: a grep can
+# say the wait is bounded, not that the bound stops anything or that a Mac which
+# refuses is told apart from one that only asked. The probe lives in the step file
+# and legacy_step_test.sh stubs `arch` to answer at once, so the wait itself is
+# driven here: the probe and its default are extracted, the poll is sourced, and a
+# stub `arch` gives the three answers macOS can give.
+probe_tree="$work/intel-probe"
+mkdir -p "$probe_tree/bin" "$probe_tree/work"
+awk '/^legacy_probe=""$/ {on=1} on {print} on && /^}$/ {exit}' \
+    tools/legacy-step.sh > "$probe_tree/probe-block.sh"
+if grep -q '^legacy_intel_runs() {' "$probe_tree/probe-block.sh" \
+    && [ "$(tail -1 "$probe_tree/probe-block.sh")" = '}' ]; then
+    printf '  ok    the probe and its ceiling come out of the 10.11 step\n'
 else
-    printf 'FAIL  %s: the Intel-execution probe is not bounded\n' "$name"
+    printf 'FAIL  %s: the Intel probe could not be extracted from legacy-step.sh\n' "$name"
+    problems=$((problems + 1))
+fi
+cat > "$probe_tree/bin/arch" <<'STUB'
+#!/bin/sh
+case "${PROBE_MODE:-runs}" in
+    hang)   exec /bin/sleep 60 ;;
+    refuse) exit 1 ;;
+    *)      exit 0 ;;
+esac
+STUB
+chmod +x "$probe_tree/bin/arch"
+cat > "$probe_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+. "$tree/probe-block.sh"
+workdir="$tree/work"
+rc=0
+legacy_intel_runs || rc=$?
+printf 'rc=%s status=%s ceiling=%s\n' "$rc" "$RUN_STATUS" "$legacy_probe_ceiling"
+printf 'why=%s\n' "$legacy_probe"
+RUN
+probe() { # probe <mode> <ceiling>: one answer, with the ceiling asked for
+    local mode="$1" ceiling="$2"
+    ( cd "$probe_tree" && PATH="$probe_tree/bin:$PATH" PROBE_MODE="$mode" \
+        VOXATL_INTEL_PROBE_CEILING="$ceiling" \
+        bash run.sh "$root" "$probe_tree" 2>&1 )
+}
+# A Mac that runs the Intel build answers at once, and the ceiling it did not
+# need is the 30s default — read here, not from the line that writes it.
+runs_out="$(probe runs "")"
+if printf '%s\n' "$runs_out" | grep -qx 'rc=0 status=0 ceiling=30' \
+    && [ -z "$(printf '%s\n' "$runs_out" | sed -n 's/^why=//p')" ]; then
+    printf '  ok    a Mac that can run it answers at once, under the 30s default\n'
+else
+    printf 'FAIL  %s: the probe did not answer at once under its default (%s)\n' \
+        "$name" "$(printf '%s' "$runs_out" | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# A prompt that never answers: the ceiling stops it, the reason says what waited
+# and for how long, and the log the skip names is where the answer would have been.
+hang_start=$SECONDS
+hang_out="$(probe hang 1)"
+hang_wait=$((SECONDS - hang_start))
+if printf '%s\n' "$hang_out" | grep -qx 'rc=1 status=143 ceiling=1' \
+    && printf '%s\n' "$hang_out" \
+        | grep -Fq 'why=did not answer whether it can run the Intel build in 1s (arch -x86_64 /usr/bin/true, which waits on a Rosetta prompt)' \
+    && [ -f "$probe_tree/work/intel-probe.log" ] && [ "$hang_wait" -le 5 ]; then
+    printf '  ok    a prompt still waiting is stopped at the ceiling, in %ss, and says why\n' \
+        "$hang_wait"
+else
+    printf 'FAIL  %s: a hanging probe was not stopped at its ceiling (%s, %ss)\n' \
+        "$name" "$(printf '%s' "$hang_out" | tr '\n' '|')" "$hang_wait"
+    problems=$((problems + 1))
+fi
+# And a Mac that answers no is not reported as a prompt: the two reasons are
+# different repairs (install Rosetta, or find an Intel Mac), so they are read
+# apart here as well as written apart.
+refuse_out="$(probe refuse 30)"
+if printf '%s\n' "$refuse_out" | grep -qx 'rc=1 status=1 ceiling=30' \
+    && printf '%s\n' "$refuse_out" \
+        | grep -Fq 'why=cannot execute the x86_64 build and has no Rosetta'; then
+    printf '  ok    a Mac that answers no is a different answer from a Mac that never did\n'
+else
+    printf 'FAIL  %s: a refusing Mac was not told apart from a hanging one (%s)\n' \
+        "$name" "$(printf '%s' "$refuse_out" | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# What the extraction cannot show is that the stage still asks: one line at the
+# call site, since the whole point of a bounded probe is that the step uses it.
+if grep -Fq 'elif ! legacy_intel_runs' tools/legacy-step.sh; then
+    printf '  ok    and the 10.11 step still asks it before staging the Intel pair\n'
+else
+    printf 'FAIL  %s: the 10.11 step no longer asks the bounded probe\n' "$name"
     problems=$((problems + 1))
 fi
 

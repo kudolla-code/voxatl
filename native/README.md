@@ -1934,8 +1934,9 @@ The headless proof, and why this Mac cannot show it:
     and the tool fingerprints are skips, and a checkout that has lost
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
-    allowance. Three run the run's own waits rather than their text — the range
-    dump, the host test and the state round trip — and a fourth the cleanup a
+    allowance. Four run the run's own waits rather than their text — the range
+    dump, the host test, the state round trip and the Intel probe, which a
+    hanging `arch` stops at a one-second ceiling — and a fifth the cleanup a
     failed run ends through, which has to copy the logs its messages name — the
     run's own auval, the Intel scan's and the Rosetta probe's, all written in the
     work directory the trap then deletes — out to `dist/logs`, name each file it
