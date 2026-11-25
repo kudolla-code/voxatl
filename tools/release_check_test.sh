@@ -69,6 +69,17 @@ step_if() { # step_if <text its run: block carries> -> that step's if:, if any
     ' "$root/.github/workflows/release-check.yml" "$1"
 }
 
+step_index() { # step_index <text its run: block carries> -> its place in the job
+    ruby -ryaml -e '
+        needle = ARGV[1]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each_with_index do |s, i|
+                print i if s.is_a?(Hash) && s["run"].to_s.include?(needle)
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml" "$1"
+}
+
 body="$work/compare.sh"
 if step_body same_source.sh > "$body" 2> "$work/ruby.log" && [ -s "$body" ]; then
     ok "release-check.yml has a step that compares the two records"
@@ -557,6 +568,23 @@ if [ "$verify_condition" = "github.event_name == 'workflow_dispatch'" ]; then
     ok "and only a dispatch runs it, so the automatic half still pairs"
 else
     fail "the release-mode step is not dispatch-only (if: '${verify_condition:-none}'): it would refuse every tag's image"
+fi
+# The record is the claim; the file is what a downloader gets. The claim is
+# refused first, so a dispatch naming an image whose record is ad-hoc or silent
+# does not pay to mount and signature-check it — and the verifier cannot start
+# holding the file to an identity the record never named. The order is the step
+# list's, so it is read from there rather than from the prose that says it.
+if [ "${verify_condition:-}" = "${condition:-}" ] && [ -n "${condition:-}" ]; then
+    ok "and is gated exactly as the record check is, so neither runs without the other"
+else
+    fail "the verifier and the record check are gated differently (record: '${condition:-none}', verifier: '${verify_condition:-none}')"
+fi
+record_index="$(step_index 'signature="$(sed')"
+verify_index="$(step_index 'verify-image.sh --release')"
+if [ -n "$record_index" ] && [ -n "$verify_index" ] && [ "$record_index" -lt "$verify_index" ]; then
+    ok "and runs after the record's signature is refused, so a refused image is never mounted"
+else
+    fail "the release verifier does not follow the record's signature check (record at ${record_index:-none}, verifier at ${verify_index:-none}): the file would be checked before the claim, or a refused record would still mount the image"
 fi
 verify_tree="$work/verify"
 mkdir -p "$verify_tree/tools" "$verify_tree/image/dist"
