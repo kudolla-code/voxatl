@@ -48,6 +48,7 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/keep-logs.sh"   # a failure keeps its logs where a runner can read them
 checks=0
 failures=0
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
@@ -86,7 +87,7 @@ fi
 # `synchronize` never runs on a push to an open pull request, and `[closed]`
 # alone runs after the merge, which is the post-merge gate this test already
 # refuses for a job woken only by a push to main.
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'keep_logs_if_failed "$failures" "$tmp"; rm -rf "$tmp"' EXIT
 prs="$tmp/prs"; runs="$tmp/runs"; mkdir -p "$prs" "$runs"
 cache() { # cache <workflow file> -> $prs/<name> and $runs/<name>, 1 when it will not parse
     ruby -ryaml -e '
@@ -899,21 +900,27 @@ else
     gwf="$root/.github/workflows/gate-wiring.yml"
     counts="$(ruby -ryaml -e '
         w = YAML.load_file(ARGV[0])
-        steps = uses = 0
+        steps = uses = conditional = conditional_uses = 0
         (w["jobs"] || {}).each_value do |j|
             next unless j.is_a?(Hash)
             Array(j["steps"]).each do |s|
                 next unless s.is_a?(Hash)
                 steps += 1
                 uses += 1 if s["uses"]
+                if s["if"]
+                    conditional += 1
+                    conditional_uses += 1 if s["uses"]
+                end
             end
         end
-        puts "#{steps} #{uses}"
+        puts "#{steps} #{uses} #{conditional} #{conditional_uses}"
     ' "$gwf" 2>&1)"
-    if ! printf '%s' "$counts" | grep -qE '^[0-9]+ [0-9]+$'; then
+    if ! printf '%s' "$counts" | grep -qE '^[0-9]+ [0-9]+ [0-9]+ [0-9]+$'; then
         fail "could not count the steps of gate-wiring.yml: $(printf '%s' "$counts" | head -1)"
     else
-        steps="${counts% *}"; uses="${counts#* }"
+        steps="${counts%% *}"; rest="${counts#* }"
+        uses="${rest%% *}"; rest="${rest#* }"
+        conditional="${rest% *}"; conditional_uses="${rest#* }"
         walked="$(GATE_WIRING_WALKED=1 bash "$root/tools/run_workflow.sh" \
             --stub-uses "$gwf" 2>&1)"; rc=$?
         if [ "$rc" = 0 ]; then
@@ -921,25 +928,99 @@ else
         else
             fail "gate-wiring.yml walks with --stub-uses to the end (exit $rc: $(printf '%s\n' "$walked" | tail -1))"
         fi
+        # The skips are the steps carrying an `if:`. A runner weighs the condition
+        # before it would need the shell or the action, so the walk skips such a
+        # step for its condition and never for a missing stub — which is how the
+        # upload a failing job needs stays out of the walk without being passed
+        # over. Any skip that names something else is a step the walk dropped.
         skips="$(printf '%s\n' "$walked" | grep -c '^skip ' || true)"
-        if [ "$skips" = 0 ]; then
-            ok "the walk skips nothing: all $steps step(s) of the job run or are stubbed"
+        if [ "$skips" = "$conditional" ] \
+            && ! printf '%s\n' "$walked" | grep '^skip ' | grep -qv '(if: '; then
+            ok "the walk skips only the $conditional step(s) carrying an if:, each for its condition"
         else
-            fail "the walk skipped $skips step(s): $(printf '%s\n' "$walked" | grep '^skip ' | head -2 | tr '\n' ';')"
+            fail "the walk skipped $skips step(s) where $conditional carry an if: ($(printf '%s\n' "$walked" | grep '^skip ' | head -2 | tr '\n' ';'))"
         fi
         stubs="$(printf '%s\n' "$walked" | grep -c '^stub ' || true)"
-        if [ "$stubs" = "$uses" ]; then
-            ok "all $uses uses: step(s) in the job are stubbed, so none is passed over"
+        if [ "$stubs" = "$((uses - conditional_uses))" ]; then
+            ok "all $((uses - conditional_uses)) uses: step(s) the walk reaches are stubbed, so none is passed over"
         else
-            fail "$uses uses: step(s) in gate-wiring.yml but $stubs stubbed: a new action needs a stub here"
+            fail "$((uses - conditional_uses)) uses: step(s) in gate-wiring.yml the walk reaches but $stubs stubbed: a new action needs a stub here"
         fi
-        if printf '%s\n' "$walked" | grep -qF "$steps step(s) ran in order, none failed"; then
-            ok "the walk reports all $steps steps of the job ran, as the README says"
+        if printf '%s\n' "$walked" | grep -qF "$((steps - conditional)) step(s) ran in order, none failed"; then
+            ok "the walk reports all $((steps - conditional)) steps it could run ran, as the README says"
         else
-            fail "the walk reports '$(printf '%s\n' "$walked" | tail -1)', not $steps steps"
+            fail "the walk reports '$(printf '%s\n' "$walked" | tail -1)', not $((steps - conditional)) steps"
         fi
     fi
 fi
+
+# ---- what a failing suite leaves to read ----------------------------------
+# The gate jobs run suites whose scans are written into a work directory their own
+# exit trap removes, and the sentences a failing case prints name those files. On
+# a runner the machine goes with the job, so the only copy is the one taken before
+# the trap: tools/keep-logs.sh's, into dist/logs. Three halves are checked here —
+# the keeper itself, the suites that call it, and the jobs that upload what it
+# kept — because any one of them missing makes a remote failure unreadable while
+# the other two are in place.
+logs_tree="$tmp/keep"
+mkdir -p "$logs_tree/work" "$logs_tree/out/logs"
+printf 'the scan said no\n' > "$logs_tree/work/auval.log"
+printf 'no answer from Rosetta\n' > "$logs_tree/work/intel-probe.log"
+printf 'a note, not a log\n' > "$logs_tree/work/notes.txt"
+printf 'an earlier failure\n' > "$logs_tree/out/logs/earlier-failure.log"
+kept_out="$(VOXATL_LOG_DIR="$logs_tree/out/logs" keep_logs_now "$logs_tree/work" 2>&1)"
+if [ -f "$logs_tree/out/logs/auval.log" ] \
+    && [ -f "$logs_tree/out/logs/intel-probe.log" ] \
+    && [ ! -e "$logs_tree/out/logs/notes.txt" ] \
+    && [ ! -e "$logs_tree/out/logs/earlier-failure.log" ]; then
+    ok "a failing suite's work directory keeps its logs and nothing else"
+else
+    fail "what was kept is not that run's logs ($(ls "$logs_tree/out/logs" 2>/dev/null | tr '\n' ' '))"
+fi
+if printf '%s\n' "$kept_out" | grep -qF 'logs kept in' \
+    && printf '%s\n' "$kept_out" | grep -qF 'auval.log'; then
+    ok "and names each file it kept, so a reader knows what to open"
+else
+    fail "the keeper did not name what it kept ($(printf '%s' "$kept_out" | tr '\n' '|'))"
+fi
+VOXATL_LOG_DIR="$logs_tree/pass" keep_logs_if_failed 0 "$logs_tree/work" >/dev/null 2>&1
+if [ ! -e "$logs_tree/pass" ]; then
+    ok "a suite that passed keeps nothing, so a checkout grows no directory"
+else
+    fail "a passing suite kept logs in $logs_tree/pass"
+fi
+
+# Each suite the gate jobs run that writes logs calls the keeper from its trap.
+for suite in auval_step_test step_bodies_test release_check_test gate_wiring_test; do
+    if grep -qF '. "$root/tools/keep-logs.sh"' "$root/tools/$suite.sh" \
+        && grep -qF 'keep_logs_if_failed "$failures"' "$root/tools/$suite.sh"; then
+        ok "$suite.sh keeps its logs before its trap removes them"
+    else
+        fail "$suite.sh does not keep its logs on failure: a remote reader gets nothing"
+    fi
+done
+
+# And every job that runs them uploads that directory when it failed — the gate's
+# two, and the packaging job, whose own keeper runs for its own reasons.
+for want in "gate-wiring.yml wiring" "gate-wiring.yml bash32" "clean-package.yml package"; do
+    wf="${want% *}"; job="${want#* }"
+    got="$(ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        job = (w["jobs"] || {})[ARGV[1]]
+        found = job.is_a?(Hash) && Array(job["steps"]).any? do |s|
+            next false unless s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/upload-artifact")
+            next false unless s["if"].to_s.strip == "failure()"
+            path = s["with"].is_a?(Hash) ? s["with"]["path"].to_s : ""
+            path.split("\n").map(&:strip).include?("dist/logs")
+        end
+        puts(found ? "yes" : "no")
+    ' "$root/.github/workflows/$wf" "$job" 2>&1)"
+    if [ "$got" = yes ]; then
+        ok "$wf's $job job uploads dist/logs when it fails"
+    else
+        fail "$wf's $job job does not upload dist/logs on failure, so its suites' logs die with the runner ($got)"
+    fi
+done
 
 # And the guarantee end to end, not only in the scan it calls: the whole suite run
 # against a tree holding one unreadable workflow has to stop at one failure and a
@@ -949,8 +1030,12 @@ fi
 tree="$tmp/tree"
 mkdir -p "$tree/tools" "$tree/.github/workflows"
 cp "$root/tools/gate_wiring_test.sh" "$tree/tools/gate_wiring_test.sh"
+cp "$root/tools/keep-logs.sh" "$tree/tools/keep-logs.sh"
 printf 'name: "unterminated\n' > "$tree/.github/workflows/only.yml"
-out="$(GATE_WIRING_SELF_RUN=1 bash "$tree/tools/gate_wiring_test.sh" 2>&1)"; rc=$?
+# Its own logs directory: this copy fails on purpose, and a suite that kept its
+# logs into the checkout's dist/logs would leave the directory behind here.
+out="$(GATE_WIRING_SELF_RUN=1 VOXATL_LOG_DIR="$tree/logs" \
+    bash "$tree/tools/gate_wiring_test.sh" 2>&1)"; rc=$?
 ones="$(printf '%s' "$out" | grep -c '^FAIL' || true)"
 if [ "$rc" != 0 ] && [ "$ones" = 1 ] && printf '%s' "$out" | grep -qF 'only.yml ('; then
     ok "run against a tree with one unreadable workflow, it stops at one failure and exits non-zero"

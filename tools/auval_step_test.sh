@@ -19,6 +19,7 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/keep-logs.sh"   # a failure keeps its logs where a runner can read them
 
 checks=0
 failures=0
@@ -41,7 +42,7 @@ has_not() { # has_not <what> <text> <line it must not hold>
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-auval-step.XXXXXX")"
 # The runs that empty PATH to hide auval still need a shell: this one, by path.
 bash_bin="$(command -v bash)"
-cleanup() { rm -rf "$work"; }
+cleanup() { keep_logs_if_failed "$failures" "$work"; rm -rf "$work"; }
 trap cleanup EXIT
 
 # Three auval's, each in a directory of its own, first on PATH. The slow one

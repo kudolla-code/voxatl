@@ -27,6 +27,7 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/keep-logs.sh"   # a failure keeps its logs where a runner can read them
 checks=0
 failures=0
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
@@ -34,7 +35,7 @@ fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n'
 summary() { printf '\nstep_bodies  %d checks, %d failures\n' "$checks" "$failures"; }
 
 work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/voxatl-step-bodies.XXXXXX")" && pwd -P)"
-trap 'rm -rf "$work"' EXIT
+trap 'keep_logs_if_failed "$failures" "$work"; rm -rf "$work"' EXIT
 mkdir -p "$work/temp"
 
 # Ruby's YAML is the reader the workflows themselves are written for; python3

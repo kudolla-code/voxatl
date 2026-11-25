@@ -912,12 +912,13 @@ anchored to their logs by `Tools/readme_counts.py`.
 - **The 10.11 pair is hand-built.** `tools/build-legacy.sh` makes it, not
   `build-dmg.sh`, and only an install-capable run stages it into the image, so
   a `--no-install` run validates its `BUILD.txt` and plists and leaves it out.
-- **The failure upload has no test.** `clean-package.yml`'s
-  `clean-package-record` and `clean-package-logs` artifacts parse as YAML and
-  nothing more; no failed run has produced one. What the second would carry is
-  tested — the cleanup that copies a failed run's logs out is driven at both
-  exits — but the `uses:` step itself is named and skipped here, so which files
-  reach the runner's artifact store is unread.
+- **No failed run has uploaded anything.** The `dist/logs` uploads are read by
+  `tools/gate_wiring_test.sh` — `if: failure()`, the path, in both gate jobs and
+  in the packaging one — and what they would carry is driven at both exits, by
+  `tools/keep-logs.sh` for the suites and by `build-dmg.sh`'s own copy for the
+  packaging run. What no run here has done is upload one: an artifact reaches the
+  runner's store through a step no walk executes, so `clean-package-record` is
+  still a `uses:` step named and skipped.
 - **Ruby is assumed.** Four suites read the workflows with it —
   `tools/gate_wiring_test.sh`, `tools/step_bodies_test.sh`,
   `tools/release_check_test.sh` and `tools/juce_pin_test.sh` — as does
@@ -1245,16 +1246,27 @@ anchored to their logs by `Tools/readme_counts.py`.
   end to end by running this suite against a scratch tree with one unreadable
   workflow and asking for one failure and a non-zero exit. The workflow itself
   is walked on every run: `tools/run_workflow.sh --stub-uses gate-wiring.yml`,
-  with the step and `uses:` counts read out of the YAML, so a step added later
-  that the walker skips — a `uses:` step it has no stub for above all — fails
-  here instead of leaving the "walked end to end" claim true only in prose. It
+  with the steps, the `uses:` steps and the steps carrying an `if:` counted out
+  of the YAML, so a step added later that the walker passes over fails here
+  instead of leaving the "walked end to end" claim true only in prose: the walk
+  skips a conditional step for its condition and nothing else, which is how the
+  upload a failing job needs stays out of it without being dropped. It
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build. A second job in that file runs the same
   suite list on `macos-14`, because all of it is bash and the steps it guards
   run where `bash` is 3.2: `mapfile`, `${x,,}` or `declare -A` passes on ubuntu
   and fails the step it was written for, and a suite that only ever ran on 5.1
-  would call that green.
+  would call that green. Both jobs upload `dist/logs` when they fail, and so
+  does the packaging job: a suite writes its scans into a work directory its own
+  exit trap removes, and the sentences a failing case prints name files in it,
+  so `tools/keep-logs.sh` copies the `.log` files out before the trap runs and
+  prints each one by name. The suite drives that keeper — a failing directory
+  kept and an earlier failure's file dropped, a passing suite leaving nothing —
+  reads the four gate suites for the call in their traps, and reads all three
+  jobs for a `uses: actions/upload-artifact` step under `if: failure()` whose
+  path is `dist/logs`, because either half missing leaves a remote failure
+  unreadable while the other looks right.
 - `tools/run_workflow.sh`: the workflows' `run:` bodies, executed here in file
   order. This repository has no remote, so no workflow has ever run; `--list`
   prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
