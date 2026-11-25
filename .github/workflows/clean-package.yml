@@ -248,8 +248,19 @@ jobs:
       # The verifier's decisions on fixture images with stubbed codesign, spctl and
       # xcrun: every branch a record can reach, plus the two steps build-dmg.sh has
       # to call. The fixtures are the bundles this run just built, so it follows it.
-      - name: the gates refuse what they say
-        run: bash tools/packaging_gates_test.sh
+      #
+      # Two steps, because the suite has two phases: the run cases read scripts and
+      # take seconds, the image cases each mount a disk image and are most of the
+      # wall clock. Apart, a runner slow at mounting names its own step and its own
+      # minutes instead of reading as a red change with nothing to point at, and the
+      # suite prints which phase took how long against its budget.
+      - name: the gates themselves, the run cases
+        timeout-minutes: 10
+        run: bash tools/packaging_gates_test.sh --phase run
+
+      - name: the gates themselves, the mounted image cases
+        timeout-minutes: 30
+        run: bash tools/packaging_gates_test.sh --phase images
 
       # The record, and the run's own words, when it failed. The package step
       # tees its output to $RUNNER_TEMP/package.log, so the verifier's FAIL lines

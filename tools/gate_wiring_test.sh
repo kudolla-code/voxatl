@@ -418,6 +418,22 @@ unreached() { # unreached <workflow files> <subjects> -> the subjects none reach
     printf '%s' "$missing"
 }
 
+# The packaging gates run in two phases, and a workflow step asks for one at a
+# time: the mounted image cases are most of the wall clock, and the run cases take
+# seconds. Both have to be reached by a step — a workflow that kept the fast phase
+# and dropped the slow one would leave half the gates green by absence while the
+# README still says they run, which is the same failure this file exists for, one
+# level down.
+for phase in images run; do
+    # both spellings a step may use: `--phase run` and `--phase=run`
+    if grep -rqE "bash tools/packaging_gates_test\.sh --phase[ =]$phase([[:space:]]|$)" \
+            "$root"/.github/workflows/*.yml; then
+        ok "a workflow step runs the packaging gates' $phase phase"
+    else
+        fail "no workflow step runs 'bash tools/packaging_gates_test.sh --phase $phase': the $phase half of the packaging gates would stop running"
+    fi
+done
+
 for suite in "$root"/tools/*_test.sh; do
     name="$(basename "$suite")"
     where="$(step_in "$name" | head -1)"

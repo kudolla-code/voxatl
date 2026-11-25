@@ -17,7 +17,8 @@
 #
 # The order puts the seconds-long suites first and the two long ones last, so a
 # broken installer or a stale ceiling is reported in the first minute rather than
-# after packaging_gates_test.sh has spent twelve. A failure does not stop the
+# after packaging_gates_test.sh has spent its few minutes on mounted images. A
+# failure does not stop the
 # pass: the last line says how many there were, and each one's tail is printed.
 #
 # clean_install_test.sh is not in it. It is MANUAL, installs into this Mac's real

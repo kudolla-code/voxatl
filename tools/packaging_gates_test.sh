@@ -2,7 +2,14 @@
 # Prove the verifier decides what it says it decides, on fixture images and a
 # machine with no certificate.
 #
-#   bash tools/packaging_gates_test.sh
+#   bash tools/packaging_gates_test.sh              # both phases
+#   bash tools/packaging_gates_test.sh --phase run   # the script cases only
+#   bash tools/packaging_gates_test.sh --phase images
+#
+# The two phases exist so a workflow can give each its own step and minutes: the
+# mounted image cases are most of the wall clock, the run cases take seconds, and
+# the summary prints which phase took how long against a budget it warns past
+# rather than fails on.
 #
 # Each image case gets its own copy of a small disk image built from the real bundles
 # this tree produced, and a record in the shape the verifier reads, with stubs for
@@ -45,6 +52,36 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
+
+# The gates run in two phases. The image cases each mount a disk image and are
+# most of the wall clock; the run cases only read scripts and execute pieces of
+# them. A workflow step asks for one phase at a time, so a runner that is slow at
+# mounting spends its own step's minutes and the log names which half was slow,
+# rather than the whole suite turning red as one number. `all` is the default, so
+# a checkout can still run everything in one command.
+phase=all
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --phase)
+            phase="${2:-}"
+            shift 2 || shift ;;
+        --phase=*) phase="${1#*=}"; shift ;;
+        *)
+            printf 'usage: bash tools/packaging_gates_test.sh [--phase images|run|all]\n' >&2
+            exit 2 ;;
+    esac
+done
+case "$phase" in
+    images|run|all) ;;
+    *)
+        printf 'error: --phase takes images, run or all, not %s\n' "$phase" >&2
+        exit 2 ;;
+esac
+images=0
+if [ "$phase" = all ] || [ "$phase" = images ]; then images=1; fi
+runs=0
+if [ "$phase" = all ] || [ "$phase" = run ]; then runs=1; fi
+started=$SECONDS
 
 bash -n "${BASH_SOURCE[0]}" 2>/dev/null \
     || { printf 'error: %s does not parse\n' "${BASH_SOURCE[0]}" >&2; exit 2; }
@@ -101,6 +138,18 @@ _tidy() {
 trap _tidy EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+cases=0
+problems=0
+skipped=0
+
+# ---- the image cases' fixtures (not built by --phase run) --------------------
+# From here to the first case are the stubs the verifier is answered from and the
+# one read-write image every image case copies — hdiutil create alone costs about
+# ten seconds and 96 MB — plus the helpers those cases use. The run cases further
+# down read build-dmg.sh and execute pieces of it, and need none of this, so a run
+# phase starts at the counters above and skips to its own block.
+if [ "$images" = 1 ]; then
 
 stub="$work/stub"
 mkdir -p "$stub"
@@ -240,11 +289,7 @@ volume() {
     ditto "$vst_src" "$vol/Plug-Ins-10.11/VoxAtl.vst3"
 }
 
-# ---- the cases ---------------------------------------------------------------
-
-cases=0
-problems=0
-skipped=0
+# ---- the image cases' harness ------------------------------------------------
 begin() {
     name="$1"
     case_dir="$work/$name"
@@ -311,6 +356,13 @@ expect_zero_failures() {
         && grep -Eq '^verify  .*  [0-9]+ checks, 0 failures' "$log" \
         || { printf 'FAIL  %s: expected no failures naming %s, got %s\n' "$name" "$img" "$(grep -E '^verify  ' "$log" | tail -1)"; problems=$((problems + 1)); }
 }
+
+fi
+
+# ---- the image cases ---------------------------------------------------------
+# The mounted ones: each is a copy of the fixture image with one thing changed,
+# and each costs a mount and a verifier run.
+if [ "$images" = 1 ]; then
 
 # 1. the ordinary image: ad-hoc, every check that can run passes
 begin clean-ad-hoc
@@ -668,6 +720,14 @@ cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
 want "FAIL  the record states no version this script can read, so no plist's version is checked"
+fi
+
+# ---- the run cases -----------------------------------------------------------
+# These read build-dmg.sh's calls and execute pieces of it out of the file, with
+# no image and no mount: what a real run would cost in time is replaced by reading
+# the call it makes. `--phase run` is this block, `--phase images` is the rest, and
+# the default `all` is both.
+if [ "$runs" = 1 ]; then
 
 # 26. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
@@ -796,6 +856,10 @@ else
     problems=$((problems + 1))
 fi
 
+fi
+
+if [ "$images" = 1 ]; then
+
 # 29. the Intel pair's plists are held to the record too: its floor comes from
 #     its own line, and a legacy build left at another version stops the image
 #     rather than shipping panels that report a number the plug-ins beside them
@@ -823,6 +887,10 @@ cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
 finish
 expect_rc 1
 want "FAIL  VoxAtl.app/Contents/Frameworks/Updater.framework/Resources/Info.plist is a plist in the image that this script does not read, so nothing holds its version and floor to the record"
+
+fi
+
+if [ "$runs" = 1 ]; then
 
 # 31. the packaging run asks the image's installer to leave auval to its own
 #     step. The installer's check reports and the run's is fatal, so both running
@@ -1245,6 +1313,10 @@ else
     problems=$((problems + 1))
 fi
 
+fi
+
+if [ "$images" = 1 ]; then
+
 # 33. a release image that is ad-hoc. The verifier says what it sees either way;
 #     what --release adds is that seeing it is not enough — an ad-hoc image runs on
 #     the Mac that built it, and a release is a Developer ID signature with the
@@ -1340,6 +1412,10 @@ finish
 expect_rc 1
 want "ok    the image carries no bundle but the AU and the VST3"
 want "FAIL  the volume's root holds .Trashes"
+
+fi
+
+if [ "$runs" = 1 ]; then
 
 # 38. what a failed run leaves behind. Every message build-dmg.sh dies with names
 #     a log, and two of the places those logs live are gone by the time anyone
@@ -1495,9 +1571,34 @@ else
 fi
 rm -f "$stale_log" "$fresh_log"
 
+fi
+
+# ---- how long it took --------------------------------------------------------
+# The budget is a clock, not a gate. A runner slow at mounting is not a change
+# that broke anything, so going past it prints the note and leaves the exit status
+# alone — the step's own timeout-minutes is what stops a hang. The number is here
+# so a slow run reads as slow, naming its phase, instead of as a red change with
+# nothing to point at.
+elapsed=$((SECONDS - started))
+case "$phase" in
+    # Under the step timeouts in clean-package.yml and headless-proof.yml (30 and
+    # 10 minutes), so the note comes before the kill rather than after it, and well
+    # over what a healthy Mac spends — about three minutes for the images and
+    # fifteen seconds for the run cases.
+    images) budget="${VOXATL_GATES_IMAGE_BUDGET:-1200}" ;;
+    run)    budget="${VOXATL_GATES_RUN_BUDGET:-300}" ;;
+    *)      budget="${VOXATL_GATES_BUDGET:-1500}" ;;
+esac
+
 printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
 [ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
 printf '\n'
+printf 'packaging gates (%s)  %dm %02ds of a %dm %02ds budget\n' "$phase" \
+    $((elapsed / 60)) $((elapsed % 60)) $((budget / 60)) $((budget % 60))
+if [ "$elapsed" -gt "$budget" ]; then
+    printf 'SLOW  the %s phase passed but took %dm %02ds, past its %dm %02ds budget: a slow runner, not a failing change\n' \
+        "$phase" $((elapsed / 60)) $((elapsed % 60)) $((budget / 60)) $((budget % 60))
+fi
 printf 'stubbed codesign, spctl and xcrun in the image cases; the run cases read\n'
 printf 'build-dmg.sh'"'"'s calls, and one runs its plist step out of the file.\n'
 printf 'this proves the verifier'"'"'s decisions and the run'"'"'s calls, not Apple'"'"'s tools.\n'
