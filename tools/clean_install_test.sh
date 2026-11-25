@@ -147,8 +147,29 @@ else
     ok "the image is mounted read-only"
 fi
 
-for path in "VoxAtl.app" "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3" \
-            "Install Plug-Ins.command" "READ ME FIRST.txt"; do
+# The image's root is the verifier's list, not a second copy of it: a name added
+# to tools/verify-image.sh's allowlist is required here too, and one removed stops
+# being required, so the two cannot contradict each other after a change to what
+# the image carries. Two entries are not required of any one image — the
+# --no-checks stamp is written instead of CHECKS.txt, and Plug-Ins-10.11 is only
+# staged by a run that could load it — so they are skipped by name below.
+verifier_root=()
+while IFS= read -r name; do
+    verifier_root+=("$name")
+done < <(sed -n '/^root_expected=(/,/)/p' "$root/tools/verify-image.sh" \
+         | grep -o '"[^"]*"' | tr -d '"')
+if [ "${#verifier_root[@]}" -ge 5 ]; then
+    ok "the verifier's root list could be read (${#verifier_root[@]} names)"
+else
+    fail "the verifier's root list could be read (${#verifier_root[@]} names)"
+fi
+for name in "${verifier_root[@]}"; do
+    case "$name" in
+        CHECKS-NOT-RUN.txt|Plug-Ins-10.11) continue ;;
+    esac
+    present "the image carries $name" "$vol/$name"
+done
+for path in "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"; do
     present "the image carries $path" "$vol/$path"
 done
 if [ -x "$vol/Install Plug-Ins.command" ]; then

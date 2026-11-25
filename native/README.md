@@ -1745,7 +1745,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   VoxAtl: it mounts the image read-only, runs `Install Plug-Ins.command` against
   the folder beside it, and requires what landed to be the image's bundles byte
   for byte, signed, unquarantined, validated by `auval` and loaded by
-  `host_test` — then removes them and requires the AU to stop validating and the
+  `host_test` — and takes the image's root from the verifier's own allowlist,
+  rather than keeping a second copy of it, so a file added to one is required by
+  the other — then removes them and requires the AU to stop validating and the
   VST3 to stop loading. It installs once more from a copy of the folder that was
   quarantined first, because an image built here never carries that flag: what
   lands has to come out clean. Anything already installed is copied aside and
