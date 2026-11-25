@@ -1672,7 +1672,17 @@ anchored to their logs by `Tools/readme_counts.py`.
   in as an https URL with the sha256 the build wrote beside it — and the job then
   fetches it, holds it to that hash, and reads the record from the image's own
   root, where it is the stage's `CHECKS.txt` byte for byte. The AAX run is still
-  found by commit, because the pair is the point. The automatic half does none of
+  found by commit, because the pair is the point. The procedure is four steps
+  and no new machinery:
+    1. `bash tools/build-dmg.sh --notarise` on the Mac that holds the Developer
+       ID, and keep `dist/VoxAtl.dmg` and `dist/VoxAtl.dmg.sha256`;
+    2. do not open the image in Finder on the way — a `.DS_Store` on the volume
+       is a root-allowlist refusal from `tools/verify-image.sh`;
+    3. put the file behind an https URL, a release asset once there is a remote;
+    4. dispatch `release-check.yml` at the image's commit with `image` and
+       `sha256`. The AAX run for that commit still has to exist: a release pairs
+       one image with one bundle, and the comparison is the point.
+  The automatic half does none of
   those, because a source check must pair whatever the tag's two runs built.
   Finding the runs from the commit is the point: two ids typed from memory
   can name runs of different commits, and nothing would say so
