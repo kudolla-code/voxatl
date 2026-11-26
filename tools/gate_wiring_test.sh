@@ -418,12 +418,39 @@ unreached() { # unreached <workflow files> <subjects> -> the subjects none reach
     printf '%s' "$missing"
 }
 
+# The minutes a step gets for one phase of the packaging gates: its own
+# timeout-minutes, or its job's when the step names none. A budget longer than the
+# step that runs it is a step killed mid-mount with nothing in the log to say which
+# half was slow, which is the failure the two phases exist to prevent, so the two
+# numbers are compared rather than left to whoever edits one of them.
+step_minutes() { # step_minutes <workflow> <phase> -> "<job> <minutes>", one a line
+    ruby -ryaml -e '
+        wf, phase = ARGV
+        doc = YAML.load_file(wf) rescue nil
+        jobs = doc.is_a?(Hash) ? doc["jobs"] : nil
+        exit 0 unless jobs.is_a?(Hash)
+        jobs.each do |job, spec|
+            next unless spec.is_a?(Hash) && spec["steps"].is_a?(Array)
+            spec["steps"].each do |step|
+                next unless step.is_a?(Hash)
+                run = step["run"].to_s
+                next unless run.include?("packaging_gates_test.sh")
+                next unless run.match?(/--phase[ =]#{Regexp.escape(phase)}(\s|$)/)
+                minutes = step["timeout-minutes"] || spec["timeout-minutes"]
+                puts "#{job} #{minutes}" unless minutes.nil?
+            end
+        end
+    ' "$1" "$2" 2>/dev/null
+}
+
 # The packaging gates run in two phases, and a workflow step asks for one at a
 # time: the mounted image cases are most of the wall clock, and the run cases take
 # seconds. Both have to be reached by a step — a workflow that kept the fast phase
 # and dropped the slow one would leave half the gates green by absence while the
 # README still says they run, which is the same failure this file exists for, one
-# level down.
+# level down — and the step that runs one has to be given longer than the budget
+# that phase states, or the budget's SLOW note is printed to a process already
+# killed.
 for phase in images run; do
     # both spellings a step may use: `--phase run` and `--phase=run`
     if grep -rqE "bash tools/packaging_gates_test\.sh --phase[ =]$phase([[:space:]]|$)" \
@@ -432,6 +459,27 @@ for phase in images run; do
     else
         fail "no workflow step runs 'bash tools/packaging_gates_test.sh --phase $phase': the $phase half of the packaging gates would stop running"
     fi
+    case "$phase" in
+        images) budget_name=VOXATL_GATES_IMAGE_BUDGET ;;
+        run)    budget_name=VOXATL_GATES_RUN_BUDGET ;;
+    esac
+    budget="$(grep -o "$budget_name:-[0-9]*" "$root/tools/packaging_gates_test.sh" \
+        | head -1 | sed 's/.*:-//')"
+    if [ -n "$budget" ]; then
+        ok "the packaging gates state a ${budget}s budget for $phase"
+    else
+        fail "packaging_gates_test.sh states no $budget_name: its summary compares against nothing"
+    fi
+    for wf in "$root"/.github/workflows/*.yml; do
+        while read -r sjob smins; do
+            [ -n "${sjob:-}" ] || continue
+            if [ "$((smins * 60))" -gt "$budget" ]; then
+                ok "the $phase budget fits $sjob's ${smins}m step ($(basename "$wf"))"
+            else
+                fail "the $phase budget of ${budget}s is not under $sjob's ${smins}m step in $(basename "$wf"): the SLOW note could never print"
+            fi
+        done <<< "$(step_minutes "$wf" "$phase")"
+    done
 done
 
 for suite in "$root"/tools/*_test.sh; do

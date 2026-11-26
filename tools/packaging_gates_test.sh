@@ -9,7 +9,11 @@
 # The two phases exist so a workflow can give each its own step and minutes: the
 # mounted image cases are most of the wall clock, the run cases take seconds, and
 # the summary prints which phase took how long against a budget it warns past
-# rather than fails on.
+# rather than fails on. The budgets are 1200s for images, 300s for run and 1500s
+# for both, each overridable by its own VOXATL_GATES_*_BUDGET: they sit well under
+# the 30m and 10m the two phases are given by the steps that run them, so a slow
+# runner reads as SLOW and names its half instead of dying at the step's kill.
+# tools/gate_wiring_test.sh holds each budget below every step that runs it.
 #
 # Each image case gets its own copy of a small disk image built from the real bundles
 # this tree produced, and a record in the shape the verifier reads, with stubs for
@@ -68,6 +72,7 @@ while [ $# -gt 0 ]; do
         --phase=*) phase="${1#*=}"; shift ;;
         *)
             printf 'usage: bash tools/packaging_gates_test.sh [--phase images|run|all]\n' >&2
+            printf 'budgets: images 1200s, run 300s, all 1500s (VOXATL_GATES_*_BUDGET)\n' >&2
             exit 2 ;;
     esac
 done

@@ -2190,11 +2190,15 @@ The headless proof, and why this Mac cannot show it:
     waits-table row stops the job that builds the run, not only the wiring job.
     And it runs in two phases, `--phase images` and `--phase run`: the mounted
     cases are most of the wall clock, the script-only ones take seconds, and a
-    workflow step asks for one at a time with its own minutes, each printing the
-    phase, the time it took and its budget — a budget it warns past rather than
-    fails, since a runner slow at mounting is not a change that broke anything.
+    workflow step asks for one at a time with its own minutes — 30 for the images,
+    10 for the run cases — each printing the phase, the time it took and its budget
+    of 1200s and 300s (1500s for both, each overridable by its own
+    `VOXATL_GATES_*_BUDGET`): a budget it warns past rather than fails, since a
+    runner slow at mounting is not a change that broke anything.
     `tools/gate_wiring_test.sh` holds both phases to a step, so half the suite
-    cannot stop running while this bullet still says it does. Three further cases read the packaging run's script rather than
+    cannot stop running while this bullet still says it does, and holds each
+    budget under the minutes of every step that runs that phase — a budget outgrown
+    by its step would be a kill before the note it exists to print. Three further cases read the packaging run's script rather than
     run it: that it asks `dist/plugins` the payload rule, that it still calls
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's
