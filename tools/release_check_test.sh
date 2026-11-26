@@ -652,12 +652,12 @@ fi
 # The step body is run against a stub verifier, so the flag, the path and a
 # refusal that fails the job are decided here rather than in a workflow nobody
 # can run.
+#
+# No case asks whether such a step exists: the body below is what gets executed,
+# and a workflow without the step leaves an empty script whose stub never runs, so
+# the args assertion fails on a missing file. A separate grep would pass and fail
+# with the same input and only add a way to be wrong about it.
 verify_step="$(step_body 'verify-image.sh --release')"
-if [ -n "$verify_step" ]; then
-    ok "a step puts the downloaded image to the verifier's release mode"
-else
-    fail "release-check.yml no longer runs verify-image.sh --release: a record naming a Developer ID would be believed about an image nobody notarised"
-fi
 verify_condition="$(step_if 'verify-image.sh --release')"
 if [ "$verify_condition" = "github.event_name == 'workflow_dispatch'" ]; then
     ok "and only a dispatch runs it, so the automatic half still pairs"
