@@ -250,6 +250,28 @@ expect "and no auval was started at all" 0 "$(grep -c '^auval$' "$calls" || true
 has_not "and it mentions no report, because it scanned nothing" "$out" "is kept at"
 
 
+# ---- what --help prints ---------------------------------------------------
+# The help is the script's own opening comment, so the block above its maintainer
+# marker is the whole of what a person installing is told — and it is the one part
+# of this file that is edited every time the install changes and read by nobody who
+# sees the source. Nothing else ran it, so it is run here.
+help_rc=0
+help_out="$(bash "$image/Install Plug-Ins.command" --help 2>&1)" || help_rc=$?
+expect "doing --help exits 0" 0 "$help_rc"
+has "it names the command the image carries" "$help_out" "Install Plug-Ins.command"
+has "and what the folder argument defaults to" "$help_out" \
+    "SOURCE defaults to the Plug-Ins folder"
+has "and that no administrator password is needed" "$help_out" \
+    "Nothing here needs an administrator password"
+has "and what the scan's wait is called" "$help_out" "VOXATL_AUVAL_CEILING"
+# The notes are for whoever edits this file: a reader of `--help` cannot have the
+# rest of the source, so a cross-reference there is a dead end and a test suite's
+# name is a leak of how the checks are built.
+has_not "without the maintainer notes" "$help_out" "notes for whoever maintains"
+has_not "and stops where they begin" "$help_out" \
+    "It is the same code the packaging step runs"
+has_not "and with no cross-reference to the suites" "$help_out" "_test.sh"
+
 # ---- the installer's refusals -----------------------------------------------
 # Every way the installer stops before "Done": one case per die site, on the
 # same image and the same stubs, each reading the exit status, the installer's

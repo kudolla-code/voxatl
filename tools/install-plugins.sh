@@ -5,6 +5,18 @@
 #   tools/install-plugins.sh [SOURCE]   # SOURCE defaults to the Plug-Ins folder
 #                                       # next to this script, or dist/plugins
 #
+# Nothing here needs an administrator password: both destinations are under your
+# own ~/Library. Each copy is compared byte for byte with the one in the image
+# before it is left there, and a host that was already open keeps its old list
+# until it is reloaded — so the install restarts the Audio Unit list and asks
+# macOS whether it can load the copy. That scan is bounded; VOXATL_AUVAL_CEILING
+# raises the wait.
+#
+# ---- notes for whoever maintains this -----------------------------------------
+# Everything above prints for `--help`, so it says what a person installing needs
+# and nothing about how the checks are built. The rest is for whoever edits this
+# file next.
+#
 # It is the same code the packaging step runs on this Mac (that is how the path a
 # user takes is exercised on every build), so the two can agree about what
 # "installed" means:
@@ -41,9 +53,8 @@
 #     it mid-swap, with no trap to put the shipped pair back: this install is that
 #     way back, and it clears the record it answered.
 #
-# Nothing here needs an administrator password: both destinations are under the
-# user's own ~/Library, and the system-wide /Library folders are deliberately not
-# touched.
+# The system-wide /Library folders are deliberately not touched: both destinations
+# are the user's own, and nothing here needs an administrator password.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -54,7 +65,13 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 
 case "${1:-}" in
-    -h|--help) awk 'NR > 1 { if (/^#/) print; else exit }' "$0"; exit 0 ;;
+    -h|--help)
+        # The opening comment is the help text up to the marker the maintainer notes
+        # start at; the marker itself and everything after it stay in the file.
+        awk 'NR > 1 { if ($0 !~ /^#/) exit
+                      if ($0 ~ /^# ---- notes for whoever maintains this/) exit
+                      sub(/^# ?/, ""); print }' "$0"
+        exit 0 ;;
 esac
 SOURCE="${1:-}"
 if [ -z "$SOURCE" ]; then
