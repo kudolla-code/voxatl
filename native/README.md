@@ -1554,7 +1554,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   restarts the registrar — its own step needs the new list — and leaves the scan
   to that step, which is fatal and bounded where this one reports and is neither.
   The other half is every refusal, one case per die site, which no suite beside
-  it reaches: no folder to install from and nothing beside the script to find, a
+  it reaches — and the last case reads those sites back out of the installer, so
+  a new refusal, or a message that grew a second half, fails here rather than
+  being met first by whoever ran the install: no folder to install from and
+  nothing beside the script to find, a
   folder that is not one, no `HOME` (`env -u`, with the installer's own sentence
   rather than bash's, which is why its destinations are built after that check),
   a system that is not macOS (a `uname` stub), a destination whose parent it

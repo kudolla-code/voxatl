@@ -10,8 +10,10 @@
 # stub that succeeds. A refusal and a ceiling keep the report and print the path
 # to it, because a person who closes that window has nothing else to send. The
 # other half is where it stops before "Done": one case per die site, so the
-# sentence a person meets is pinned rather than remembered. Both halves run on one
-# image, one set of stubs and a throwaway HOME per case.
+# sentence a person meets is pinned rather than remembered — and the last case
+# reads the sites back out of the installer, so a new refusal, or a message that
+# grew a second half, fails here instead of waiting for a person to meet it. Both
+# halves run on one image, one set of stubs and a throwaway HOME per case.
 #
 # The Mac's own audio is not part of this: `killall` and `codesign` are stubs too,
 # so the registrar this script restarts is a file of recorded calls, HOME is a
@@ -327,8 +329,8 @@ has_not "with nothing written" "$out" "Done."
 # ---- a bundle that does not verify ----------------------------------------
 install_from unsigned "$image/Plug-Ins" "$bad_sign"
 expect "a copy that does not verify stops the install" 1 "$rc"
-has "and says the image's copy is damaged" "$out" \
-    "error: the installed VoxAtl.component does not verify, so the copy in $image/Plug-Ins is damaged"
+has "and says the image's copy is damaged, and what to do about it" "$out" \
+    "error: the installed VoxAtl.component does not verify, so the copy in $image/Plug-Ins is damaged — get the image again"
 has_not "with nothing written" "$out" "Done."
 
 # ---- a folder holding neither bundle --------------------------------------
@@ -440,6 +442,34 @@ has "and names the bundle and the folder" "$out" \
     "error: cannot copy VoxAtl.component into $dir/home/Library/Audio/Plug-Ins/Components"
 has_not "with nothing written" "$out" "Done."
 
+# ---- every refusal is a case here ----------------------------------------
+# "One case per die site" is a claim about a file that other hands will edit: a
+# new refusal, or a message that grew a tail, would otherwise be pinned by nothing
+# and the first person to meet it would be the one the install stopped. So the
+# sites are read out of the installer and each message becomes a pattern with its
+# variables as wildcards — the case holds the sentence with the values it met, and
+# the whole of it, so a rewritten ending fails too. Comments are skipped: only a
+# line that is not prose can be an expectation.
+self="$root/tools/install_auval_test.sh"
+sites=0
+while IFS= read -r refusal; do
+    [ -n "$refusal" ] || continue
+    sites=$((sites + 1))
+    pattern="$(printf '%s' "$refusal" | awk '{
+        # variables first, so their $ is not escaped as a literal one
+        gsub(/\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?/, "\001")
+        gsub(/[][(){}*+?.^$|\\]/, "\\\\&")
+        gsub(/\001/, ".*")
+        print "error: " $0
+    }')"
+    if grep -Ev '^[[:space:]]*#' "$self" | grep -Eq -- "$pattern"; then
+        ok "the installer's refusal '$refusal' is expected by a case"
+    else
+        fail "no case expects the installer's refusal '$refusal': nothing ran it"
+    fi
+done <<< "$(sed -n 's/.*die "\([^"]*\)".*/\1/p' "$root/tools/install-plugins.sh")"
+expect "the installer's refusals were found, so the cases above are held to them" yes \
+    "$([ "$sites" -ge 10 ] && echo yes || echo no)"
 
 printf '\ninstaller  %d checks, %d failures\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]
