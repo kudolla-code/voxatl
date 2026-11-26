@@ -71,10 +71,23 @@ step() {
     # exists. A timestamp could not answer that: a check that passes and one that
     # fails a moment later can share a second.
     cksum "$workdir"/*.log /tmp/voxatl-*.log 2>/dev/null > "$logs_before" || true
+    # The step a failure belongs to, for the manifest the trap writes beside the
+    # logs: nobody reading a download of dist/logs has the job log that said it.
+    current_step="$*"
     printf '\n== %s\n' "$*"
 }
 say()  { printf '%s\n' "$*"; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+# The sentence goes to the work directory before the exit, so the trap can write
+# it into the folder of logs. A die in a subshell ends only that shell, and the
+# parent reports the failure in its own words: the file the trap reads is then
+# the parent's, which is the sentence the run ended with.
+die()  {
+    if [ -n "${workdir:-}" ] && [ -d "$workdir" ]; then
+        printf '%s\n' "$*" > "$workdir/died-with" || true
+    fi
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
 
 # This file's own syntax, before a run is trusted to it: an unbalanced quote leaves
 # every line above the break to run, prints a parse error at the end and still exits
@@ -292,6 +305,10 @@ case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # way. A check that passed keeps its log where it wrote it, for the steps that
 # read them — the counts step holds the README to those.
 build_ok=0
+# The status the shell was leaving with, read by the exit trap before the restore
+# runs: the restore always answers 0, so $? in the cleanup would call a cancelled
+# run 0, and only the trap knows it was a 143.
+failure_status=0
 logs_before="$workdir/logs-before"
 keep_logs() {
     local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log log_line copied=0
@@ -327,10 +344,40 @@ keep_logs() {
     return 0
 }
 run_cleanup() { # the exit trap: a failed run's logs, then the work directory
-    [ "$build_ok" -eq 1 ] || keep_logs
+    if [ "$build_ok" -ne 1 ]; then
+        keep_logs
+        write_failure_manifest "$failure_status"
+    fi
     rm -rf "$workdir"
 }
-legacy_swap_traps 'run_cleanup'
+# What the folder is a record of. The logs say what the checks printed; they do
+# not say which step died, what the run said about it, what state the sources
+# were in or what the run was asked to do — and the job log that does is not in a
+# download of dist/logs. One line each, with the logs beside it as the detail.
+write_failure_manifest() { # write_failure_manifest <status>
+    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" said commit
+    # Only beside logs: a step that kept none leaves no directory at all, and a
+    # manifest on its own is not a folder of logs.
+    [ -d "$kept" ] || return 0
+    said="$(sed -n 1p "$workdir/died-with" 2>/dev/null)" || said=""
+    if [ -z "$said" ]; then
+        said="a signal stopped the run before it said why"
+    fi
+    # The record's own commit line without its label: the state the sources were
+    # in when this run read them, which is what a reader has to check out.
+    commit="$(printf '%s' "${record_state:-}" | sed -n 's/^commit[[:space:]]*//p')"
+    [ -n "$commit" ] || commit="unknown: the sources had not been read yet"
+    {
+        printf 'voxatl failure\n'
+        printf 'step       %s\n' "${current_step:-before the first step}"
+        printf 'status     %s\n' "$1"
+        printf 'reason     %s\n' "$said"
+        printf 'commit     %s\n' "$commit"
+        printf 'arguments  %s\n' "${run_arguments:-none}"
+    } > "$kept/failure.txt" 2>/dev/null || return 0
+    printf '  %s\n' "${kept#"$root"/}/failure.txt"
+}
+legacy_swap_traps 'run_cleanup' failure_status
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
 python3() {  # remember the script a step is running, then run it for real

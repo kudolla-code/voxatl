@@ -65,7 +65,7 @@ contains "the packaging sources the restore setup this test drives" \
 # workdir: the name alone would pass a cleanup that stopped removing it, and the
 # removal alone would pass one no trap calls.
 contains "the packaging removes its workdir from the same exit trap" \
-         'legacy_swap_traps '\''run_cleanup'\''' "$packaging"
+         'legacy_swap_traps '\''run_cleanup'\'' failure_status' "$packaging"
 contains "and the cleanup that trap names removes it" \
          'rm -rf "$workdir"' "$packaging"
 step="$root/tools/legacy-step.sh"
@@ -146,15 +146,19 @@ STUB
     # The packaging run's step, without the Intel build: arm the restore, install
     # the Intel bundles, then wait to be cancelled. SWAP_TRAPS=off is the control.
     # The workdir and the trap that removes it are build-dmg.sh's: its exit trap is
-    # `legacy_swap_restore || true; run_cleanup`, and a cancelled run that leaves
-    # scratch files behind is a leak this test can see.
+    # `failure_status=$?; legacy_swap_restore || true; run_cleanup`, and a cancelled
+    # run that leaves scratch files behind is a leak this test can see. The status
+    # is written out here because it is the number the packaging's failure manifest
+    # prints, and the restore it runs after answers 0 whatever the run was doing.
     cat > "$box/driver" <<'DRIVER'
 #!/usr/bin/env bash
 set -u
 . "$SWAP_LIB"
 mkdir -p "$SWAP_DIR/workdir"
 : > "$SWAP_DIR/workdir/keep"
-[ "${SWAP_TRAPS:-on}" = on ] && legacy_swap_traps 'rm -rf "$SWAP_DIR/workdir"'
+write_status='printf "%s\n" "${SWAP_STATUS:-unset}" > "$SWAP_DIR/status"'
+[ "${SWAP_TRAPS:-on}" = on ] && \
+    legacy_swap_traps "$write_status; rm -rf \"$SWAP_DIR/workdir\"" SWAP_STATUS
 legacy_swap_arm "$SWAP_INSTALLER" "$SWAP_SHIPPED"
 "$SWAP_INSTALLER" "$SWAP_LEGACY" </dev/null >"$SWAP_DIR/legacy-install.log" 2>&1 || exit 1
 # SWAP_BREAK_INSTALLER stands in for an installer that went away after the swap.
@@ -170,7 +174,7 @@ DRIVER
 
 drive() { # drive <box> <TERM|INT|go> <on|off> — returns the driver's exit status
     local box="$1" how="$2" traps="$3" pid rc i
-    rm -rf "$box/home/Library" "$box/replaced" "$box/go"
+    rm -rf "$box/home/Library" "$box/replaced" "$box/go" "$box/status"
     HOME="$box/home" \
     PATH="$box/stubs:$PATH" \
     SWAP_LIB="$subject" \
@@ -230,6 +234,11 @@ cancelled() { # cancelled <signal> <expected exit status>
     absent "the marker is gone once the shipped pair is back" "$(marker_of "$box")"
     # cleanup: the exit trap removes the run's scratch directory, and the restore
     # is one install pass from the shipped folder rather than a second one.
+    # The trap hands the command after the restore the status the shell was leaving
+    # with, read before the restore runs. This is the number the packaging's failure
+    # manifest prints for the run, so a signal has to arrive as its own code.
+    expect "the trap names the status the $1 left with" "$2" \
+           "$(cat "$box/status" 2>/dev/null)"
     expect "the run had a workdir before the $1" yes "$([ -e "$box/workdir-before" ] && echo yes)"
     absent "the exit trap removed the run's workdir after $1" "$box/workdir"
     expect "the restore ran as one install pass after $1" 2 \

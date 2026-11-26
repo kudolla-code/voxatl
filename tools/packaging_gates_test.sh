@@ -1731,20 +1731,29 @@ awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit
 # writes a log, calls this, and writes the log that fails.
 awk '/^step\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+# The trap also writes the manifest, from the sentence die() recorded, so both
+# come out of the run rather than out of a fixture's idea of them.
+awk '/^write_failure_manifest\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+awk '/^die\(\)/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
     && grep -q '^discard_old_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^keep_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh" \
-    && grep -q '^step() {' "$logs_tree/cleanup.sh"; then
-    printf '  ok    the cleanup, the logs it keeps and the step it measures come out of build-dmg.sh\n'
+    && grep -q '^step() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^write_failure_manifest() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^die()' "$logs_tree/cleanup.sh"; then
+    printf '  ok    the cleanup, its manifest, the step and the die come out of %s\n' \
+        build-dmg.sh
 else
-    printf 'FAIL  %s: keep_logs, run_cleanup or step could not be extracted from build-dmg.sh\n' "$name"
+    printf 'FAIL  %s: a function the trap runs did not come out of build-dmg.sh\n' "$name"
     problems=$((problems + 1))
 fi
 # The flag is only honest at the very end: set any earlier, a run that died after
 # it would keep nothing, which is the failure this case exists for.
 last_line="$(awk 'NF { line = $0 } END { print line }' tools/build-dmg.sh)"
-if grep -Fq "legacy_swap_traps 'run_cleanup'" tools/build-dmg.sh \
+if grep -Fq "legacy_swap_traps 'run_cleanup' failure_status" tools/build-dmg.sh \
     && [ "$last_line" = 'build_ok=1' ]; then
     printf '  ok    and the exit trap runs it, and only the last line says the run finished\n'
 else
@@ -1755,12 +1764,15 @@ fi
 cat > "$logs_tree/run.sh" <<'RUN'
 set -u
 root="$1"; tree="$2"; build_ok="$3"; between="${4:-}"
-step_name="${5:-the check that failed}"
+step_name="${5:-the check that failed}"; failure_status="${6:-1}"
 # What the run's own functions expect on the way in: the tool list step() reads,
-# the list of logs it begins with, and a die() for the branch that would call it.
+# the list of logs it begins with, the record line the manifest prints and the
+# arguments the run was given. The status is the trap's, which reads it before
+# the restore runs; a case that writes no sentence is a run a signal stopped.
 workdir="$tree/workdir"; logs_before="$workdir/logs-before"; tools_ran="$tree/tools-ran"
+record_state="commit         0123456789ab"
+run_arguments="--install-here --no-checks"
 : > "$tools_ran"
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 . "$tree/cleanup.sh"
 discard_old_logs
 # The step begins here, so the logs already there are the ones it may not hand
@@ -1918,7 +1930,7 @@ if [ -d "$after/kept" ]; then after_kept="$(ls "$after/kept" | tr '\n' ' ')"; fi
 if [ "$after_rc" -eq 0 ] && [ -f "$after/kept/voxatl-fixture.host_test.log" ] \
     && [ ! -e "$after/kept/voxatl-fixture.parity.log" ] \
     && [ -f "$parity_log" ] \
-    && [ "$after_kept" = 'voxatl-fixture.host_test.log ' ]; then
+    && [ "$after_kept" = 'failure.txt voxatl-fixture.host_test.log ' ]; then
     printf '  ok    a failure after a check that passed keeps the failing step\047s log alone\n'
 else
     printf 'FAIL  %s: what was kept is not the failing step\047s log (%s)\n' \
@@ -1954,6 +1966,58 @@ if [ "$again_rc" -eq 0 ] && [ -f "$again/kept/voxatl-fixture.rewritten.log" ] \
 else
     printf 'FAIL  %s: a rewritten log the step began with was not kept (%s)\n' \
         "$name" "$(ls "$again/kept" 2>/dev/null | tr '\n' ' ')"
+    problems=$((problems + 1))
+fi
+# g. the folder says what it is logs of. A job uploads dist/logs and not its own
+#    log, so the step that died, the sentence it printed, the status the shell
+#    left with, the commit the run started from and the arguments it was given
+#    are written beside the logs. The sentence is the one the run's own die()
+#    recorded, so a reworded die is a changed manifest and not a stale one.
+manifests="$logs_tree/manifest"
+make_run "$manifests"
+cat > "$logs_tree/between-manifest.sh" <<MANIFEST
+printf 'the host refused the bundles\n' > "\$workdir/auval.log"
+# In a subshell: die() ends the shell it is called in, and what the trap reads is
+# the sentence it wrote before that.
+( die "auval did not validate the Audio Unit" )
+MANIFEST
+manifest_rc=0
+bash "$logs_tree/run.sh" "$manifests/fakeroot" "$manifests" 0 \
+    "$logs_tree/between-manifest.sh" "running auval" 1 > "$manifests/out" 2>&1 \
+    || manifest_rc=$?
+manifest="$manifests/fakeroot/dist/logs/failure.txt"
+if [ "$manifest_rc" -eq 0 ] && [ -f "$manifest" ] \
+    && [ -f "$manifests/fakeroot/dist/logs/auval.log" ] \
+    && grep -Fxq 'step       running auval' "$manifest" \
+    && grep -Fxq 'status     1' "$manifest" \
+    && grep -Fxq 'reason     auval did not validate the Audio Unit' "$manifest" \
+    && grep -Fxq 'commit     0123456789ab' "$manifest" \
+    && grep -Fxq 'arguments  --install-here --no-checks' "$manifest" \
+    && grep -Fq 'dist/logs/failure.txt' "$manifests/out"; then
+    printf '  ok    a failed run writes what the folder is a record of, beside them\n'
+else
+    printf 'FAIL  %s: the manifest is not what the run was (%s)\n' "$name" \
+        "$(sed -n '1,6p' "$manifest" 2>/dev/null | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# A cancelled run never reaches die(), so there is no sentence to print: the
+# status the trap read and the fact that nothing said why is the record.
+stopped="$logs_tree/stopped"
+make_run "$stopped"
+cat > "$logs_tree/between-stopped.sh" <<STOPPED
+printf 'half a line' > "\$workdir/host_test.log"
+STOPPED
+bash "$logs_tree/run.sh" "$stopped/fakeroot" "$stopped" 0 \
+    "$logs_tree/between-stopped.sh" "running the host test" 143 \
+    > "$stopped/out" 2>&1 || true
+stopped_manifest="$stopped/fakeroot/dist/logs/failure.txt"
+if grep -Fxq 'status     143' "$stopped_manifest" 2>/dev/null \
+    && grep -Fxq 'reason     a signal stopped the run before it said why' \
+        "$stopped_manifest" 2>/dev/null; then
+    printf '  ok    and a signal-stopped run says its status, not a sentence\n'
+else
+    printf 'FAIL  %s: a cancelled run wrote no status (%s)\n' "$name" \
+        "$(sed -n '1,6p' "$stopped_manifest" 2>/dev/null | tr '\n' '|')"
     problems=$((problems + 1))
 fi
 rm -f "$stale_log" "$fresh_log" "$parity_log" "$host_log" "$rewritten"

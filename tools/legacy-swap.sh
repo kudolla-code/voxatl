@@ -19,10 +19,14 @@
 #       signal has no step left to ask, so the restore owes the bytes and not a
 #       second scan of a cold list.
 #
-#   legacy_swap_traps <command to run after the restore>
+#   legacy_swap_traps <command to run after the restore> [status variable]
 #       Run the restore from EXIT. INT and TERM are turned into an exit — 130 and
 #       143, the codes a shell reports for them — because a signal does not run an
 #       EXIT trap by itself, so a Ctrl-C would skip the restore entirely.
+#       <status variable> is set to the status the shell was leaving with before
+#       the restore runs, for a command that has to report it: the restore answers
+#       0 whether or not the run that was cancelled had finished, so $? inside the
+#       command would call every cancelled run a clean one.
 #
 #   legacy_swap_recover <installer> <shipped-plugins-dir>
 #       Put back what a run that could not run a trap left. SIGKILL and a runner
@@ -99,11 +103,18 @@ legacy_swap_restore() {
     return 0
 }
 
-legacy_swap_traps() { # legacy_swap_traps <command after the restore>
+legacy_swap_traps() { # legacy_swap_traps <command> [status variable]
     # `|| true`: the restore has already said what went wrong, and a script running
     # under set -e must still reach the command after it — build-dmg.sh's workdir
     # is removed there — rather than leave it behind on the way out.
-    trap "legacy_swap_restore || true; $1" EXIT
+    #
+    # The status has to be read first, in the trap body: by the time the command
+    # runs, the last thing the shell did was the restore, and `$?` is its 0.
+    if [ -n "${2:-}" ]; then
+        trap "$2=\$?; legacy_swap_restore || true; $1" EXIT
+    else
+        trap "legacy_swap_restore || true; $1" EXIT
+    fi
     trap 'exit 130' INT
     trap 'exit 143' TERM
 }
