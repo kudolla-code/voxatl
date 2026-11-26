@@ -1578,11 +1578,14 @@ RUN
 # with an empty log and no pid files, while the poll still reported a stop. A run
 # that stopped a stub which never spoke proves nothing about the group, so the
 # launch is repeated with the ceiling doubled until the stub speaks; failing to
-# speak at 12s is not a slow machine, and the diagnostic below says which one it
-# was.
+# speak at 12s is not a slow machine. The windows are collected as they are
+# tried, because a red line saying "never wrote the pid" is only useful with the
+# one number that separates a slow machine from a broken fixture.
 group_ceiling=3
 group_try=1
+group_windows=""
 while :; do
+    group_windows="$group_windows ${group_ceiling}s"
     rm -f "$group_tree/child.pid" "$group_tree/grandchild.pid"
     group_status=0
     group_start=$SECONDS
@@ -1591,6 +1594,14 @@ while :; do
         bash "$group_tree/run.sh" "$root" "$group_tree" "$group_ceiling" ) \
         > "$group_tree/out" 2>&1 || group_status=$?
     group_wait=$((SECONDS - group_start))
+    # Which of the poll's two branches answered, kept for the pids below: a
+    # ceiling that fired and a command that finished on its own leave the same
+    # empty files and need different sentences.
+    if grep -qx 'ceiling 0' "$group_tree/out"; then
+        group_mode=finished
+    else
+        group_mode=stopped
+    fi
     if [ -s "$group_tree/child.pid" ] && [ -s "$group_tree/grandchild.pid" ]; then
         break
     fi
@@ -1603,8 +1614,11 @@ done
 if [ "$group_status" -eq 0 ] && grep -qx 'ceiling 2' "$group_tree/out"; then
     printf '  ok    a command still running at its ceiling is stopped, and says so\n'
 else
-    printf 'FAIL  %s: the poll answered %d (%s)\n' "$name" "$group_status" \
-        "$(tr '\n' '|' < "$group_tree/out")"
+    # Which branch did not fire, in the poll's own terms: 2 is the ceiling, 0 a
+    # command that finished on its own, which this stub cannot do, and no line at
+    # all is run.sh dying before it printed one.
+    printf 'FAIL  %s: the ceiling branch did not fire: the run answered %d (%s)\n' \
+        "$name" "$group_status" "$(tr '\n' '|' < "$group_tree/out")"
     problems=$((problems + 1))
 fi
 # The grandchild is reparented when its parent is killed, so it is given a moment
@@ -1622,18 +1636,31 @@ for role in child grandchild; do
     pid="$(cat "$group_tree/$role.pid" 2>/dev/null || true)"
     if [ -z "$pid" ]; then
         # A pid the stub never wrote is a case that proves nothing, not a process
-        # that survived. The ceiling stopped it between the fork and its first
-        # line: this is the fixture losing its race with its own clock, and the
-        # ceiling and the wait are here so the next reader does not go looking for
-        # a group that outlived a stop.
-        printf 'FAIL  %s: the stub never wrote the %s pid at a %ss ceiling (%ss): ' \
-            "$name" "$role" "$group_ceiling" "$group_wait"
-        printf 'it was stopped before it spoke, so the case proved nothing\n'
+        # that survived — and the two ways that happens are different repairs, so
+        # the poll's branch decides the sentence. A command that finished on its
+        # own ran and wrote nothing, which is the fixture being wrong; a ceiling
+        # that fired stopped it between the fork and its first line, which is the
+        # fixture losing its race with its own clock, named with every window it
+        # was given.
+        if [ "$group_mode" = finished ]; then
+            printf 'FAIL  %s: the stub finished on its own without writing the\n' \
+                "$name"
+            printf '      %s pid — the fixture started nothing to ask about,\n' \
+                "$role"
+            printf '      and the ceiling never fired\n'
+        else
+            printf 'FAIL  %s: the stub never wrote the %s pid, so nothing about\n' \
+                "$name" "$role"
+            printf '      the group was proved: the ceiling stopped it between\n'
+            printf '      the fork and its first line, after %d launch(es) at%s\n' \
+                "$group_try" "$group_windows"
+        fi
         problems=$((problems + 1))
     elif gone "$pid"; then
         printf '  ok    the %s it started is gone\n' "$role"
     else
-        printf 'FAIL  %s: the %s outlived the ceiling (pid %s)\n' "$name" "$role" "$pid"
+        printf 'FAIL  %s: the %s outlived the ceiling (pid %s, window %ss)\n' \
+            "$name" "$role" "$pid" "$group_ceiling"
         problems=$((problems + 1))
     fi
 done
@@ -1641,8 +1668,9 @@ if [ "$group_wait" -le $((group_ceiling + 3)) ]; then
     printf '  ok    it stopped the pair instead of waiting it out (%ss for a 30s stub)\n' \
         "$group_wait"
 else
-    printf 'FAIL  %s: the ceiling did not stop the group (%ss for a 30s stub)\n' \
+    printf 'FAIL  %s: the ceiling did not stop the group (%ss for a 30s stub,\n' \
         "$name" "$group_wait"
+    printf '      window %ss)\n' "$group_ceiling"
     problems=$((problems + 1))
 fi
 
