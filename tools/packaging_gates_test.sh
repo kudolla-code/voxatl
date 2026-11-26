@@ -1131,10 +1131,14 @@ fi
 #     wedged host spends the job's timeout; the shape pin above notices a launch
 #     that stops going through the poll, not one that stops passing its log or its
 #     --state. The block is extracted from build-dmg.sh between the launch and the
-#     line after its refusal, so the sentence a stopped run prints is the run's.
-wait_case() { # wait_case <case name> <launch line> <end line> <sentence> <log>
-    local label="$1" start="$2" stop="$3" sentence="$4" log="$5"
+#     line after its refusal, so the sentence a stopped run prints is the run's —
+#     and the whole of it: a refusal that named the log but had lost the command
+#     would send a reader off to run something else, which a prefix check cannot
+#     see.
+wait_case() { # wait_case <case name> <start> <stop> <sentence> <log> [args]
+    local label="$1" start="$2" stop="$3" sentence="$4" log="$5" args="${6:-}"
     local tree="$work/$label" status=0 elapsed=0 pid="$work/$label/host.pid"
+    local want="error: ${sentence}${work}/${label}/bin/host_test ${args}${args:+ }(log: $log)"
     cases=$((cases + 1))
     printf '\n== %s\n' "$label"
     mkdir -p "$tree/bin"
@@ -1175,12 +1179,11 @@ RUN
         printf 'FAIL  %s: the run answered %d instead of stopping\n' "$label" "$status"
         problems=$((problems + 1))
     fi
-    if grep -Fq "error: $sentence" "$tree/out" \
-            && grep -Fq "(log: $log)" "$tree/out"; then
-        printf '  ok    and says what it was waiting on, how long, and which log\n'
+    if grep -qF "$want" "$tree/out"; then
+        printf '  ok    and says what it waited on, how long, which command and its log\n'
     else
-        printf 'FAIL  %s: the ceiling sentence is not the one the run prints (%s)\n' \
-            "$label" "$(tr '\n' '|' < "$tree/out")"
+        printf 'FAIL  %s: the refusal is not "%s" (%s)\n' \
+            "$label" "$want" "$(tr '\n' '|' < "$tree/out")"
         problems=$((problems + 1))
     fi
     if [ -n "$(cat "$pid" 2>/dev/null)" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then
@@ -1208,7 +1211,7 @@ wait_case build-dmg-host-state-ceiling \
     '^ *run_within_ceiling .*voxatl-host_state\.log' \
     '^ *require_headless_start /tmp/voxatl-host_state.log "the state round trip"' \
     'the state round trip was still running after 1s, so it was stopped: ' \
-    /tmp/voxatl-host_state.log
+    /tmp/voxatl-host_state.log --state
 
 # 36d/e. what the two waits launch, read off a run rather than a grep. The shape
 #     pin in 32 catches a launch that stops going through the poll, and the two
