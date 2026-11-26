@@ -5,6 +5,7 @@
 #   bash tools/packaging_gates_test.sh              # both phases
 #   bash tools/packaging_gates_test.sh --phase run   # the script cases only
 #   bash tools/packaging_gates_test.sh --phase images
+#   bash tools/packaging_gates_test.sh --budgets   # what each phase warns past
 #
 # The two phases exist so a workflow can give each its own step and minutes: the
 # mounted image cases are most of the wall clock, the run cases take seconds, and
@@ -13,7 +14,9 @@
 # for both, each overridable by its own VOXATL_GATES_*_BUDGET: they sit well under
 # the 30m and 10m the two phases are given by the steps that run them, so a slow
 # runner reads as SLOW and names its half instead of dying at the step's kill.
-# tools/gate_wiring_test.sh holds each budget below every step that runs it.
+# The numbers live in phase_budget, which the note prints and --budgets answers,
+# and tools/gate_wiring_test.sh holds each one under every step that runs that
+# phase — asking rather than reading the number out of this file's text.
 #
 # Each image case gets its own copy of a small disk image built from the real bundles
 # this tree produced, and a record in the shape the verifier reads, with stubs for
@@ -64,14 +67,16 @@ cd "$root"
 # rather than the whole suite turning red as one number. `all` is the default, so
 # a checkout can still run everything in one command.
 phase=all
+budgets=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --phase)
             phase="${2:-}"
             shift 2 || shift ;;
         --phase=*) phase="${1#*=}"; shift ;;
+        --budgets) budgets=1; shift ;;
         *)
-            printf 'usage: bash tools/packaging_gates_test.sh [--phase images|run|all]\n' >&2
+            printf 'usage: bash tools/packaging_gates_test.sh [--phase images|run|all] [--budgets]\n' >&2
             printf 'budgets: images 1200s, run 300s, all 1500s (VOXATL_GATES_*_BUDGET)\n' >&2
             exit 2 ;;
     esac
@@ -82,6 +87,27 @@ case "$phase" in
         printf 'error: --phase takes images, run or all, not %s\n' "$phase" >&2
         exit 2 ;;
 esac
+
+# The budget each phase warns past: under the step timeouts that run them (30m for
+# the images, 10m for the run cases) and well over what a healthy Mac spends, so
+# the note comes before the kill rather than after it. One place, because the note
+# prints it and --budgets answers it, and a caller holding a step's minutes against
+# these numbers should be holding them against the ones the note would print.
+phase_budget() { # phase_budget <phase> -> the seconds that phase warns past
+    case "$1" in
+        images) printf '%s\n' "${VOXATL_GATES_IMAGE_BUDGET:-1200}" ;;
+        run)    printf '%s\n' "${VOXATL_GATES_RUN_BUDGET:-300}" ;;
+        *)      printf '%s\n' "${VOXATL_GATES_BUDGET:-1500}" ;;
+    esac
+}
+
+# Answered before anything is read or mounted, and only for the phases a workflow
+# step asks for by name: `all` is what a run with no --phase gets.
+if [ "$budgets" = 1 ]; then
+    for p in images run; do printf '%s %s\n' "$p" "$(phase_budget "$p")"; done
+    exit 0
+fi
+
 images=0
 if [ "$phase" = all ] || [ "$phase" = images ]; then images=1; fi
 runs=0
@@ -2218,15 +2244,7 @@ fi
 # so a slow run reads as slow, naming its phase, instead of as a red change with
 # nothing to point at.
 elapsed=$((SECONDS - started))
-case "$phase" in
-    # Under the step timeouts in clean-package.yml and headless-proof.yml (30 and
-    # 10 minutes), so the note comes before the kill rather than after it, and well
-    # over what a healthy Mac spends — about three minutes for the images and
-    # fifteen seconds for the run cases.
-    images) budget="${VOXATL_GATES_IMAGE_BUDGET:-1200}" ;;
-    run)    budget="${VOXATL_GATES_RUN_BUDGET:-300}" ;;
-    *)      budget="${VOXATL_GATES_BUDGET:-1500}" ;;
-esac
+budget="$(phase_budget "$phase")"
 
 printf 'packaging gates (%s)  %dm %02ds of a %dm %02ds budget\n' "$phase" \
     $((elapsed / 60)) $((elapsed % 60)) $((budget / 60)) $((budget % 60))

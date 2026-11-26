@@ -418,82 +418,76 @@ unreached() { # unreached <workflow files> <subjects> -> the subjects none reach
     printf '%s' "$missing"
 }
 
-# The minutes a step gets for one phase of the packaging gates: its own
-# timeout-minutes, or its job's when the step names none — and `-` when neither
-# does, which is a refusal rather than a skip. A step with no minutes is not a
-# step the budget was compared against: it has no bound at all, so a phase that
-# grew past its budget would be killed by nothing and the comparison would pass by
-# absence. A budget longer than the step that runs it is a step killed mid-mount
-# with nothing in the log to say which half was slow, which is the failure the two
-# phases exist to prevent, so the two numbers are compared rather than left to
-# whoever edits one of them.
-step_minutes() { # step_minutes <workflow> <phase> -> "<job> <minutes|->", one a line
+# Every step that runs one phase of the packaging gates: the file it is in, its
+# job, the phase it asks for, and the minutes it has — its own timeout-minutes, or
+# its job's when the step names none, or `-` when neither does. `-` is a refusal
+# rather than a skip: a step with no bound at all is not a step a budget was
+# compared against, and a phase that outgrew it would be killed by nothing while
+# the comparison passed by absence. One pass over the workflows, parsed rather than
+# grepped, so a phase spelled in a comment reaches nothing.
+phase_steps() { # phase_steps <workflow files> -> "<file> <job> <phase> <minutes|->"
     ruby -ryaml -e '
-        wf, phase = ARGV
-        doc = YAML.load_file(wf) rescue nil
-        jobs = doc.is_a?(Hash) ? doc["jobs"] : nil
-        exit 0 unless jobs.is_a?(Hash)
-        jobs.each do |job, spec|
-            next unless spec.is_a?(Hash) && spec["steps"].is_a?(Array)
-            spec["steps"].each do |step|
-                next unless step.is_a?(Hash)
-                run = step["run"].to_s
-                next unless run.include?("packaging_gates_test.sh")
-                next unless run.match?(/--phase[ =]#{Regexp.escape(phase)}(\s|$)/)
-                minutes = step["timeout-minutes"] || spec["timeout-minutes"]
-                puts "#{job} #{minutes.nil? ? "-" : minutes}"
+        ARGV.each do |path|
+            doc = (YAML.load_file(path) rescue nil)
+            next unless doc.is_a?(Hash) && doc["jobs"].is_a?(Hash)
+            doc["jobs"].each do |job, spec|
+                next unless spec.is_a?(Hash) && spec["steps"].is_a?(Array)
+                spec["steps"].each do |step|
+                    next unless step.is_a?(Hash)
+                    run = step["run"].to_s
+                    next unless run.include?("packaging_gates_test.sh")
+                    phase = run[/--phase[ =](\w+)/, 1]
+                    next unless phase
+                    minutes = step["timeout-minutes"] || spec["timeout-minutes"]
+                    puts "#{File.basename(path)} #{job} #{phase} #{minutes || "-"}"
+                end
             end
         end
-    ' "$1" "$2" 2>/dev/null
+    ' "$@" 2>/dev/null
 }
 
 # The packaging gates run in two phases, and a workflow step asks for one at a
-# time: the mounted image cases are most of the wall clock, and the run cases take
+# time: the mounted image cases are most of the wall clock, the run cases take
 # seconds. Both have to be reached by a step — a workflow that kept the fast phase
 # and dropped the slow one would leave half the gates green by absence while the
 # README still says they run, which is the same failure this file exists for, one
 # level down — and the step that runs one has to be given longer than the budget
 # that phase states, or the budget's SLOW note is printed to a process already
-# killed.
-for phase in images run; do
-    # both spellings a step may use: `--phase run` and `--phase=run`
-    if grep -rqE "bash tools/packaging_gates_test\.sh --phase[ =]$phase([[:space:]]|$)" \
-            "$root"/.github/workflows/*.yml; then
-        ok "a workflow step runs the packaging gates' $phase phase"
-    else
-        fail "no workflow step runs 'bash tools/packaging_gates_test.sh --phase $phase': the $phase half of the packaging gates would stop running"
-    fi
-    case "$phase" in
-        images) budget_name=VOXATL_GATES_IMAGE_BUDGET ;;
-        run)    budget_name=VOXATL_GATES_RUN_BUDGET ;;
-    esac
-    budget="$(grep -o "$budget_name:-[0-9]*" "$root/tools/packaging_gates_test.sh" \
-        | head -1 | sed 's/.*:-//')"
-    if [ -n "$budget" ]; then
-        ok "the packaging gates state a ${budget}s budget for $phase"
-    else
-        fail "packaging_gates_test.sh states no $budget_name: its summary compares against nothing"
+# killed. The budgets come from the suite's `--budgets`, the answer the note itself
+# uses, and the steps are parsed once rather than grepped per phase.
+if ! budgets="$(bash "$root/tools/packaging_gates_test.sh" --budgets)"; then
+    fail "packaging_gates_test.sh would not answer --budgets: no step's minutes have a budget to be held under"
+    budgets=""
+fi
+steps="$(phase_steps "$root"/.github/workflows/*.yml)"
+while read -r phase budget; do
+    [ -n "$phase" ] || continue
+    if [ -z "$budget" ]; then
+        fail "packaging_gates_test.sh answers no budget for $phase: the note compares against nothing"
         continue
     fi
-    for wf in "$root"/.github/workflows/*.yml; do
-        while read -r sjob smins; do
-            [ -n "${sjob:-}" ] || continue
-            # No minutes anywhere on the way down from the job to the step: the
-            # phase runs with nothing bounding it, so the budget is compared
-            # against nothing and any overrun is a job killed with no words. Named
-            # by workflow and job because that is where the omission is.
-            if [ "$smins" = - ]; then
-                fail "the $phase step in $sjob ($(basename "$wf")) carries no timeout-minutes, on the step or on its job: the ${budget}s budget is compared against nothing, and a run that outgrows it is killed with nothing said"
-                continue
-            fi
-            if [ "$((smins * 60))" -gt "$budget" ]; then
-                ok "the $phase budget fits $sjob's ${smins}m step ($(basename "$wf"))"
-            else
-                fail "the $phase budget of ${budget}s is not under $sjob's ${smins}m step in $(basename "$wf"): the SLOW note could never print"
-            fi
-        done <<< "$(step_minutes "$wf" "$phase")"
-    done
-done
+    reached=""
+    while read -r file sjob sphase smins; do
+        [ "$sphase" = "$phase" ] || continue
+        reached=1
+        # No minutes anywhere on the way down from the job to the step: the phase
+        # runs with nothing bounding it, so the budget is compared against nothing
+        # and any overrun is a job killed with no words. Named by workflow and job
+        # because that is where the omission is.
+        if [ "$smins" = - ]; then
+            fail "the $phase step in $sjob ($file) carries no timeout-minutes, on the step or on its job: the ${budget}s budget is compared against nothing, and a run that outgrows it is killed with nothing said"
+            continue
+        fi
+        if [ "$((smins * 60))" -gt "$budget" ]; then
+            ok "the $phase budget fits $sjob's ${smins}m step ($file)"
+        else
+            fail "the $phase budget of ${budget}s is not under $sjob's ${smins}m step in $file: the SLOW note could never print"
+        fi
+    done <<< "$steps"
+    if [ -z "$reached" ]; then
+        fail "no workflow step runs 'bash tools/packaging_gates_test.sh --phase $phase': the $phase half of the packaging gates would stop running"
+    fi
+done <<< "$budgets"
 
 for suite in "$root"/tools/*_test.sh; do
     name="$(basename "$suite")"

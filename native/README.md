@@ -2401,12 +2401,16 @@ The headless proof, and why this Mac cannot show it:
     workflow step asks for one at a time with its own minutes — 30 for the images,
     10 for the run cases — each printing the phase, the time it took and its budget
     of 1200s and 300s (1500s for both, each overridable by its own
-    `VOXATL_GATES_*_BUDGET`): a budget it warns past rather than fails, since a
+    `VOXATL_GATES_*_BUDGET`, and all of them answered by `--budgets` from the one
+    function the note prints): a budget it warns past rather than fails, since a
     runner slow at mounting is not a change that broke anything.
     `tools/gate_wiring_test.sh` holds both phases to a step, so half the suite
     cannot stop running while this bullet still says it does, and holds each
     budget under the minutes of every step that runs that phase — a budget outgrown
-    by its step would be a kill before the note it exists to print. A step running
+    by its step would be a kill before the note it exists to print. It asks the
+    suite for the budgets and parses the steps rather than grepping the workflow
+    text, so a phase named in a comment reaches nothing, and the number held
+    against a step is the one the note would print. A step running
     a phase with no `timeout-minutes` anywhere, on the step or on its job, is a
     refusal rather than a skip: nothing bounds that phase, so the budget would be
     compared against nothing, and the refusal names the workflow and the job. A run that
