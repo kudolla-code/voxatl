@@ -1121,6 +1121,28 @@ for want in "gate-wiring.yml wiring" "gate-wiring.yml bash32" "clean-package.yml
     fi
 done
 
+# The installed Audio Unit's record is that job's whole product — the file that
+# says auval, the AU's ranges and the AU half of host_test were taken rather than
+# skipped — and the runner is discarded with the job. So its upload is not
+# failure-only: the green run is the one whose record a reader wants.
+iu_got="$(ruby -ryaml -e '
+    w = YAML.load_file(ARGV[0])
+    job = (w["jobs"] || {})["installed-au"]
+    found = job.is_a?(Hash) && Array(job["steps"]).any? do |s|
+        next false unless s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/upload-artifact")
+        next false unless s["if"].to_s.strip == "always()"
+        path = s["with"].is_a?(Hash) ? s["with"]["path"].to_s : ""
+        path.split("\n").map(&:strip).include?("dist/stage/CHECKS.txt")
+    end
+    puts(found ? "yes" : "no")
+' "$root/.github/workflows/installed-au.yml" 2>&1)"
+if [ "$iu_got" = yes ]; then
+    ok "installed-au.yml uploads CHECKS.txt on a green run as well as a failed one"
+else
+    fail "installed-au.yml does not upload CHECKS.txt when the job passes, so a"
+    fail "  successful run's record of the three AU checks dies with the runner ($iu_got)"
+fi
+
 # And the guarantee end to end, not only in the scan it calls: the whole suite run
 # against a tree holding one unreadable workflow has to stop at one failure and a
 # non-zero exit, where the alternative is a log full of "run by no step". A copy

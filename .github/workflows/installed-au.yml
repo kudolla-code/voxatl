@@ -155,12 +155,15 @@ jobs:
           fi
           echo "the AU was validated, its ranges read from the installed copy, and its host test run"
 
-      # The record and the run's own words when it failed, as in the two other
-      # packaging jobs: the machine goes with the job, so this copy is the only
-      # one, and the auval log, the range dump and the host test log are in
-      # dist/logs because build-dmg.sh copies them out before its trap runs.
-      - name: what the run recorded, when it failed
-        if: failure()
+      # The record, and the run's own words when it failed: the machine goes with
+      # the job, so this copy is the only one. A green job is the whole point of
+      # this workflow — the one run whose CHECKS.txt says auval, the ranges and
+      # the host test were taken rather than skipped — so it is uploaded either
+      # way, not only when something broke. The auval log, the range dump and the
+      # host test log are in dist/logs because build-dmg.sh copies them out
+      # before its trap runs.
+      - name: what the run recorded
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: installed-au-record

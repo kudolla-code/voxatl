@@ -2069,8 +2069,11 @@ The installed-Audio-Unit job, and what it alone can run:
   prints `dist/stage/CHECKS.txt` and requires the `auval` success line, an
   `AU:` range line, a host test with no failures and no `AU host test` skip.
   `tools/gate_wiring_test.sh` parses the file, holds its paths to files they
-  name and its steps to one `tools/` script each that exists. No runner has
-  executed any of it yet, which is the claim above, unchanged.
+  name and its steps to one `tools/` script each that exists, and requires the
+  record to be uploaded even when the job passes: the green run is the one whose
+  `CHECKS.txt` shows the three checks were taken rather than skipped, and the
+  runner goes with the job. No runner has executed any of it yet, which is the
+  claim above, unchanged.
 
 The headless proof, and why this Mac cannot show it:
 
