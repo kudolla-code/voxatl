@@ -829,9 +829,12 @@ The macOS disk image (`dist/VoxAtl.dmg`, built from the repo root) carries both
 bundles in `Plug-Ins/`, next to the browser panel, with copy instructions in its
 `READ ME FIRST.txt`, and one script at its root. `Install Plug-Ins.command` bounds
 its own `auval`: the first scan after the registrar restart can take minutes, so
-the wait ends at `VOXATL_AUVAL_CEILING` — 120s by default, the same variable the
-run reads — and the four lines that do it are in the script, because a second
-script at the root is a contract on everyone who opens the image. A refusal and
+the wait ends at `VOXATL_AUVAL_CEILING` — 900s by default, the same variable the
+run reads under a shorter default of its own — and the lines that do it are in the
+script, because a second script at the root is a contract on everyone who opens
+the image. The installer waits longer than the run on purpose: its scan is a
+report a person is watching, and a stop takes the verdict away rather than failing
+anything, where the run's step is fatal and has a job to finish. A refusal and
 a stop at the ceiling both keep the report and print its path, since a person who
 closes that window has nothing else to send. The packaging run's own ceiling is
 `tools/auval-ceiling.sh`, and a run skips the installer's scan rather than paying
@@ -1033,7 +1036,7 @@ that is not a number.
 | `spctl --assess` after stapling | none | waits for Gatekeeper |
 | `codesign --sign` of a Developer ID (`--timestamp`) | none | waits for Apple's timestamp server |
 | `python3 -m cmake -B` on a fresh tree | none | waits for the configure |
-| the image's `Install Plug-Ins.command` | `VOXATL_AUVAL_CEILING`, 120 s, in the script | waits for the install; its own `auval` runs only when it installs for this Mac, and a scan it stops keeps its report and names it; the run asks it to skip that scan — the bounded step has already scanned the pair it copies |
+| the image's `Install Plug-Ins.command` | `VOXATL_AUVAL_CEILING`, 900 s, in the script | waits for the install; its own `auval` runs only when it installs for this Mac, and a scan it stops keeps its report and names it; the run asks it to skip that scan — the bounded step has already scanned the pair it copies |
 | `editor_snapshot`, `layout_check.py`, `selftest_check.py` | none | waits for the tool; the last drives headless Chrome |
 | `status_check.py`, `parity_check.py`, `icon_check.py`, `vst3_validate.py` | none | waits for the tool; each reads the built app or a bundle and reports |
 | `param_ranges.py`, `readme_options.py`, `readme_counts.py`, `editor_stamp.py` | none | waits for the tool; they read the record, the README and the parameter contract |
@@ -1611,8 +1614,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   three answers — validated, refused, and a scan still running at its ceiling —
   and the two that are not a pass keep the report and print the path to it: the
   ~1200-line report is the only evidence a person can send once the window is
-  closed. The ceiling is the run's own rule copied inline — `VOXATL_AUVAL_CEILING`
-  and the 120s fallback, because the image carries no second file — and a case
+  closed. The ceiling is the run's own rule copied inline — `VOXATL_AUVAL_CEILING`,
+  with a 900s fallback of its own rather than the run's 120, because a person is
+  watching and a stop is a report — and a case
   measures a stub that would sleep 20s against a one-second ceiling, reads its pid
   to prove it was stopped, and runs a ceiling that is not a number as its control.
   Every answer leaves the install itself at exit 0 —

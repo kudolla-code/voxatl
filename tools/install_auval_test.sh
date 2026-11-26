@@ -179,8 +179,9 @@ expect "the VST3 landed too, so the refusal is about the check and not the copy"
 # ---- it is stopped at the ceiling, and keeps the report -------------------
 # The one scan nobody else will stop: a packaging run skips it, and the run's own
 # step has its own ceiling. A stub that prints a line and then sleeps is what a
-# cold Audio Unit list looks like from here, and the ceiling is a second so this
-# case is not a wait of its own.
+# cold Audio Unit list looks like from here, and the ceiling is a second of its
+# own — passed as the case's last argument — so this case is not a wait of its own
+# however long the default above becomes.
 mkdir -p "$work/auval-slow"
 cat > "$work/auval-slow/auval" <<'STUB'
 #!/bin/sh
@@ -199,7 +200,7 @@ has "it says it gave up rather than waiting" "$out" \
     "auval: did not answer in 1s, so it was stopped."
 has "and that the check is unchecked rather than failed" "$out" \
     "whether macOS can load the Audio Unit is unchecked"
-has "and how to ask for the verdict anyway" "$out" "VOXATL_AUVAL_CEILING=600"
+has "and how to ask for the verdict anyway" "$out" "VOXATL_AUVAL_CEILING=1800"
 has "and what the scan had written is printed" "$out" "scanning the Audio Unit list"
 report="$(kept_report)"
 if [ -n "$report" ] && grep -qF 'scanning the Audio Unit list' "$report" 2>/dev/null; then
@@ -221,11 +222,25 @@ else
     ok "the auval it started is gone"
 fi
 
+# The default is the installer's own, not the run's: this scan is a report the
+# person who just installed is watching, so it waits a quarter of an hour where the
+# run's step waits two minutes. Pinned from the script rather than measured — a case
+# that ran it would sit out the wait it exists to allow — and pinned together with
+# the longer one the stopped message suggests, so the three numbers in this file,
+# the script and the README move as one.
+installer="$root/tools/install-plugins.sh"
+if grep -qF 'VOXATL_AUVAL_CEILING:-900' "$installer" \
+    && grep -qF "''|*[!0-9]*) auval_ceiling=900 ;;" "$installer" \
+    && ! grep -qF 'VOXATL_AUVAL_CEILING:-120' "$installer"; then
+    ok "the installer's own fallback is 900s, not the run's 120s"
+else
+    fail "the installer does not keep its own longer default, or still carries the run's"
+fi
+
 # ---- a ceiling that is not a number --------------------------------------
-# The run's file falls back to 120s rather than turning the comparison into an
-# error once a second, and the shipped copy applies the same rule. The stub answers
-# at once, so the fallback costs nothing here; a broken parse would show as a scan
-# stopped immediately or never finishing.
+# Both files fall back to their own number rather than turning the comparison into
+# an error once a second. The stub answers at once, so the fallback costs nothing
+# here; a broken parse would show as a scan stopped immediately or never finishing.
 install junk-ceiling auval-ok 0 0 abc
 expect "a ceiling that is not a number still installs" 0 "$rc"
 has "and its scan is reported as validated" "$out" "auval: AU VALIDATION SUCCEEDED"

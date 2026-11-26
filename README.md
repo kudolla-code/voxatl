@@ -26,11 +26,13 @@ into `~/Library/Audio/Plug-Ins/Components` and `…/VST3`, compares each copy wi
 the image, clears the download flag, refreshes the AudioUnit list and runs
 `auval` — the same script `tools/build-dmg.sh` runs on every build, so the route a
 user takes is exercised there too, into a throwaway HOME unless `--install-here`
-is passed. That installer is self-contained: `auval` there is plain and unbounded,
-because the first scan after the registrar restart can take minutes and the only
-way to bound it there would be a second file at the volume's root — a contract on
-everyone who opens the image for a wait only the person installing is watching.
-The bound belongs to the packaging run, whose own step is fatal and has one.
+is passed. That installer is self-contained: its `auval` is bounded inline, at
+`VOXATL_AUVAL_CEILING` (900s by default), because the first scan after the
+registrar restart can take minutes and a shared file for it would be a second
+script at the volume's root — a contract on everyone who opens the image. It
+waits longer than the packaging run's own fatal step: its scan is a report the
+person installing is watching, and stopping it takes the verdict away rather than
+failing anything.
 `READ ME FIRST.txt` keeps the two manual copies as the alternative, plus the
 Gatekeeper steps and the `auval -v aufx Vx01 VxAt` check. The plug-ins are never
 installed by the app itself — that stays a plain launcher, and the copy is the

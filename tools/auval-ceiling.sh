@@ -12,8 +12,10 @@
 #
 # The installer that ships in the image keeps its own copy of this rule, inline:
 # the image carries this file nowhere, and a second file at the volume's root is a
-# contract on everyone who opens it. It reads the same VOXATL_AUVAL_CEILING and the
-# same 120s fallback, and tools/install_auval_test.sh holds it to both.
+# contract on everyone who opens it. It reads the same VOXATL_AUVAL_CEILING but not
+# the same fallback: its scan is a report a person is watching and never fails the
+# install, so it waits 900 seconds, where this file's 120 is a run's step that has a
+# job to finish. tools/install_auval_test.sh holds it to both.
 #
 # AUVAL_CEILING is 120 seconds unless VOXATL_AUVAL_CEILING says otherwise; a value
 # that is not a number falls back to 120 rather than turning the comparison into an

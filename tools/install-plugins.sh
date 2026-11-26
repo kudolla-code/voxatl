@@ -40,9 +40,10 @@
 #     here, in the script: the image puts one script at its root and nothing for
 #     it to source, and a second file at that root is a contract on everyone who
 #     opens the image. The ceiling is a few lines rather than that file, and it
-#     reads the same VOXATL_AUVAL_CEILING and the same 120s fallback as the run's
-#     own step. The first scan after the restart can rebuild every Audio Unit on
-#     the Mac, and this is the only scan nobody else will stop.
+#     reads the same VOXATL_AUVAL_CEILING with a longer fallback of its own (900s,
+#     where the run's step takes 120s): the first scan after the restart can
+#     rebuild every Audio Unit on the Mac, this is the only scan nobody else will
+#     stop, and a person is waiting for the verdict rather than for a job to end.
 #     A refusal and a stop at the ceiling both keep their report and print the
 #     path to it, because a person who closes that window has nothing else to
 #     send. It reports rather than fails
@@ -209,13 +210,17 @@ else
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
         # Bounded here too, and for the reason the run has its own ceiling: the
-        # first scan after the restart can take minutes, a packaging run skips this
-        # one, and nobody else is going to stop it. Same variable, same 120s
-        # fallback — the image carries tools/auval-ceiling.sh nowhere, so the rule
-        # is four lines here rather than a second file at the volume's root, which
-        # would be a contract on everyone who opens the image.
-        auval_ceiling="${VOXATL_AUVAL_CEILING:-120}"
-        case "$auval_ceiling" in ''|*[!0-9]*) auval_ceiling=120 ;; esac
+        # first scan after the restart can take minutes, and nobody else is going
+        # to stop it. Same variable, a longer fallback than the run's — this scan
+        # is a report a person is watching, and it never fails the install, so
+        # waiting a quarter of an hour for a verdict beats taking one away at two
+        # minutes; a packaging run's scan is fatal and its job has minutes to
+        # spare, so it keeps 120s and asks this one to stand down. The image
+        # carries tools/auval-ceiling.sh nowhere, so the rule is these lines here
+        # rather than a second file at the volume's root, which would be a
+        # contract on everyone who opens the image.
+        auval_ceiling="${VOXATL_AUVAL_CEILING:-900}"
+        case "$auval_ceiling" in ''|*[!0-9]*) auval_ceiling=900 ;; esac
         auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 </dev/null &
         auval_pid=$!
         auval_waited=0
@@ -243,7 +248,7 @@ else
             # the report is whatever the scan had written by then.
             say "  auval: did not answer in ${auval_ceiling}s, so it was stopped."
             say "  whether macOS can load the Audio Unit is unchecked."
-            say "  VOXATL_AUVAL_CEILING=600 asks again with a longer wait"
+            say "  VOXATL_AUVAL_CEILING=1800 asks again with a longer wait"
             [ ! -s "$auval_log" ] || tail -15 "$auval_log" | sed 's/^/    /'
             say "  the report is kept at $auval_log"
         else
