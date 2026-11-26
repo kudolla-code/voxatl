@@ -12,7 +12,7 @@
 # Mac's registrar happens to be doing.
 #
 # What it cannot reach is a packaging run against a built AU: the step is run
-# here with shims, from the block build-dmg.sh carries, so a dropped call, a
+# here with shims, from the function build-dmg.sh calls, so a dropped call, a
 # verdict nothing dies on, or an error that stops naming its log fails here, and
 # the skipped runs — no auval on the machine, or no Audio Unit installed for it
 # to load, which is what every default run does — are executed rather than read.
@@ -129,28 +129,14 @@ expect "an unset ceiling is two minutes" 120 "$(ceiling "")"
 expect "the environment sets it" 7 "$(ceiling 7)"
 expect "a value that is not a number falls back to two minutes" 120 "$(ceiling abc)"
 
-# ---- the run's own step, read out of build-dmg.sh -------------------------
-# What the run does with the verdict is three lines inside a 1600-line script, so
-# reaching them costs the whole build. The step body is extracted from the file
-# itself, as packaging_gates_test.sh does with the plist step, and run against the
-# same libs with build-dmg's own say/note/die replaced by shims: the mapping from
-# verdict to a passing check or a dead run is then the run's code, not a copy.
+# ---- the run's own step, called out of tools/auval-step.sh ----------------
+# The branch lives in the file the verdict lives in, so there is nothing to extract:
+# this calls auval_check with the run's own say/note/die/au_skip shimmed, and what
+# runs is the step a packaging run takes rather than a copy of it.
 #
-# The block ends at the next `step "` line, not at a comment: a boundary that
-# depended on prose would silently swallow the rest of the run when that comment
-# was reworded, and the harness would then source — and execute — a thousand lines
-# of it. The count below is the assertion that it stopped there.
-awk '/^    step "running auval"$/ {on=1} on && /^    step "/ && $0 !~ /running auval/ {exit} on' \
-    "$root/tools/build-dmg.sh" > "$work/step.sh"
-if [ "$(grep -c '^    step "' "$work/step.sh")" -eq 1 ]; then
-    ok "the run's auval step is read out on its own, not with the steps after it"
-else
-    fail "the extraction did not stop at the next step: $(grep -c '^    step "' "$work/step.sh") step lines came with it"
-fi
-# What the block does is run below with shims, so its shape is not grepped for.
 # Each case owns one part of it: the note by the pass, the call and the die by the
-# refusal and the ceiling, because a call that went somewhere else — or a verdict
-# nothing dies on — leaves a run that says it passed. The log the sentence names
+# refusal and the ceiling, because a verdict nothing dies on — or a call that went
+# somewhere else — leaves a run that says it passed. The log the sentence names
 # cannot be read from any of that, because it lives in the work directory the exit
 # trap deletes, so it is asserted from the file the refusal run wrote. The two
 # skips are run as themselves; the default run's has a refusing auval on PATH, so
@@ -158,9 +144,12 @@ fi
 # it, and its reason is asserted separately from the missing-auval one because a
 # record that skipped the check for the wrong reason reads the same as a right one.
 caller="$root/tools/build-dmg.sh"
-# The call is only a call if the run has the function: a dropped source line
-# leaves auval_step undefined and the build dies on "command not found", which
-# nothing here would see, because this suite sources the files itself.
+# The function is only the run's step if the run calls it, and only a function if
+# the run has the file it lives in: a dropped call line would leave every case here
+# green and a run that never asks, and a dropped source line leaves auval_check
+# undefined, which the build meets as "command not found" — nothing this suite
+# calls would see either. Both are pinned for that reason, and nothing else about
+# the block is.
 unsourced=""
 for lib in auval-ceiling.sh auval-step.sh; do
     grep -Fxq -- ". \"\$root/tools/$lib\"" "$caller" || unsourced="$unsourced $lib"
@@ -168,21 +157,24 @@ done
 if [ -z "$unsourced" ]; then
     ok "and build-dmg.sh sources the ceiling and the step it calls"
 else
-    fail "build-dmg.sh does not source$unsourced, so a run would reach an undefined auval_step"
+    fail "build-dmg.sh does not source$unsourced, so a run would reach an undefined auval_check"
+fi
+call_lines=$(grep -Fc 'auval_check "$workdir" "$install"' "$caller" || true)
+if [ "$call_lines" -eq 1 ]; then
+    ok "and calls it once, with the run's workdir and install mode"
+else
+    fail "build-dmg.sh calls auval_check $call_lines times, not once"
 fi
 cat > "$work/run-step.sh" <<'RUN'
 set -u
-root="$1"; rundir="$2"
+root="$1"; rundir="$2"; install="${3:-here}"
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/auval-step.sh"
-install="${3:-here}"
-workdir="$rundir"
-step()    { printf '== %s\n' "$*"; }
 say()     { printf '%s\n' "$*"; }
 note()    { printf 'NOTE %s\n' "$*"; }
 die()     { printf 'error: %s\n' "$*" >&2; exit 1; }
 au_skip() { printf 'SKIP %s\n' "$*"; }
-. "$rundir/step.sh"
+auval_check "$rundir" "$install"
 RUN
 run_run() { # run_run <ceiling> <PATH to search auval in> [install]
     out=""; rc=0

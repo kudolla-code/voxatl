@@ -1637,9 +1637,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   was not loaded. It needs bash and about ten seconds: no bundle, no image, no
   Rosetta.
 - `tools/auval_step_test.sh`: the packaging run's auval step, without a build.
-  The step is `tools/auval-step.sh` — a verdict, what it prints and the sentence
-  the run ends with — because reaching that branch inside `tools/build-dmg.sh`
-  means CMake, JUCE and a bundle first; the ceiling it waits on is
+  The step is `tools/auval-step.sh` — the branch itself: the verdict, what it
+  prints, the sentence the run ends with and the two skips — because reaching it
+  inside `tools/build-dmg.sh` means CMake, JUCE and a bundle first; the ceiling it
+  waits on is
   `tools/auval-ceiling.sh`, which the image does not carry — the installer it
   ships bounds its own scan inline, under the same variable. A stub
   `auval` on `PATH` and a one-second `VOXATL_AUVAL_CEILING` give the three
@@ -1650,17 +1651,15 @@ anchored to their logs by `Tools/readme_counts.py`.
   well — a machine without `auval`, and a run that installed no Audio Unit, which
   is the default — the second with a refusing stub on `PATH`, so a branch that
   fell through to the scan would die in its case instead of passing it. What it
-  cannot reach is a packaging run against a built AU: the block `build-dmg.sh`
-  carries
-  is extracted and run here with `say`, `note`, `die` and `au_skip` shimmed, so a
-  dropped call, a verdict nothing dies on, or an error that stops naming its log
-  fails here; the extraction stops at the run's next `step` line and a case holds
-  it to exactly one, so a reworded comment can no longer pull the rest of the run
-  into the harness. The log the error names is asserted from the file itself, and
-  from the failing scan's own line rather than its existence — the passing case
-  wrote the same path first. The two source lines are pinned beside it, because
-  a dropped source would leave `auval_step` undefined in the run and every check
-  here would still pass: this suite sources the files itself.
+  cannot reach is a packaging run against a built AU: the function is called here
+  with `say`, `note`, `die` and `au_skip` shimmed, so a verdict nothing dies on or
+  an error that stops naming its log fails here. Because the suite calls the
+  function directly, `build-dmg.sh` is pinned to the call — one line, with the
+  run's workdir and install mode — and to the two sources: a dropped call would
+  leave every case green and a run that never asks, and a dropped source would
+  leave `auval_check` undefined. The log the error names is asserted from the file
+  itself, and from the failing scan's own line rather than its existence — the
+  passing case wrote the same path first.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting
   the command's own status when it finished and `143` when it had to be stopped —
   is what the run puts its four `host_test` launches and the Intel pair's own

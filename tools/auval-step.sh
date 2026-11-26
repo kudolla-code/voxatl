@@ -4,13 +4,15 @@
 #   . tools/auval-ceiling.sh     # auval_within_ceiling and AUVAL_CEILING
 #   . tools/auval-step.sh
 #   auval_rc=0
-#   auval_step "$log" || auval_rc=$?
+#   auval_step "$log" || auval_rc=$?     # the verdict
+#   auval_check "$workdir" "$install"    # the run's step, verdict and all
 #
 # tools/build-dmg.sh's auval step is one branch of a 1600-line run that needs
-# CMake, JUCE and a bundle before anything reaches it, so the verdict and its
-# words live here and tools/auval_step_test.sh drives this file with a stub
-# `auval` on PATH. That is the whole reason it is a file of its own: a branch
-# nothing can reach is a branch nothing checks.
+# CMake, JUCE and a bundle before anything reaches it, so the branch itself lives
+# here — auval_check, the whole step — and tools/auval_step_test.sh calls it with
+# the run's say/note/die/au_skip shimmed and a stub `auval` on PATH. That is the
+# whole reason it is a file of its own: a branch nothing can reach is a branch
+# nothing checks.
 #
 # auval_step prints what it found, in the form tools/build-dmg.sh's say() writes,
 # and returns 0 validated / 1 answered and did not validate / 2 stopped at the
@@ -43,4 +45,38 @@ auval_step() { # auval_step <log>
            AUVAL_STEP_PROBLEM="auval did not validate the Audio Unit" ;;
     esac
     return "$rc"
+}
+
+# The run's step, whole: what it records when the AU validates, what ends the run
+# when it does not, and the two ways it is skipped before auval is reached. The
+# primitives are the caller's — say, note, die and au_skip — so what runs here is
+# the step a packaging run takes, not a copy of it: build-dmg.sh calls it with its
+# own, and tools/auval_step_test.sh calls it with shims.
+#
+# The workdir is an argument rather than a global: the log this step names is in the
+# run's work directory, and a caller that passes a different one gets a sentence
+# pointing where it looked.
+auval_check() { # auval_check <workdir> <install mode>
+    local workdir="$1" install="$2"
+    if [ "$install" != "here" ]; then
+        say "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
+        au_skip "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
+    elif command -v auval >/dev/null; then
+        # Bounded, and fatal when it runs out. Unlike the installer, which has the
+        # copied bytes and the signature to stand on, this step is the only place
+        # the run asks whether macOS can load the AU: a scan that never answers is
+        # a check that did not run, and with --install-here the skip budget fails
+        # the run over one anyway. Saying so in seconds beats holding the run.
+        if auval_step "$workdir/auval.log"; then
+            note "auval           AU VALIDATION SUCCEEDED"
+        else
+            # The scan's output is in the work directory, which the exit trap
+            # deletes: the cleanup copies it out first and names the directory at
+            # the end, so the path in this sentence is one a reader can ask for.
+            die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log, copied out if this run fails)"
+        fi
+    else
+        say "auval is not installed; skipped"
+        au_skip "auval" "auval is not installed"
+    fi
 }

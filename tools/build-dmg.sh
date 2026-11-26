@@ -918,27 +918,11 @@ step "checking the plug-ins were built from the editor sources in this tree"
     note "legacy restore  $(printf '%s\n' "$swap_out" | tail -1 | sed 's/^swap  //')"
 
     step "running auval"
-    if [ "$install" != "here" ]; then
-        say "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
-        au_skip "auval" "no Audio Unit was installed for this Mac (--install-here installs one)"
-    elif command -v auval >/dev/null; then
-        # Bounded, and fatal when it runs out. Unlike the installer, which has the
-        # copied bytes and the signature to stand on, this step is the only place
-        # the run asks whether macOS can load the AU: a scan that never answers is
-        # a check that did not run, and with --install-here the skip budget fails
-        # the run over one anyway. Saying so in seconds beats holding the run.
-        if auval_step "$workdir/auval.log"; then
-            note "auval           AU VALIDATION SUCCEEDED"
-        else
-            # The scan's output is in the work directory, which the exit trap
-            # deletes: the cleanup copies it out first and names the directory at
-            # the end, so the path in this sentence is one a reader can ask for.
-            die "$AUVAL_STEP_PROBLEM (log: $workdir/auval.log, copied out if this run fails)"
-        fi
-    else
-        say "auval is not installed; skipped"
-        au_skip "auval" "auval is not installed"
-    fi
+    # The whole branch is tools/auval-step.sh's auval_check: the verdict, the
+    # note the record keeps, the sentence a failed run dies with, and the two
+    # skips. Tools/auval_step_test.sh calls that function rather than reading this
+    # line out of the run, so the case and the step are the same code.
+    auval_check "$workdir" "$install"
 
     # The AU has auval; the VST3 has nothing on macOS that checks it unless
     # Steinberg's validator from the VST3 SDK is around (this Mac has it at
