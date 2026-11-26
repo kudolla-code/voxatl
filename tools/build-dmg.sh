@@ -282,6 +282,12 @@ case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # question is the smallest one notarytool answers: a page of history.
 notary_ceiling="${VOXATL_NOTARY_CEILING:-1800}"
 case "$notary_ceiling" in ''|*[!0-9]*) notary_ceiling=1800 ;; esac
+# Apple is given a bound of its own, below the ceiling this run stops at: a submit
+# that reaches it answers with a timeout and an id, which is a submission that
+# exists and can be asked about, while one that never answers at all is all the
+# ceiling above can answer for.
+notary_timeout="${VOXATL_NOTARY_TIMEOUT:-1500}"
+case "$notary_timeout" in ''|*[!0-9]*) notary_timeout=1500 ;; esac
 notary_auth_ceiling="${VOXATL_NOTARY_AUTH_CEILING:-60}"
 case "$notary_auth_ceiling" in ''|*[!0-9]*) notary_auth_ceiling=60 ;; esac
 if [ "$notarise" -eq 1 ]; then
@@ -1690,16 +1696,32 @@ if [ "$notarise" -eq 1 ]; then
     mkdir -p "$kept"
     # Apple's answer is a status; the reason is a log behind the id it prints.
     # Both are kept, because this run is about to die and the first attempt is
-    # the one somebody will want to read. A ceiling here, unlike the tools
-    # slow-watch only reports on: a submit that never answers has not been made,
-    # and saying so in half an hour beats a job timeout with nothing said.
+    # the one somebody will want to read. Two bounds, because they answer two
+    # questions: notarytool is given a --timeout so a submission that stalls is
+    # answered by the service that is processing it, and the ceiling here is the
+    # backstop for a client that never answers at all — that one has not been
+    # made, and saying so in half an hour beats a job timeout with nothing said.
     submit_rc=0
     run_within_ceiling "$notary_ceiling" "$submit_out" \
-        xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait || submit_rc=$?
+        xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait \
+        --timeout "$notary_timeout" || submit_rc=$?
     cat "$submit_out"
     submit_id="$(sed -n 's/^ *id: *//p' "$submit_out" | head -1)"
     if [ "$submit_rc" -eq 2 ]; then
         die "Apple's notary service did not answer within ${notary_ceiling}s (submission ${submit_id:-not printed}): the submit's words are in $submit_out"
+    fi
+    # A submission that reached Apple's timeout exists: it has an id, and its
+    # status is unanswered rather than refused. The image is not notarised, so it
+    # stops carrying the name a release is published under — a later step, an
+    # upload or a person looking for dist/VoxAtl.dmg must not find one nobody
+    # signed for — and the id is printed, since asking Apple about it is the way
+    # to find out what became of it.
+    # The status is RUN_STATUS, not the call's: run_within_ceiling answers 0 for a
+    # command that answered however it answered, and 2 only at the ceiling, which
+    # has already stopped the run above.
+    if grep -qiE 'timed out|timeout' "$submit_out"; then
+        mv "$dmg" "$dmg.timed-out"
+        die "Apple's notary service did not finish within ${notary_timeout}s (submission ${submit_id:-not printed}): $dmg is now $dmg.timed-out, out of the name a release is published under, and an image nobody notarised must not ship as one — the submit's words are in $submit_out"
     fi
     if [ "$RUN_STATUS" -ne 0 ]; then
         [ -n "$submit_id" ] \

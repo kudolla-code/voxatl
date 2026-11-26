@@ -899,10 +899,15 @@ the gate, the refusals and the teardown are decided without a certificate.
 profile). The same run can be made through the headless proof, where the switch
 above adds `--notarise` through `packaging_flags` in `tools/headless_proof.sh` and
 nothing else. What happens then is that script's notarisation block, in its own
-order: sign the image, `notarytool submit --wait`, `stapler staple`,
-`stapler validate`, `spctl --assess`. Its waits are the table below, and the
-submit's ceiling stops the client: a submit that never answered has not been
-made, so there is nothing to staple and nothing to wait for.
+order: sign the image, `notarytool submit --wait --timeout`, `stapler staple`,
+`stapler validate`, `spctl --assess`. Its waits are the table below. The submit
+is bounded twice: Apple is given `--timeout` (`VOXATL_NOTARY_TIMEOUT`, 1500 s) so
+that a submission that stalls is answered by the service processing it, and the
+run's own ceiling stops the client when it never answers at all — that one has
+not been made, so there is nothing to staple and nothing to wait for. A submit
+that reaches Apple's timeout is fatal too, and the image stops carrying the name
+a release is published under: it is renamed `dist/VoxAtl.dmg.timed-out`, and the
+submission id is printed, because the submission exists and can be asked about.
 
 Before any of that, the credentials are asked a question of their own:
 `notarytool history` behind the same profile or the same `APPLE_` values, under
@@ -1023,7 +1028,7 @@ that is not a number.
 | the cmake build, with the test targets it builds | `VOXATL_BUILD_SLOW_AFTER`, 900 s | reported only; the build finishes or fails on its own |
 | Intel pair staging, the app copy, `codesign --verify` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a copy or a seal that fails is fatal, a slow one is waited out |
 | `hdiutil create`, `hdiutil detach`, `stapler staple`, `stapler validate` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a broken image is caught by the verifier afterwards |
-| `xcrun notarytool submit --wait` | `VOXATL_NOTARY_CEILING`, 1800 s | fatal, and the client is stopped: a submit that never answered has not been made, and its words are kept |
+| `xcrun notarytool submit --wait --timeout` | `VOXATL_NOTARY_TIMEOUT`, 1500 s to Apple; `VOXATL_NOTARY_CEILING`, 1800 s on the client | fatal both ways: at the ceiling nothing has been submitted and its words are kept; at Apple's timeout the id is printed and the image is renamed out of the release's name |
 | `xcrun notarytool history`, before the build | `VOXATL_NOTARY_AUTH_CEILING`, 60 s | fatal, naming the profile or the Apple ID: a run whose credentials do not answer could not send anything it builds |
 | `spctl --assess` after stapling | none | waits for Gatekeeper |
 | `codesign --sign` of a Developer ID (`--timestamp`) | none | waits for Apple's timestamp server |
@@ -1660,7 +1665,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   Gatekeeper's refusal dying on the block's own sentence and the branch that is
   not notarising calling none of them. A rejected submit keeps its own words and
   Apple's log in the log directory, asks for no log when it printed no id, and
-  still dies when the log cannot be fetched. The run's own preflight is cut out
+  still dies when the log cannot be fetched. A submit Apple lets time out is
+  executed too: it dies before the staple, prints the submission id, and leaves
+  the image under `VoxAtl.dmg.timed-out` rather than the release's name. The
+  submit's `--timeout` is read from the run's value, so it is passed rather than
+  assumed. The run's own preflight is cut out
   beside the block, so the two refusals that stop a `--notarise` run before it
   submits are executed too — an ad-hoc identity, and no credentials — and the
   submit is held to the credentials array that preflight builds, a keychain

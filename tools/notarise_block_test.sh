@@ -98,6 +98,10 @@ printf 'Conducting pre-submission checks\n'
 [ -z "${SUBMIT_NO_ID:-}" ] \
     && printf '  id: 00000000-0000-0000-0000-00000000abcd\n'
 [ "${SUBMIT_HANG:-0}" = 1 ] && sleep 10
+if [ "${SUBMIT_TIMEOUT:-0}" = 1 ]; then
+    printf 'Error: Timeout occurred while waiting for submission to be processed\n' >&2
+    exit 1
+fi
 if [ "${SUBMIT_REFUSE:-0}" = 1 ]; then
     printf 'Current status: Invalid\n'
     printf 'Error: the image was rejected\n' >&2
@@ -298,6 +302,32 @@ if [ -s "$work/logs/notarisation-submit.txt" ] && [ -s "$refused_log" ] \
     ok "and the submission's own words and Apple's log are in the log directory"
 else
     fail "the refusal names no log or left none: $(tr '\n' ' ' < "$work/submit-refused.out")"
+fi
+
+# A submission Apple lets time out is not a refusal: it exists, so the id it
+# printed is the way to ask about it, and the image it belongs to must not keep
+# the name a release is published under. The image is renamed rather than left
+# where a later step — or a person looking for dist/VoxAtl.dmg — would ship it.
+run submit-timed-out SUBMIT_TIMEOUT=1
+if [ "$case_rc" -eq 1 ] \
+    && [ "$(calls_of submit-timed-out)" = "xcrun notarytool|notarytool submit" ] \
+    && [ ! -e "$work/VoxAtl.dmg" ] && [ -e "$work/VoxAtl.dmg.timed-out" ] \
+    && grep -qF 'submission 00000000-0000-0000-0000-00000000abcd' \
+        "$work/submit-timed-out.out" \
+    && grep -qF 'VoxAtl.dmg.timed-out' "$work/submit-timed-out.out" \
+    && ! grep -Fq "$ticket" "$work/submit-timed-out.out"; then
+    ok "a submit Apple lets time out dies with its id printed and the image out of the release's name"
+else
+    fail "a timed-out submit went on, or left VoxAtl.dmg where a release would find it (exit $case_rc: $(calls_of submit-timed-out))"
+fi
+
+# The timeout is passed, not assumed: what Apple is given comes from the run's own
+# knob, so the bound in the block and the value a run sets are the same number.
+run submit-bounded VOXATL_NOTARY_TIMEOUT=90
+if [ "$case_rc" -eq 0 ] && grep -Fq -- '--wait --timeout 90' "$work/submit-bounded.calls"; then
+    ok "the submit carries an explicit --timeout, from VOXATL_NOTARY_TIMEOUT"
+else
+    fail "the submit carries no --timeout (exit $case_rc: $(grep 'notarytool submit' "$work/submit-bounded.calls" 2>/dev/null | head -1))"
 fi
 
 # The id is what the log is fetched by. A submit that died before printing one
