@@ -16,7 +16,9 @@
 #
 # auval_step prints what it found, in the form tools/build-dmg.sh's say() writes,
 # and returns 0 validated / 1 answered and did not validate / 2 stopped at the
-# ceiling. For the two that are not a pass it also sets AUVAL_STEP_PROBLEM to the
+# ceiling. Validated is both halves: a zero status and the AU VALIDATION SUCCEEDED
+# line in the log, which auval_within_ceiling requires together because on real
+# Macs the two have not always agreed. For the two that are not a pass it also sets AUVAL_STEP_PROBLEM to the
 # sentence the run ends with, so the wording is here rather than in the build
 # script: a function can return one thing, and a captured stdout would swallow the
 # report it prints. It is the same shape as the ceiling file's RUN_STATUS, which is
@@ -38,7 +40,9 @@ auval_step() { # auval_step <log>
     AUVAL_STEP_PROBLEM=""
     auval_within_ceiling "$1" -v aufx Vx01 VxAt || rc=$?
     case "$rc" in
-        0) printf 'auval: AU VALIDATION SUCCEEDED\n' ;;
+        0) # Not reachable on the status alone: auval_within_ceiling answers 0 only
+           # when the log carries the line as well.
+           printf 'auval: AU VALIDATION SUCCEEDED\n' ;;
         2) printf 'auval: still running after %ss, so it was stopped:\n' "$AUVAL_CEILING"
            printf '  auval -v aufx Vx01 VxAt\n'
            printf '  the installer restarts AudioComponentRegistrar, and the first scan\n'

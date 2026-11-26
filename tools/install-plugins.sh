@@ -240,9 +240,18 @@ else
         else
             wait "$auval_pid" 2>/dev/null || auval_rc=$?
         fi
-        if [ "$auval_rc" -eq 0 ]; then
+        # A pass is the status *and* the line: on real Macs auval has exited 0 with
+        # a report saying the load failed, so the sentence is read out of the log
+        # rather than printed because the exit code was 0.
+        if [ "$auval_rc" -eq 0 ] && grep -q 'AU VALIDATION SUCCEEDED' "$auval_log"; then
             say "  auval: AU VALIDATION SUCCEEDED"
             rm -f "$auval_log"
+        elif [ "$auval_rc" -eq 0 ]; then
+            # The two disagreed. Nothing here is a pass, and the report is what to
+            # send: it holds what the scan found while its status said nothing.
+            say "  auval: exited 0 without saying AU VALIDATION SUCCEEDED — last lines:"
+            tail -15 "$auval_log" | sed 's/^/    /'
+            say "  the whole report is kept at $auval_log"
         elif [ "$auval_rc" -eq 143 ]; then
             # Stopped, not answered: the check is unchecked rather than failed, and
             # the report is whatever the scan had written by then.

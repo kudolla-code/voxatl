@@ -107,6 +107,9 @@ run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
 }
 
 # 0 = validated, 1 = answered and did not validate, 2 = stopped at the ceiling.
+# Validation is the status *and* the banner: on real Macs auval has exited 0 with a
+# report that says the load failed, so the AU VALIDATION SUCCEEDED line is required
+# and a zero status without it is the refusal, not the pass.
 auval_within_ceiling() { # auval_within_ceiling <log> <auval args...>
     local log="$1"
     shift

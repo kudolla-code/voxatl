@@ -836,7 +836,10 @@ the image. The installer waits longer than the run on purpose: its scan is a
 report a person is watching, and a stop takes the verdict away rather than failing
 anything, where the run's step is fatal and has a job to finish. A refusal and
 a stop at the ceiling both keep the report and print its path, since a person who
-closes that window has nothing else to send. A stop at the ceiling also prints
+closes that window has nothing else to send — and so does a scan that exits 0
+without saying `AU VALIDATION SUCCEEDED`, which is not a pass here either, because
+on real Macs the status and the banner have not always agreed. A stop at the
+ceiling also prints
 the command to run again with a longer wait — `VOXATL_AUVAL_CEILING=1800 bash
 "<the image's Install Plug-Ins.command>"`, the script's own path quoted — because
 a Finder double-click cannot carry a variable, and a line to paste can. The
@@ -1615,13 +1618,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   answer.
 - `tools/install_auval_test.sh`: the installer — the only script a user runs —
   in both halves. Its auval branch has
-  three answers — validated, refused, and a scan still running at its ceiling —
-  and the two that are not a pass keep the report and print the path to it: the
-  ~1200-line report is the only evidence a person can send once the window is
-  closed. The ceiling is the run's own rule copied inline — `VOXATL_AUVAL_CEILING`,
-  with a 900s fallback of its own rather than the run's 120, because a person is
-  watching and a stop is a report — and a case
-  measures a stub that would sleep 20s against a one-second ceiling, reads its pid
+  four answers — validated, refused, a scan still running at its ceiling, and a
+  zero status whose report does not say `AU VALIDATION SUCCEEDED` — and the three
+  that are not a pass keep the report and print the path to it: the ~1200-line
+  report is the only evidence a person can send once the window is closed. The
+  ceiling is the run's own rule copied inline — `VOXATL_AUVAL_CEILING`, with a
+  900s fallback of its own rather than the run's 120, because a person is watching
+  and a stop is a report — and a case measures a stub that would sleep 20s against
+  a one-second ceiling, reads its pid
   to prove it was stopped, asserts the pasteable line it prints against this
   image's own quoted path, and runs a ceiling that is not a number as its control.
   Every answer leaves the install itself at exit 0 —
@@ -1742,7 +1746,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   `tools/auval-ceiling.sh`, which the image does not carry — the installer it
   ships bounds its own scan inline, under the same variable. A stub
   `auval` on `PATH` and a one-second `VOXATL_AUVAL_CEILING` give the three
-  answers: it validates, it refuses and prints its last lines, and the first
+  answers: it validates — status and `AU VALIDATION SUCCEEDED` together, since a
+  zero exit alone has lied — it refuses and prints its last lines, the first
   scan after the registrar restart is still running at the ceiling — which has to
   stop it in a second or two rather than after the scan, leave nothing of the
   process it started, and name the command it was waiting on. Both skips run as

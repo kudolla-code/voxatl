@@ -49,7 +49,7 @@ trap cleanup EXIT
 # Three auval's, each in a directory of its own, first on PATH. The slow one
 # execs its sleep so the pid it records is the one process there is: the step
 # kills that pid, and nothing is left to outlive the case.
-mkdir -p "$work/ok" "$work/bad" "$work/slow"
+mkdir -p "$work/ok" "$work/bad" "$work/slow" "$work/liar"
 cat > "$work/ok/auval" <<'STUB'
 #!/bin/sh
 printf 'AU VALIDATION SUCCEEDED\n'
@@ -64,7 +64,14 @@ cat > "$work/slow/auval" <<'STUB'
 printf '%s\n' "$$" > "$STUB_PID"
 exec sleep 20
 STUB
-chmod +x "$work/ok/auval" "$work/bad/auval" "$work/slow/auval"
+# Exits 0 and reports a failure: auval's status and its banner have not always
+# agreed, and the banner is the claim a person can read.
+cat > "$work/liar/auval" <<'STUB'
+#!/bin/sh
+printf 'FATAL ERROR: did not find the component\n'
+exit 0
+STUB
+chmod +x "$work/ok/auval" "$work/bad/auval" "$work/slow/auval" "$work/liar/auval"
 
 # A fresh shell per case, because the ceiling is read when the file is sourced:
 # the same two files build-dmg.sh sources, and then the step's verdict, its
@@ -93,6 +100,18 @@ step bad 5 "$work/bad.log"
 expect "a refusal is not a pass" 1 "$rc"
 has "the log's last lines are printed" "$out" "FATAL ERROR: did not find the component"
 has_not "and it is not reported as a validation" "$out" "AU VALIDATION SUCCEEDED"
+has "the sentence the run ends with says it did not validate" "$out" \
+    'PROBLEM=auval did not validate the Audio Unit'
+
+# ---- a zero status without the line ---------------------------------------
+# A pass is both halves. The step does not read the exit code on its own —
+# auval_within_ceiling also requires AU VALIDATION SUCCEEDED in the log — so this is
+# what a scan whose two answers disagree runs into, and it is a refusal rather than
+# a validation.
+step liar 5 "$work/liar.log"
+expect "a zero status without the line is not a pass" 1 "$rc"
+has "its report is printed" "$out" "FATAL ERROR: did not find the component"
+has_not "and nothing calls it a validation" "$out" "AU VALIDATION SUCCEEDED"
 has "the sentence the run ends with says it did not validate" "$out" \
     'PROBLEM=auval did not validate the Audio Unit'
 

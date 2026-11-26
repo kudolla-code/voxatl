@@ -64,7 +64,7 @@ bundle VoxAtl.vst3
 # the registrar restart, and auval itself. Each stub writes what it was asked into
 # $CALLS, so the order those two happen in is checkable.
 stubs="$work/stubs"
-mkdir -p "$stubs" "$work/auval-ok" "$work/auval-bad"
+mkdir -p "$stubs" "$work/auval-ok" "$work/auval-bad" "$work/auval-liar"
 cat > "$stubs/sw_vers" <<'STUB'
 #!/bin/sh
 [ "${1:-}" = "-productVersion" ] && printf '14.0\n'
@@ -88,8 +88,15 @@ printf 'auval\n' >> "$CALLS"
 printf 'FATAL ERROR: did not find the component\n'
 exit 1
 STUB
+# Exits 0 and reports a failure: the status and the banner have not always agreed.
+cat > "$work/auval-liar/auval" <<'STUB'
+#!/bin/sh
+printf 'auval\n' >> "$CALLS"
+printf 'FATAL ERROR: did not find the component\n'
+exit 0
+STUB
 chmod +x "$stubs/sw_vers" "$stubs/codesign" "$stubs/killall" \
-         "$work/auval-ok/auval" "$work/auval-bad/auval"
+         "$work/auval-ok/auval" "$work/auval-bad/auval" "$work/auval-liar/auval"
 
 # A fresh HOME and TMPDIR per case, so one case's plug-ins and one case's report
 # are not the next case's. Everything the installer would run is stubbed above.
@@ -175,6 +182,24 @@ fi
 rm -f "$report"
 expect "the VST3 landed too, so the refusal is about the check and not the copy" yes \
     "$([ -f "$home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/shape" ] && echo yes || echo no)"
+
+# ---- it exits 0 without saying it validated --------------------------------
+# The status alone is not the pass. A scan that exits 0 and writes a failure is not
+# a validation, and saying so is the point: an installer that read the code and not
+# the report would have told the person their Audio Unit was fine.
+install liar auval-liar 0
+expect "a status without the line does not fail the install" 0 "$rc"
+has "it says the two disagreed" "$out" \
+    "auval: exited 0 without saying AU VALIDATION SUCCEEDED"
+has_not "and does not report a pass" "$out" "auval: AU VALIDATION SUCCEEDED"
+has "what the report said is printed" "$out" "FATAL ERROR: did not find the component"
+report="$(kept_report)"
+if [ -n "$report" ] && grep -qF 'FATAL ERROR' "$report" 2>/dev/null; then
+    ok "and the report behind the disagreement is kept"
+else
+    fail "no report was kept for a status without a banner (path: '${report:-none}')"
+fi
+rm -f "$report"
 
 # ---- it is stopped at the ceiling, and keeps the report -------------------
 # The one scan nobody else will stop: a packaging run skips it, and the run's own
