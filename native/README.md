@@ -1862,7 +1862,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   workflow and of the AAX workflow for that commit, downloads the image's
   `CHECKS.txt` and the bundle's record
   — the signer's `.signed.txt` when that run signed the bundle, the guard's
-  `.validated.txt` otherwise — and runs the comparison. It fires on a dispatch,
+  `.validated.txt`   otherwise — and runs the comparison. The checkout is pinned to that commit
+  rather than left at the branch head: `tools/verify-image.sh` hashes the stage
+  and fingerprints the tools out of the tree it is run from, and
+  `tools/same_source.sh` compares the records against that tree, so the head
+  would ask both questions of a commit nobody released. One step resolves the
+  commit — the dispatch's input, or the finished run's `head_sha` — and the
+  checkout and the run lookup both read it (`tools/release_check_test.sh`). It
+  fires on a dispatch,
   for a commit a person names, and when either producer finishes: the one that
   finishes second finds both runs and compares the pair, the one that finishes
   first says its counterpart has not succeeded yet, and a pull request's run

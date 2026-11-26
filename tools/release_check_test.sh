@@ -80,6 +80,52 @@ step_index() { # step_index <text its run: block carries> -> its place in the jo
     ' "$root/.github/workflows/release-check.yml" "$1"
 }
 
+step_field() { # step_field <text its run: block carries> <field> -> that step's value
+    ruby -ryaml -e '
+        needle, field = ARGV[1], ARGV[2]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
+                next unless s.is_a?(Hash) && s["run"].to_s.include?(needle)
+                print s[field].to_s
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml" "$1" "$2"
+}
+
+step_env() { # step_env <text its run: block carries> <name> -> what it is set to
+    ruby -ryaml -e '
+        needle, key = ARGV[1], ARGV[2]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
+                next unless s.is_a?(Hash) && s["run"].to_s.include?(needle)
+                print((s["env"] || {})[key].to_s)
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml" "$1" "$2"
+}
+
+checkout_with() { # checkout_with <with: key> -> the checkout step's value for it
+    ruby -ryaml -e '
+        key = ARGV[1]
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each do |s|
+                next unless s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/checkout")
+                print((s["with"] || {})[key].to_s)
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml" "$1"
+}
+
+checkout_index() { # where the checkout sits in its job
+    ruby -ryaml -e '
+        (YAML.load_file(ARGV[0])["jobs"] || {}).each_value do |job|
+            Array(job.is_a?(Hash) ? job["steps"] : nil).each_with_index do |s, i|
+                print i if s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/checkout")
+            end
+        end
+    ' "$root/.github/workflows/release-check.yml"
+}
+
 body="$work/compare.sh"
 if step_body same_source.sh > "$body" 2> "$work/ruby.log" && [ -s "$body" ]; then
     ok "release-check.yml has a step that compares the two records"
@@ -206,12 +252,103 @@ chmod +x "$stub/gh"
 
 sha=0123456789abcdef0123456789abcdef01234567
 image_sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+# ---- the checkout is the tree under test -----------------------------------
+# verify-image.sh hashes the stage and fingerprints the tools out of the files it
+# is run from, and same_source.sh compares the records against that same tree. A
+# checkout of the branch head therefore asks both questions of a commit nobody
+# released: it fails for a reason that is not the change, or passes because the
+# head happens not to have moved. So the commit is resolved once — a dispatch's
+# input, or the head_sha of the run that finished — and the checkout takes its ref
+# from that step's output, which is also what the run lookup reads.
+resolve="$(step_body 'the commit under test is not a')"
+resolve_id="$(step_field 'the commit under test is not a' id)"
+checkout_ref="$(checkout_with ref)"
+if [ -n "$resolve" ]; then
+    ok "a step resolves the commit under test"
+else
+    fail "release-check.yml has no step resolving the commit under test"
+fi
+if [ -n "$resolve_id" ] && [ "$checkout_ref" = "\${{ steps.$resolve_id.outputs.sha }}" ]; then
+    ok "and the checkout is pinned to it rather than to the branch head"
+else
+    fail "the checkout is not pinned to the resolved commit (ref: '${checkout_ref:-none}')"
+fi
+if [ "$(step_index 'the commit under test is not a')" -lt "$(checkout_index)" ] 2>/dev/null; then
+    ok "before the checkout, so its output exists where the ref reads it"
+else
+    fail "the resolver does not run before the checkout"
+fi
+if [ "$(step_env 'the commit under test is not a' GIVEN)" = '${{ inputs.commit }}' ]; then
+    ok "a dispatch's commit is the one resolved, when one is named"
+else
+    fail "the resolver does not read inputs.commit"
+fi
+if [ "$(step_env 'the commit under test is not a' FINISHED_AT)" = '${{ github.event.workflow_run.head_sha }}' ]; then
+    ok "and the automatic half takes the head_sha of the run that finished"
+else
+    fail "the resolver does not read the finished run's head_sha"
+fi
+if [ "$(step_env 'gh run list --workflow "$1"' UNDER_TEST)" = "\${{ steps.$resolve_id.outputs.sha }}" ]; then
+    ok "and the run lookup asks about that commit, not a second copy of it"
+else
+    fail "the run lookup resolves its own commit instead of the checked-out one"
+fi
+
+# The resolver's own body, run: a dispatch that names a commit must get that one
+# even though the finished run and the dispatch's own sha are both in the
+# environment, and a value gh cannot use has to be refused here rather than
+# becoming "no successful run for it" one step later.
+resolve_tree="$work/resolve"
+mkdir -p "$resolve_tree"
+printf '%s\n' "$resolve" > "$resolve_tree/step.sh"
+run_resolve() { # run_resolve <GIVEN> <FINISHED_AT> <GITHUB_SHA> -> rc and its output
+    rc=0
+    : > "$resolve_tree/out"
+    ( cd "$resolve_tree" && GIVEN="$1" FINISHED_AT="$2" GITHUB_SHA="$3" \
+        GITHUB_OUTPUT="$resolve_tree/out" bash "$resolve_tree/step.sh" ) \
+        > "$resolve_tree/log" 2>&1 || rc=$?
+}
+if [ -n "$resolve" ]; then
+    run_resolve "$sha" ffffffffffffffffffffffffffffffffffffffff "$sha"
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$sha" "$resolve_tree/out"; then
+        ok "a named commit wins over the finished run and the dispatch's own sha"
+    else
+        fail "a named commit is not the one resolved (exit $rc)"
+    fi
+    run_resolve "" 91a0bb3c55de0123456789abcdef0123456789ab "$sha"
+    if [ "$rc" -eq 0 ] \
+            && grep -qx 'sha=91a0bb3c55de0123456789abcdef0123456789ab' "$resolve_tree/out"; then
+        ok "and the finished run's head_sha is resolved when nothing is named"
+    else
+        fail "the automatic half resolves no commit (exit $rc)"
+    fi
+    run_resolve 0123456789ABCDEF0123456789ABCDEF01234567 "" "$sha"
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$sha" "$resolve_tree/out"; then
+        ok "and an upper-case sha is lowered, which is what gh takes"
+    else
+        fail "an upper-case sha is not lowered (exit $rc)"
+    fi
+    run_resolve "not-a-sha" "" "$sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'is not a hex sha' "$resolve_tree/log"; then
+        ok "a commit that is not a sha is refused, naming it"
+    else
+        fail "a commit that is not a sha is accepted (exit $rc)"
+    fi
+    run_resolve 0123456 "" "$sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'full 40-character sha' "$resolve_tree/log"; then
+        ok "and a short one is refused for being short, not as a missing run"
+    else
+        fail "a short sha is accepted (exit $rc)"
+    fi
+fi
+
 run_lookup() { # run_lookup <image id or empty> <aax id or empty> <commit> [named image] [named sha]
     rc=0
     : > "$work/calls"
     : > "$work/env"
     ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
-        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="$3" \
+        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" UNDER_TEST="${3:-$sha}" \
         GIVEN_IMAGE="${4:-}" GIVEN_SHA="${5:-}" \
         STUB_IMAGE="$1" STUB_AAX="$2" STUB_NOTARISED="${NOTARISED:-}" \
         bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
@@ -484,8 +621,8 @@ run_event() { # run_event <image id or empty> <aax id or empty> <head sha> <conc
     : > "$work/calls"
     : > "$work/env"
     ( cd "$work" && PATH="$stub:$PATH" GH_CALLS="$work/calls" \
-        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" WANT="" \
-        GITHUB_EVENT_NAME=workflow_run FINISHED="$4" FINISHED_AT="$3" \
+        GITHUB_ENV="$work/env" GITHUB_SHA="$sha" UNDER_TEST="${3:-$sha}" \
+        GITHUB_EVENT_NAME=workflow_run FINISHED="$4" \
         STUB_IMAGE="$1" STUB_AAX="$2" STUB_NOTARISED="${NOTARISED:-}" \
         bash "$lookup" ) > "$work/out" 2>&1 || rc=$?
 }

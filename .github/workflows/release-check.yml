@@ -86,7 +86,41 @@ jobs:
     # so there is nothing to pair and no reason to spend a job finding that out.
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
     steps:
+      # The commit this check is about, resolved once and used twice. The checkout
+      # has to be that tree rather than the branch head: tools/verify-image.sh
+      # hashes the stage and fingerprints the tools out of the files it is run
+      # from, and tools/same_source.sh compares the records against the same tree,
+      # so a branch that moved after the build would have both questions asked of
+      # a commit nobody released — and answered wrongly, or rightly by accident.
+      - name: the commit under test
+        id: under-test
+        env:
+          GIVEN: ${{ inputs.commit }}
+          FINISHED_AT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # A dispatch names it, or means the commit it was started on; a completion
+          # hands over the head_sha of the run that just ended, which is the commit
+          # its artefacts were built from.
+          sha="$(printf '%s' "${GIVEN:-${FINISHED_AT:-$GITHUB_SHA}}" | tr 'A-F' 'a-f')"
+          case "$sha" in
+            *[!0-9a-f]*)
+              echo "::error::the commit under test is not a hex sha: '$sha'"
+              exit 1 ;;
+          esac
+          # The lookup below asks GitHub by commit, and that takes the full sha: a
+          # short one is refused here rather than turning into "no successful run
+          # for it" one step later.
+          if [ "${#sha}" -ne 40 ]; then
+            echo "::error::the commit under test has to be the full 40-character sha, and '${sha}' has ${#sha}"
+            exit 1
+          fi
+          echo "under test: $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ steps.under-test.outputs.sha }}
 
       # Both runs, by commit: a successful one of each, because a release pairs
       # two artefacts that both passed their own gates. An empty answer is a
@@ -95,11 +129,10 @@ jobs:
       - name: the two runs that built this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          WANT: ${{ inputs.commit }}
+          UNDER_TEST: ${{ steps.under-test.outputs.sha }}
           GIVEN_IMAGE: ${{ inputs.image }}
           GIVEN_SHA: ${{ inputs.sha256 }}
           FINISHED: ${{ github.event.workflow_run.conclusion }}
-          FINISHED_AT: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           # Which event asked decides what a missing run means. A dispatch is a
@@ -114,10 +147,11 @@ jobs:
               echo "the run that just finished did not succeed (${FINISHED:-unknown}): there is no artefact from it to pair, and a failed producer is its own refusal"
               exit 0
             fi
-            sha="${FINISHED_AT:?the run that finished names no head_sha}"
-          else
-            sha="${WANT:-$GITHUB_SHA}"
           fi
+          # One resolution, made before the checkout: the runs asked about and the
+          # tree the records are read against are then the same commit by
+          # construction rather than by two steps agreeing.
+          sha="${UNDER_TEST:?the commit under test was not resolved}"
           run_of() { # run_of <workflow file>: the newest successful run of it for $sha
             gh run list --workflow "$1" --commit "$sha" --status success \
               --limit 1 --json databaseId --jq '.[0].databaseId'
