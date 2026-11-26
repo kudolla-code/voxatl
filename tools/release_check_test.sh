@@ -1084,6 +1084,115 @@ else
     fail "a checks line naming --allow-adhoc without the flag refuses (exit $rc: $(tail -1 "$aax_tree/out"))"
 fi
 
+# ---- each record, held to the run that uploaded it --------------------------
+# Nothing in the checkout ties a record to the run it arrived from, and two
+# records that agree with each other can both be from some other run — a stale
+# artifact, or a record typed by hand. So each run's own head_sha is asked of
+# GitHub and held to the commit its record claims, before the pair is compared.
+heads="$(step_body 'gh run view')"
+if [ -n "$heads" ]; then
+    ok "a step holds each record to the head_sha of the run that uploaded it"
+else
+    fail "release-check.yml never asks which commit a run was for: matching records would pass from any run"
+fi
+heads_at="$(step_index 'gh run view')"
+same_at="$(step_index 'same_source' 2>/dev/null)"
+if [ -n "$heads_at" ] && [ -n "$same_at" ] && [ "$heads_at" -lt "$same_at" ]; then
+    ok "and it runs before the pair is compared, so a stale record cannot get that far"
+else
+    fail "the head_sha check is at ${heads_at:-none} and the comparison at ${same_at:-none}"
+fi
+
+heads_tree="$work/heads"
+mkdir -p "$heads_tree/image/dist/stage" "$heads_tree/aax" "$heads_tree/bin"
+printf '%s\n' "$heads" > "$heads_tree/step.sh"
+cat > "$heads_tree/bin/gh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$GH_CALLS"
+case "$*" in
+    *"view 7001"*) printf '%s\n' "${IMAGE_HEAD-}" ;;
+    *"view 7002"*) printf '%s\n' "${AAX_HEAD-}" ;;
+esac
+STUB
+chmod +x "$heads_tree/bin/gh"
+write_records() { # write_records <image commit> <bundle commit>
+    printf 'commit          %s\nsignature       Developer ID Application: VoxAtl Ltd (ABCDE12345)\n' \
+        "$1" > "$heads_tree/image/dist/stage/CHECKS.txt"
+    if [ -n "$2" ]; then
+        printf 'commit          %s\nchecks          117, no failures\n' "$2" \
+            > "$heads_tree/aax/VoxAtl.aaxplugin.validated.txt"
+    else
+        printf 'signature       Developer ID Application: PACE (ABCDE12345)\n' \
+            > "$heads_tree/aax/VoxAtl.aaxplugin.validated.txt"
+    fi
+    rm -f "$heads_tree/aax/VoxAtl.aaxplugin.signed.txt"
+}
+run_heads() { # run_heads <image run> <aax run> [image head] [aax head]
+    rc=0
+    : > "$heads_tree/calls"
+    ( cd "$heads_tree" && PATH="$heads_tree/bin:$PATH" GH_CALLS="$heads_tree/calls" \
+        IMAGE_RUN="$1" AAX_RUN="$2" IMAGE_HEAD="${3-}" AAX_HEAD="${4-}" \
+        sh "$heads_tree/step.sh" ) > "$heads_tree/out" 2>&1 || rc=$?
+}
+head_full=91a0bb3c55de0123456789abcdef0123456789ab
+head_other=0123456789abcdef0123456789abcdef01234567
+
+write_records 91a0bb3c55de 91a0bb3c55de
+run_heads 7001 7002 "$head_full" "$head_full"
+if [ "$rc" -eq 0 ] && grep -qF -- '--json headSha' "$heads_tree/calls" \
+    && grep -qF 'is run 7001' "$heads_tree/out" \
+    && grep -qF 'is run 7002' "$heads_tree/out"; then
+    ok "a record naming the run's head passes, for both runs"
+else
+    fail "a matching pair is refused (exit $rc: $(tail -1 "$heads_tree/out"))"
+fi
+
+# The case the pair comparison cannot see: both records agree with each other,
+# and one of them came from a run for another commit.
+write_records 91a0bb3c55de 91a0bb3c55de
+run_heads 7001 7002 "$head_full" "$head_other"
+if [ "$rc" -eq 1 ] && grep -qF 'run 7002 was for' "$heads_tree/out" \
+    && ! grep -qF 'is run 7002' "$heads_tree/out"; then
+    ok "a bundle record from a run of another commit is refused, though the pair agrees"
+else
+    fail "a bundle record of another run is accepted (exit $rc)"
+fi
+
+write_records 91a0bb3c55de 91a0bb3c55de
+run_heads 7001 7002 "$head_other" "$head_full"
+if [ "$rc" -eq 1 ] && grep -qF 'run 7001 was for' "$heads_tree/out"; then
+    ok "and so is an image record from a run of another commit"
+else
+    fail "an image record of another run is accepted (exit $rc)"
+fi
+
+write_records 91a0bb3c55de ""
+run_heads 7001 7002 "$head_full" "$head_full"
+if [ "$rc" -eq 1 ] && grep -qF 'names no commit' "$heads_tree/out"; then
+    ok "a record that names no commit is refused for that, not paired anyway"
+else
+    fail "a record with no commit line is treated as a match (exit $rc)"
+fi
+
+# A dispatch that named its own image has no image run, and the step says so
+# rather than asking about an id the lookup never set.
+write_records 91a0bb3c55de 91a0bb3c55de
+run_heads "" 7002 "" "$head_full"
+if [ "$rc" -eq 0 ] && grep -qF 'no run uploaded its record' "$heads_tree/out" \
+    && ! grep -qF 'view 7001' "$heads_tree/calls"; then
+    ok "a named image asks GitHub about no image run, and still holds the bundle's"
+else
+    fail "a named image asks about a run it does not have (exit $rc: $(tail -1 "$heads_tree/out"))"
+fi
+
+write_records 91a0bb3c55de 91a0bb3c55de
+run_heads 7001 7002 "" "$head_full"
+if [ "$rc" -eq 1 ] && grep -qF 'did not say which commit run 7001 was for' "$heads_tree/out"; then
+    ok "a run whose head GitHub will not answer for is refused, not assumed"
+else
+    fail "an unanswered run is accepted (exit $rc)"
+fi
+
 # ---- the proof's image, held to the digest the run published --------------
 # The image and its .sha256 come out of one artifact, and the run they came from
 # is the one chosen for this commit above: checking the file against the digest

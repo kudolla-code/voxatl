@@ -966,6 +966,15 @@ producer for the commit, from the records alone — is the header of
 conditions and each refusal path are `tools/release_check_test.sh`'s, and the
 pair comparison is `tools/same_source.sh`'s.
 
+Each record is also held to its own run. The job asks GitHub for the `head_sha`
+of the image's run and of the AAX run, and refuses a record whose `commit` line
+is not that sha's prefix — so two records that agree with each other are not
+enough, and an artifact from an older run or a record typed by hand cannot pair
+with whatever else agrees. That check runs before the pair is compared, and a
+dispatch that named its own image has no image run, which the step says in the
+log rather than asking about an id that was never set. A run GitHub will not
+answer for is refused, not assumed.
+
 **What green means.** That the image and the bundle's record name one commit with
 one tree, and — when both records carry a Developer ID — one signature; that the
 image's signature and stapled ticket are a Developer ID a

@@ -455,6 +455,51 @@ jobs:
               exit 1 ;;
           esac
 
+      # A record travels beside its artefact, but nothing in the checkout ties it
+      # to the run that uploaded it. Two records can agree with each other and
+      # neither be the one its run published — an artifact from an older run, or a
+      # record typed by hand — and the pair comparison below would call that a
+      # release. So each run's own head_sha is asked of GitHub and held to the
+      # commit the record it uploaded claims, before the two are compared at all.
+      - name: each record is the one its run uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check_record() { # check_record <what> <run id> <record>
+            local what="$1" run="$2" record="$3" head claimed
+            head="$(gh run view "$run" --json headSha --jq .headSha | tr 'A-F' 'a-f')"
+            if [ -z "$head" ]; then
+              echo "::error::gh did not say which commit run $run was for, so nothing ties the $what record to it"
+              exit 1
+            fi
+            claimed="$(sed -n 's/^commit  *//p' "$record" | head -1)"
+            claimed="${claimed%%,*}"
+            case "$claimed" in
+              ""|*[!0-9a-f]*)
+                echo "::error::the $what record names no commit ('$claimed'), so nothing says it came from run $run"
+                exit 1 ;;
+            esac
+            # The record names the short hash tools/tree_hash.sh writes, so the
+            # run's is compared as a prefix of the full sha.
+            case "$head" in
+              "$claimed"*) ;;
+              *) echo "::error::the $what record names commit $claimed, and run $run was for $head: the record is not the one that run uploaded"
+                 exit 1 ;;
+            esac
+            echo "the $what record's commit $claimed is run $run's head"
+          }
+          if [ -n "${IMAGE_RUN:-}" ]; then
+            check_record image "$IMAGE_RUN" image/dist/stage/CHECKS.txt
+          else
+            echo "the image came from the dispatch's URL, so no run uploaded its record"
+          fi
+          # The record the pair is compared from, chosen as the comparison below
+          # chooses it: the signer's when the run uploaded one, the guard's else.
+          aax_record=aax/VoxAtl.aaxplugin.signed.txt
+          [ -f "$aax_record" ] || aax_record=aax/VoxAtl.aaxplugin.validated.txt
+          check_record bundle "$AAX_RUN" "$aax_record"
+
       # The signer's record is compared when the run uploaded one: a release ships
       # a PACE-signed bundle, and <bundle>.signed.txt is the only record that
       # names that bundle — the hash the guard read, the hash the signature makes,
