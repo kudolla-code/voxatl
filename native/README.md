@@ -2226,18 +2226,27 @@ The headless proof, and why this Mac cannot show it:
     allowance. Three run the run's own waits rather than their text — the range
     dump, the host test and the state round trip, which are functions in
     `tools/host-step.sh` — and a fourth the cleanup a
-    failed run ends through, which has to copy the failing step's logs — the
-    run's own auval, the Intel scan's and the Rosetta probe's, all written in the
-    work directory the trap then deletes — out to `dist/logs` and leave a check
-    that passed where it wrote, name each file it kept so a remote reader knows
-    what to fetch, clear that directory when the run starts so an older failure's
-    logs are never handed over as this one's, and leave a run that wrote no log
-    with no directory at all; the cleanup and the step boundary it measures are
-    still extracted out of `build-dmg.sh` and driven with shims — a failure after
-    dev parity keeps the host test's log and not parity's — while the three host
-    steps are called as the functions the run calls, so a reworded comment in the
-    run is no longer a change to the test, and the one call site each keeps in
-    `build-dmg.sh` is what the suite pins. A stub
+    failed run ends through, which has to copy the logs of the checks that did
+    not pass — the run's own auval, the Intel scan's and the Rosetta probe's, all
+    written in the work directory the trap then deletes — out to `dist/logs`,
+    leave a check that passed where it wrote, name each file it kept so a remote
+    reader knows what to fetch, clear that directory when the run starts so an
+    older failure's logs are never handed over as this one's, and leave a run
+    that wrote no log with no directory at all. What counts as the failing
+    check's is decided by what the logs held when the step began: `step()`
+    records a checksum of every log beside it, and one that still holds what it
+    held belongs to a check that said something else — at the second's
+    resolution the run can read, a fast failure and the check just before it are
+    the same instant, which is how a passing dev-parity log rode into `dist/logs`
+    beside the failure. Names alone fail the other way: a path an earlier build
+    left would drop a log the failing check has just rewritten. That cleanup and
+    the step that records the checksums are still extracted out of `build-dmg.sh`
+    and driven with shims — a failure after dev parity keeps the host test's log
+    and not parity's with their times made identical, and a log an earlier build
+    left at the failing check's own path is kept once it is rewritten — while the
+    three host steps are called as the functions the run calls, so a reworded
+    comment in the run is no longer a change to the test, and the one call site
+    each keeps in `build-dmg.sh` is what the suite pins. A stub
     that hangs for twenty seconds under a one-second ceiling gives, for each wait,
     the sentence a stalled run prints, the stop, and the death of the process it
     started. A second stub

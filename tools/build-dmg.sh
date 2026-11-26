@@ -65,12 +65,12 @@ step() {
     # one and write a record that looks complete and is wrong.
     [ -f "$tools_ran" ] || die "the tool log is missing ($tools_ran): the record would be wrong"
     tools_base=$(wc -l < "$tools_ran" | tr -d ' ')
-    # Where the logs a failure keeps begin, moved here as each step starts: the
-    # trap below hands over the logs of the step that failed, not of the run, and
-    # every check writes one whether it passes or not. Bash 3.2 — what runs this
-    # on a Mac — reads these times at a second's resolution, which is why the
-    # trap compares "not older" rather than "newer".
-    : > "$logs_from"
+    # The logs as this step finds them, with what each one holds. A failure hands
+    # over the ones this list no longer describes — a path a previous build left
+    # is here too, so the question is what the file holds now, not that it
+    # exists. A timestamp could not answer that: a check that passes and one that
+    # fails a moment later can share a second.
+    cksum "$workdir"/*.log /tmp/voxatl-*.log 2>/dev/null > "$logs_before" || true
     printf '\n== %s\n' "$*"
 }
 say()  { printf '%s\n' "$*"; }
@@ -280,30 +280,32 @@ case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # directory when the job fails. A green run keeps nothing: its logs are in the
 # job log, and a local build does not grow a directory nobody asked for.
 #
-# The failing step's logs, though, not the run's. Every check here writes a log
-# whether it passes or not, so a build that stops at the host test has written a
-# dozen of them: handing those over beside the one that stopped the run is how a
-# reader opens twelve files that all say yes and misses the failure. So step()
-# moves logs_from to itself as each step starts, and this keeps what is not
-# older than that. A check that passed keeps its log where it wrote it, for the
-# steps that read them — the counts step holds the README to those.
+# The logs of the checks that did not pass, though, not of the run. Every check
+# here writes a log whether it passes or not, so a build that stops at the host
+# test has written a dozen of them: handing those over beside the one that
+# stopped the run is how a reader opens twelve files that all say yes and misses
+# the failure. step() records what every log held when it began, and this keeps
+# the ones that no longer hold it — what changed, not what is newer: bash 3.2
+# reads modification times at a second's resolution, so a check that failed
+# inside its step's first second and the check that passed just before it looked
+# alike, and a passing dev-parity log rode into dist/logs beside the failure that
+# way. A check that passed keeps its log where it wrote it, for the steps that
+# read them — the counts step holds the README to those.
 build_ok=0
-# The floor keep_logs compares against: the start of the step now running, moved
-# by step(). A run that died before its first step wrote no log of its own, so
-# there is nothing after this stamp to keep.
-logs_from="$workdir/logs-from"
-: > "$logs_from"
+logs_before="$workdir/logs-before"
 keep_logs() {
-    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log copied=0
+    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log log_line copied=0
+    # No step was reached, so this run wrote nothing to hand over.
+    [ -f "$logs_before" ] || return 0
     for log in "$workdir"/*.log /tmp/voxatl-*.log; do
         [ -f "$log" ] || continue
-        # Not older than the step's own start, rather than newer: a check that
-        # fails inside its step's first second ties with the stamp at this
-        # resolution, and -nt would drop the failing check's own log — the one
-        # file this function exists for. A tie can only carry the check just
-        # before the step, one log too many. Older than the floor is a check that
-        # said something else, or a build whose failure has already been read.
-        [ ! "$log" -ot "$logs_from" ] || continue
+        # One that still holds what it held when the step began belongs to a
+        # check that said something else, or to a build whose failure has already
+        # been read; neither is this failure's log. A path a previous build left
+        # and this step rewrote is kept: its line is not the one recorded.
+        log_line="$(cksum "$log" 2>/dev/null)"
+        [ -n "$log_line" ] || continue
+        grep -qxF -- "$log_line" "$logs_before" && continue
         # The directory is made only once there is something in it, so a step
         # that wrote no log leaves no empty one behind; whatever an earlier
         # failure left was cleared when this run started.
