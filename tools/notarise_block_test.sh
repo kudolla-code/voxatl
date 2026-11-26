@@ -1,0 +1,225 @@
+#!/bin/bash
+# The notarisation block in tools/build-dmg.sh, driven — the submit, the staple,
+# the validate and Gatekeeper's assess, on a checkout with no certificate.
+#
+#   bash tools/notarise_block_test.sh        (exit 0 = every check passed)
+#
+# build-dmg.sh reaches this block only with a Developer ID and Apple's
+# credentials, so no run here can reach it: a real submit waits on Apple's queue
+# and a real staple wants a ticket Apple has issued. The block is cut out of the
+# file by its own heading and executed with the run's `step`, `say`, `die` and
+# tools/slow-watch.sh around it, against stubbed `xcrun`, `notarytool`, `stapler`
+# and `spctl`. What is decided is the order the four commands are called in, that
+# a refusal at any of them stops the run before the next, and that Gatekeeper's
+# refusal dies with its own sentence. tools/legacy_block_test.sh does the same for
+# the 10.11 step's blocks.
+#
+# What it does not decide: that Apple accepts the upload, that a ticket stapled
+# here survives a copy, or that Gatekeeper accepts the real image. Those need the
+# certificate and the account.
+set -u
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root" || exit 2
+
+checks=0
+failures=0
+ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
+fail() { checks=$((checks + 1)); failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-notarise-block.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+# ---- the block, out of the run -----------------------------------------------
+# Cut by its own heading, up to the one that starts the image's verification.
+# Nothing is retyped here, so a sentence added to the block is a sentence in the
+# case that runs it.
+awk '/^# ---- notarisation/ { on = 1 }
+     on && /^# ---- the image against the record/ { exit }
+     on { print }' tools/build-dmg.sh > "$work/notarise-block.sh"
+if grep -qx 'if \[ "\$notarise" -eq 1 \]; then' "$work/notarise-block.sh" \
+    && grep -Fq 'xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait' \
+        "$work/notarise-block.sh" \
+    && grep -Fq 'spctl --assess --type open --context context:primary-signature' \
+        "$work/notarise-block.sh"; then
+    ok "the block comes out of the run, with its guard and its four commands"
+else
+    fail "the notarisation block could not be read out of tools/build-dmg.sh"
+fi
+
+# ---- the tools it calls -------------------------------------------------------
+# xcrun hands the call to the tool, as the real one does, so the log holds both
+# the name the block used and the tool's own line. Each refusal is one variable,
+# because the sentence under test is the block's, not the tool's.
+mkdir -p "$work/bin"
+cat > "$work/bin/xcrun" <<'STUB'
+#!/bin/sh
+printf 'xcrun %s\n' "$*" >> "$CALLS"
+tool="$1"; shift
+exec "$tool" "$@"
+STUB
+cat > "$work/bin/notarytool" <<'STUB'
+#!/bin/sh
+printf 'notarytool %s\n' "$*" >> "$CALLS"
+if [ "${SUBMIT_REFUSE:-0}" = 1 ]; then
+    printf 'Error: HTTP status code 401. Credentials are invalid\n' >&2
+    exit 1
+fi
+printf 'Conducting pre-submission checks\n'
+printf '  id: 00000000-0000-0000-0000-000000000000\n'
+printf '  status: Accepted\n'
+STUB
+cat > "$work/bin/stapler" <<'STUB'
+#!/bin/sh
+printf 'stapler %s\n' "$*" >> "$CALLS"
+case "${1:-}" in
+    staple)   [ "${STAPLE_REFUSE:-0}" = 1 ] \
+                  && { printf 'CloudKit query failed\n' >&2; exit 65; } ;;
+    validate) [ "${VALIDATE_REFUSE:-0}" = 1 ] \
+                  && { printf 'The validate action failed\n' >&2; exit 65; } ;;
+esac
+exit 0
+STUB
+cat > "$work/bin/spctl" <<'STUB'
+#!/bin/sh
+printf 'spctl %s\n' "$*" >> "$CALLS"
+if [ "${ASSESS_REFUSE:-0}" = 1 ]; then
+    printf '%s: rejected\n' "$*"
+    printf 'source=Unnotarized Developer ID\n' >&2
+    exit 3
+fi
+printf '%s: accepted\n' "$*"
+printf 'source=Notarized Developer ID\n'
+exit 0
+STUB
+chmod +x "$work/bin/xcrun" "$work/bin/notarytool" "$work/bin/stapler" \
+    "$work/bin/spctl"
+
+# run.sh: the run's own shape around the block. `set -eu` is build-dmg.sh's, so a
+# refusal the block does not catch stops the run exactly as it does there.
+cat > "$work/run.sh" <<'RUN'
+set -eu
+root="$1"; tree="$2"
+. "$root/tools/slow-watch.sh"
+step() { printf 'STEP %s\n' "$*"; }
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+notarise="${NOTARISE:-1}"
+dmg="$tree/VoxAtl.dmg"
+notary_auth=(--keychain-profile "an.example")
+identity="Developer ID Application: Example (ABCDE12345)"
+slow_after=30
+. "$tree/notarise-block.sh"
+printf 'end\n'
+RUN
+
+run() { # run <label> [VAR=value...]: the block, once, in its own directory
+    local label="$1"
+    shift
+    case_out="$work/$label.out"
+    : > "$work/$label.calls"
+    : > "$work/VoxAtl.dmg"
+    case_rc=0
+    ( cd "$work" && CALLS="$work/$label.calls" PATH="$work/bin:$PATH" env "$@" \
+        bash "$work/run.sh" "$root" "$work" ) > "$case_out" 2>&1 || case_rc=$?
+}
+
+# The four calls this block makes, in order, each named by the tool that took it.
+# Two fields are enough to tell them apart and keep the lines below short.
+calls_of() { cut -d' ' -f1-2 "$work/$1.calls" | paste -sd'|' - ; }
+order="xcrun notarytool|notarytool submit|xcrun stapler|stapler staple|"
+order="${order}xcrun stapler|stapler validate|spctl --assess"
+ticket='the image is notarised and the ticket is stapled'
+
+# made_only <label> <n>: the case made the first n of those calls and no more,
+# which is how "it stopped here" is said without repeating the list.
+made_only() {
+    [ "$(calls_of "$1")" = "$(printf '%s' "$order" | cut -d'|' -f1-"$2")" ]
+}
+
+# ---- the order a notarised image takes ----------------------------------------
+run accept
+if [ "$case_rc" -eq 0 ] && [ "$(calls_of accept)" = "$order" ]; then
+    ok "submit, staple, validate, assess — in that order, and nothing else"
+else
+    fail "the four calls are not that order (exit $case_rc: $(calls_of accept))"
+fi
+if grep -Fq "xcrun notarytool submit $work/VoxAtl.dmg" "$work/accept.calls" \
+    && grep -Fq -- '--keychain-profile an.example --wait' "$work/accept.calls" \
+    && grep -Fq "stapler validate $work/VoxAtl.dmg" "$work/accept.calls" \
+    && grep -Fq -- "--context context:primary-signature --verbose $work/VoxAtl.dmg" \
+        "$work/accept.calls"; then
+    ok "the image, the credentials and the assess flags are the ones the run has"
+else
+    fail "a call is missing its arguments ($(tr '\n' '|' < "$work/accept.calls"))"
+fi
+said="$(sed -n 's/^STEP //p' "$work/accept.out" | paste -sd'|' -)"
+steps="submitting for notarisation (this waits for Apple)"
+steps="$steps|stapling the ticket to the image"
+if [ "$said" = "$steps" ] && grep -Fq "$ticket" "$work/accept.out"; then
+    ok "and it says so, after Gatekeeper has accepted the stapled image"
+else
+    fail "the run's words are not the block's ($(tr '\n' '|' < "$work/accept.out"))"
+fi
+
+# ---- each refusal, and what is left after it ----------------------------------
+# A refusal stops the run before the next command: no ticket is stapled over a
+# submit Apple rejected, and no file is assessed that was never stapled. With
+# `set -eu` there is no die for the first three — the command's own failure is the
+# refusal — so what is asserted is that the run stopped and how far it got.
+run submit-refused SUBMIT_REFUSE=1
+if [ "$case_rc" -ne 0 ] && made_only submit-refused 2 \
+    && ! grep -Fq "$ticket" "$work/submit-refused.out"; then
+    ok "a submit Apple refuses stops the run before anything is stapled"
+else
+    fail "a refused submit went on (exit $case_rc: $(calls_of submit-refused))"
+fi
+
+run staple-refused STAPLE_REFUSE=1
+if [ "$case_rc" -ne 0 ] && made_only staple-refused 4 \
+    && ! grep -Fq "$ticket" "$work/staple-refused.out"; then
+    ok "a staple that fails stops the run before the ticket is validated"
+else
+    fail "a failed staple went on (exit $case_rc: $(calls_of staple-refused))"
+fi
+
+run validate-refused VALIDATE_REFUSE=1
+if [ "$case_rc" -ne 0 ] && made_only validate-refused 6 \
+    && ! grep -Fq "$ticket" "$work/validate-refused.out"; then
+    ok "a ticket that does not validate stops the run before Gatekeeper is asked"
+else
+    fail "a failed validate went on (exit $case_rc: $(calls_of validate-refused))"
+fi
+
+# Gatekeeper's refusal is the one the block answers itself, so it has a sentence
+# of its own — and it is asked only after all three earlier calls have happened.
+run assess-refused ASSESS_REFUSE=1
+said="$(tr '\n' '|' < "$work/assess-refused.out")"
+if [ "$case_rc" -eq 1 ] \
+    && grep -Fq 'error: Gatekeeper still rejects the image after stapling' \
+        "$work/assess-refused.out"; then
+    ok "a stapled image Gatekeeper still rejects dies with the block's own sentence"
+else
+    fail "Gatekeeper's refusal is not the block's sentence (exit $case_rc: $said)"
+fi
+if made_only assess-refused 7 && ! grep -Fq "$ticket" "$work/assess-refused.out"; then
+    ok "and it is the fourth call, reached only after the other three have answered"
+else
+    fail "Gatekeeper was asked something other than last ($(calls_of assess-refused))"
+fi
+
+# ---- the run that is not notarising -------------------------------------------
+# The else branch is the one every local run takes, and it must call nothing:
+# a stray submit there is an upload per build.
+run not-notarising NOTARISE=0
+signed="not notarised: signed 'Developer ID Application: Example (ABCDE12345)'"
+if [ "$case_rc" -eq 0 ] && [ ! -s "$work/not-notarising.calls" ] \
+    && grep -Fq "$signed" "$work/not-notarising.out" \
+    && ! grep -Fq 'submitting for notarisation' "$work/not-notarising.out"; then
+    ok "a run that is not notarising calls none of the four and says what it signed"
+else
+    fail "the else branch called a tool or said nothing (exit $case_rc: $(calls_of not-notarising))"
+fi
+
+printf '\nnotarise block  %d checks, %d failures\n' "$checks" "$failures"
+[ "$failures" -eq 0 ]

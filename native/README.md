@@ -1611,6 +1611,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   one-second ceiling stops it and names what waited. `packaging_gates_test.sh`
   needs built bundles to make its images; nothing here does, so a bare checkout
   runs these with the wiring job.
+- `tools/notarise_block_test.sh`: the notarisation block `build-dmg.sh` reaches
+  only with a Developer ID and Apple's credentials. It is cut out of the file by
+  its own heading and executed against stubbed `xcrun`, `notarytool`, `stapler`
+  and `spctl`: the four calls in the order they are made — submit, staple,
+  validate, then Gatekeeper's assess — and what each refusal leaves behind, with
+  Gatekeeper's refusal dying on the block's own sentence and the branch that is
+  not notarising calling none of them. Nothing here needs a certificate, an
+  account or a bundle.
 - `tools/notarise_path_test.sh`: the headless proof's gated release image, and
   the switch that keeps every other run ad-hoc. When the repository sets
   `NOTARISE_RELEASE` and carries `DEVELOPER_ID_P12` plus Apple's three

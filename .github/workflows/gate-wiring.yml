@@ -92,6 +92,12 @@ jobs:
       - name: the 10.11 step's blocks
         run: bash tools/legacy_block_test.sh
 
+      # The notarisation block's four commands and what each refusal after them
+      # does, driven against stubbed xcrun, notarytool, stapler and spctl: no
+      # certificate and no Apple account reach the wiring job.
+      - name: the notarisation block
+        run: bash tools/notarise_block_test.sh
+
       # The release image's gated path in the headless job, which needs a
       # certificate, an Apple account and a Mac: the keychain import and teardown
       # are executed against a stub security, so the refusals, the identity
@@ -151,6 +157,9 @@ jobs:
 
       - name: the 10.11 step's blocks
         run: bash tools/legacy_block_test.sh
+
+      - name: the notarisation block
+        run: bash tools/notarise_block_test.sh
 
       - name: the notarised path
         run: bash tools/notarise_path_test.sh
