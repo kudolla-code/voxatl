@@ -1172,6 +1172,96 @@ wait_case build-dmg-host-state-ceiling \
     'the state round trip was still running after 1s, so it was stopped: ' \
     /tmp/voxatl-host_state.log
 
+# 36d/e. what the two waits launch, read off a run rather than a grep. The shape
+#     pin in 32 catches a launch that stops going through the poll, and the two
+#     cases above catch a stop that goes unreported — neither says what the poll
+#     was asked to run, so a dropped --state, the bundles swapped for one path, or
+#     the log moved somewhere else would pass both and first show in a release run
+#     as a host test that certifies nothing. Here the stub records its argv and
+#     prints one line, and the block is extracted through the line that reads the
+#     log back, so the command, the file it wrote and the line the run reports are
+#     all the run's own. The log paths are the run's /tmp ones on purpose: a moved
+#     path is exactly what has to fail.
+launch_case() { # launch_case <case name> <launch line> <args> <log> <label printed>
+    local label="$1" start="$2" args="$3" log="$4" shown="$5"
+    local tree="$work/$label" status=0 got=""
+    cases=$((cases + 1))
+    printf '\n== %s\n' "$label"
+    mkdir -p "$tree/bin"
+    # Bounded at the `else` or `fi` that closes the branch: everything the launch
+    # prints, including the say that reads its log back, and nothing from the
+    # branch a missing host_test would take (which `rm -f`s the very log the
+    # assertions read).
+    awk -v s="$start" '$0 ~ s {on=1}
+        on && /^    (else|fi)$/ {exit}
+        on {print}' tools/build-dmg.sh > "$tree/step.sh"
+    if [ -s "$tree/step.sh" ]; then
+        printf '  ok    the step comes out of build-dmg.sh, through the line that reads its log back\n'
+    else
+        printf 'FAIL  %s: the step could not be extracted from build-dmg.sh\n' "$label"
+        problems=$((problems + 1))
+        return
+    fi
+    cat > "$tree/bin/host_test" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" > "$HOST_ARGV"
+printf 'host_test: %s\n' "$*"
+STUB
+    chmod +x "$tree/bin/host_test"
+    cat > "$tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"
+. "$root/tools/auval-ceiling.sh"
+host_ceiling="${VOXATL_HOST_CEILING:-600}"
+host_test="$tree/bin/host_test"
+host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
+say()  { printf '%s\n' "$*"; }
+note() { printf 'NOTE %s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+require_headless_start() { :; }
+. "$tree/step.sh"
+RUN
+    rm -f "$log"
+    ( cd "$tree" && HOST_ARGV="$tree/argv" VOXATL_HOST_CEILING=10 \
+        PATH="$tree/bin:$PATH" bash "$tree/run.sh" "$root" "$tree" ) \
+        > "$tree/out" 2>&1 || status=$?
+    if [ "$status" -eq 0 ]; then
+        printf '  ok    a host_test that answers passes the step\n'
+    else
+        printf 'FAIL  %s: the step failed a stub that answers (exit %d: %s)\n' \
+            "$label" "$status" "$(tr '\n' '|' < "$tree/out")"
+        problems=$((problems + 1))
+    fi
+    got="$(cat "$tree/argv" 2>/dev/null || true)"
+    if [ "$got" = "$args" ]; then
+        printf '  ok    and it was launched as: %s\n' "$args"
+    else
+        printf 'FAIL  %s: the wait ran "%s", not "%s"\n' "$label" "$got" "$args"
+        problems=$((problems + 1))
+    fi
+    if [ -f "$log" ] && grep -qxF "host_test: $args" "$log"; then
+        printf '  ok    and its output is in %s, the log the run reports\n' "$log"
+    else
+        printf 'FAIL  %s: the stub wrote nothing into %s\n' "$label" "$log"
+        problems=$((problems + 1))
+    fi
+    if grep -qF "$shown: host_test: $args" "$tree/out"; then
+        printf '  ok    and the run prints that log back under "%s: "\n' "$shown"
+    else
+        printf 'FAIL  %s: the run did not print the log back (out: %s)\n' \
+            "$label" "$(tr '\n' '|' < "$tree/out")"
+        problems=$((problems + 1))
+    fi
+}
+launch_case build-dmg-host-test-launch \
+    '^ *run_within_ceiling .*voxatl-host_test\.log' \
+    "$work/build-dmg-host-test-launch/VoxAtl.component $work/build-dmg-host-test-launch/VoxAtl.vst3" \
+    /tmp/voxatl-host_test.log "host test"
+launch_case build-dmg-host-state-launch \
+    '^ *run_within_ceiling .*voxatl-host_state\.log' \
+    "--state $work/build-dmg-host-state-launch/VoxAtl.component $work/build-dmg-host-state-launch/VoxAtl.vst3" \
+    /tmp/voxatl-host_state.log "state round trip"
+
 # 39. the ceiling stops the group, not only the child. host_test opens a host and
 #     a plug-in scan can start a second process, so a step that killed just what
 #     it launched left the rest running under a run that had already reported it

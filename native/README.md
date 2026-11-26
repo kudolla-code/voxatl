@@ -2193,7 +2193,12 @@ The headless proof, and why this Mac cannot show it:
     started. A second stub
     spawns a grandchild and waits, and the poll is run on it directly: both pids
     are gone afterwards, because the ceiling stops the command's whole process
-    group — one that stopped only the child left the host it opened running.
+    group — one that stopped only the child left the host it opened running. The
+    host test and the state round trip are also run against a stub that answers,
+    which holds the command rather than its shape: the arguments it is called
+    with, the `/tmp` log its output landed in and the line the run prints back
+    from that log are compared, so a dropped `--state` or a log moved elsewhere
+    fails here instead of in a release run whose host test certified nothing.
     The Intel 10.11 block is no longer pinned here: it is a step of its own,
     `tools/legacy-step.sh`, and `tools/legacy_step_test.sh` drives every path of
     it, ordering included. The verifier's
