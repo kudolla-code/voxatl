@@ -37,13 +37,14 @@
 #     A second install of the same bytes restarts nothing: a packaging run with
 #     --install-here installs once for its checks and once to leave the build
 #     behind, and the second copy has no list to refresh. That scan is bounded
-#     here, in the script: the image ships this file and nothing beside it, so the
-#     ceiling is a few lines rather than a second file at the volume's root, and it
-#     reads the same VOXATL_AUVAL_CEILING and the same 120s fallback as the run's
-#     own step. The first scan after the restart can rebuild every Audio Unit on the
-#     Mac, and this is the only scan nobody else will stop. A refusal and a stop at
-#     the ceiling both keep their report and print the path to it, because a person
-#     who closes that window has nothing else to send. It reports rather than fails
+#     here, in the script: the image puts one script at its root and nothing for
+#     it to source, so the ceiling is a few lines rather than a second script at
+#     that root, and it reads the same VOXATL_AUVAL_CEILING and the same 120s
+#     fallback as the run's own step. The first scan after the restart can rebuild
+#     every Audio Unit on the Mac, and this is the only scan nobody else will stop.
+#     A refusal and a stop at the ceiling both keep their report and print the
+#     path to it, because a person who closes that window has nothing else to
+#     send. It reports rather than fails
 #     — the copy and the signature are what was installed — so a packaging run,
 #     whose own step is the fatal one, sets VOXATL_SKIP_AUVAL=1 and validates once
 #     instead of twice;
@@ -161,8 +162,8 @@ done
 # the way back, whether it copied the shipped pair (macOS 12 or later) or the Intel
 # one (10.11–11, which is what such a Mac asked for): the folders are now what
 # someone asked for by running this, so the record has done its job. The name is
-# written out here because the image ships this file alone and cannot source
-# tools/legacy-swap.sh, which writes it.
+# written out here because the installer is the image's one script and cannot
+# source tools/legacy-swap.sh, which writes it.
 #
 # VOXATL_LEGACY_SWAP is set on the installs a packaging run makes inside the swap
 # itself: the record is that run's, written before its Intel pair went on and

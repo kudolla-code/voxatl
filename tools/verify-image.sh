@@ -702,11 +702,12 @@ while IFS=' ' read -r tool want; do
     tools_seen=$((tools_seen + 1))
     case "$tool" in
         tools/install-plugins.sh)
-            # The one file the packaging run puts in the volume's root, under the
-            # name it gives it there. Presence is the root list's answer, so this
-            # says what its bytes are and leaves an absent one to that line: one
-            # absence, one failure. Every other tool the record names is a file of
-            # this checkout.
+            # The one script the packaging run puts in the volume's root, under
+            # the name it gives it there; the root's other entries are the app,
+            # the two payload folders, the record and the read-me. Presence is
+            # the root list's answer, so this says what its bytes are and leaves
+            # an absent one to that line: one absence, one failure. Every other
+            # tool the record names is a file of this checkout.
             in_image="$vol/Install Plug-Ins.command"
             installer_checked=1
             if [ -f "$in_image" ]; then

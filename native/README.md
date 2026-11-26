@@ -830,8 +830,8 @@ bundles in `Plug-Ins/`, next to the browser panel, with copy instructions in its
 `READ ME FIRST.txt`, and one script at its root. `Install Plug-Ins.command` bounds
 its own `auval`: the first scan after the registrar restart can take minutes, so
 the wait ends at `VOXATL_AUVAL_CEILING` — 120s by default, the same variable the
-run reads — and the four lines that do it are in the script, because a second file
-at the volume's root is a contract on everyone who opens the image. A refusal and
+run reads — and the four lines that do it are in the script, because a second
+script at the root is a contract on everyone who opens the image. A refusal and
 a stop at the ceiling both keep the report and print its path, since a person who
 closes that window has nothing else to send. The packaging run's own ceiling is
 `tools/auval-ceiling.sh`, and a run skips the installer's scan rather than paying

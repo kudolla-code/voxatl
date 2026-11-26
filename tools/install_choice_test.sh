@@ -52,7 +52,8 @@ exit 0
 STUB
 chmod +x "$stubs/sw_vers" "$stubs/codesign"
 
-# The image's root: the installer and the two payload folders beside it.
+# The image's root as this test builds it: its one script and the two payload
+# folders the install copies from.
 image="$work/image"
 mkdir -p "$image"
 cp "$root/tools/install-plugins.sh" "$image/Install Plug-Ins.command"

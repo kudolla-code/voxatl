@@ -363,9 +363,10 @@ has "and says what it looked for" "$out" \
     "error: $work/empty-plugins holds neither VoxAtl.component nor VoxAtl.vst3"
 has_not "with nothing written" "$out" "Done."
 
-# ---- one file, and nothing beside it --------------------------------------
-# The image is one file, so the script is copied into a folder of its own with no
-# helper to read, and has to install from the image's Plug-Ins just the same.
+# ---- one script, and no module to read ------------------------------------
+# The image's root holds its one script and no tools for it to source, so the
+# script is copied into a folder of its own with nothing to read, and has to
+# install from the image's Plug-Ins just the same.
 mkdir -p "$work/alone"
 cp "$root/tools/install-plugins.sh" "$work/alone/Install Plug-Ins.command"
 chmod +x "$work/alone/Install Plug-Ins.command"
