@@ -36,6 +36,12 @@
 # pass would never say. That is how this list went stale — root_list_test.sh and
 # stamp_name_test.sh both hold the packaging run's own calls, and both were
 # written after the list and left out of it.
+#
+# A suite for a script build-dmg.sh sources or runs is a suite about the run, so
+# the second guard reads the run's own text, takes every tools/*.sh it names,
+# and fails on one whose `_test.sh` exists and is not in `all` — for these, being
+# in the excluded list with a reason beside it is still being left out. The
+# lists cannot know a script was added to the run; the run's text always does.
 set -u
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -102,17 +108,42 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The suites covering a script build-dmg.sh sources or runs, read from its own
+# text each time: a script and its suite arrive together, and a list written by
+# hand here would not know they had. Nothing checks that a run's script has a
+# suite; what is checked is that one covering it is not left out.
+run_suites=" "
+while IFS= read -r script; do
+    base="$(basename "$script" .sh)"
+    suite="${base//-/_}"
+    [ -f "tools/${suite}_test.sh" ] || continue
+    case "$run_suites" in *" $suite "*) continue ;; esac
+    run_suites="$run_suites$suite "
+done < <(grep -o 'tools/[a-zA-Z0-9_.-]*\.sh' tools/build-dmg.sh | sort -u)
+
 # A suite is run here or named as left out. One in neither list is named rather
-# than skipped, so a suite added to tools/ cannot be run nowhere and go unnoticed.
+# than skipped, so a suite added to tools/ cannot be run nowhere and go
+# unnoticed — except one covering the run's own script, which is answered below
+# by a failure rather than by a sentence, because the run depends on it.
 listed() { case " ${all[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
 left_out() { case " ${excluded[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
 for script in tools/*_test.sh; do
     suite="$(basename "$script" _test.sh)"
+    case "$run_suites" in *" $suite "*) continue ;; esac
     if ! listed "$suite" && ! left_out "$suite"; then
         printf 'FAIL  %s: %s is in neither list here, so nothing runs it\n' \
             "$suite" "$script"
         failed=$((failed + 1))
     fi
+done
+for suite in $run_suites; do
+    if listed "$suite"; then continue; fi
+    printf 'FAIL  %s: build-dmg.sh sources or runs the script it covers, and\n' \
+        "$suite"
+    printf '      tools/%s_test.sh exists: a suite about the run cannot be\n' \
+        "$suite"
+    printf '      left out here, so it is either run or the run stops using it\n'
+    failed=$((failed + 1))
 done
 
 ran=0
