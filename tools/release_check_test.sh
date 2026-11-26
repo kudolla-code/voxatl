@@ -436,19 +436,21 @@ case "${1:-}" in
         for a in "$@"; do [ "$prev" = "-mountpoint" ] && mnt="$a"; prev="$a"; done
         [ -n "$mnt" ] || exit 1
         [ "${NO_RECORD:-0}" = 1 ] \
-            || printf 'commit          4d2b1c9e77a0\nsignature       Developer ID Application: VoxAtl Ltd (ABCDE12345)\n' > "$mnt/CHECKS.txt"
+            || printf 'commit          %s\nsignature       Developer ID Application: VoxAtl Ltd (ABCDE12345)\n' \
+                "${RECORD_COMMIT:-0123456789ab}" > "$mnt/CHECKS.txt"
         exit 0 ;;
 esac
 exit 0
 STUB
 chmod +x "$fetch_tree/bin/curl" "$fetch_tree/bin/shasum" "$fetch_tree/bin/hdiutil"
 printf '%s\n' "$fetch" > "$fetch_tree/step.sh"
-run_fetch() { # run_fetch <shasum status> <1 = the image carries no record>
+run_fetch() { # run_fetch <shasum status> <1 = no record> [record's commit] [under test]
     rc=0
     rm -rf "$fetch_tree/image"
     ( cd "$fetch_tree" && PATH="$fetch_tree/bin:$PATH" \
         URL=https://example.test/VoxAtl.dmg SHA="$image_sha" \
-        SHASUM_RC="$1" NO_RECORD="$2" bash "$fetch_tree/step.sh" ) > "$fetch_tree/out" 2>&1 || rc=$?
+        SHASUM_RC="$1" NO_RECORD="$2" RECORD_COMMIT="${3:-0123456789ab}" \
+        UNDER_TEST="${4:-$sha}" bash "$fetch_tree/step.sh" ) > "$fetch_tree/out" 2>&1 || rc=$?
 }
 run_fetch 0 0
 if [ "$rc" -eq 0 ] && [ -f "$fetch_tree/image/dist/VoxAtl.dmg" ] \
@@ -457,10 +459,43 @@ if [ "$rc" -eq 0 ] && [ -f "$fetch_tree/image/dist/VoxAtl.dmg" ] \
 else
     fail "a named image does not land as the proof's does (exit $rc: $(tail -1 "$fetch_tree/out"))"
 fi
-if grep -qF "image's own record names: Developer ID Application" "$fetch_tree/out"; then
+if grep -qF "and its identity: Developer ID Application" "$fetch_tree/out"; then
     ok "and the step says which identity the record it read names"
 else
     fail "the step does not say what the record names ($(tail -1 "$fetch_tree/out"))"
+fi
+# An image built at another commit is the ordinary slip, and every later check
+# reports it as something else: the stage hash and each tool fingerprint disagree,
+# all thirty-nine truths that never say "different commit". The record is inside
+# the image, so this is as early as it can be asked — after the mount that reads
+# it, ahead of the verifier's own mount and checks.
+run_fetch 0 0 91a0bb3c55de
+if [ "$rc" -ne 0 ] && grep -qF 'different commit' "$fetch_tree/out" \
+        && grep -qF '91a0bb3c55de' "$fetch_tree/out" \
+        && grep -qF "$sha" "$fetch_tree/out"; then
+    ok "an image of another commit is refused as that, naming both commits"
+else
+    fail "an image of another commit is left to the fingerprints (exit $rc: $(tail -1 "$fetch_tree/out"))"
+fi
+if [ ! -f "$fetch_tree/image/dist/stage/CHECKS.txt" ]; then
+    fail "the refusal for another commit still left nothing to verify"
+else
+    ok "and its record is still the one the step copied out, unchanged"
+fi
+# The gate is about the commit and nothing else: a tree that had moved since still
+# names the commit its image was built at, and the pair comparison refuses that
+# line later, where both records are in hand to say why.
+run_fetch 0 0 '0123456789ab, with changes since that commit'
+if [ "$rc" -eq 0 ]; then
+    ok "a record whose tree had moved still passes this gate"
+else
+    fail "a record that names its commit with changes since is refused here (exit $rc: $(tail -1 "$fetch_tree/out"))"
+fi
+run_fetch 0 0 'no commit to name: not a repository, or one with no commits yet'
+if [ "$rc" -ne 0 ] && grep -qF 'names no commit' "$fetch_tree/out"; then
+    ok "a record naming no commit at all is refused, saying so"
+else
+    fail "a record with no commit line is taken as a match (exit $rc: $(tail -1 "$fetch_tree/out"))"
 fi
 run_fetch 1 0
 if [ "$rc" -ne 0 ]; then

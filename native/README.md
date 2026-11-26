@@ -1885,7 +1885,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   certificate, so the only image a release can ship is built on a Mac and handed
   in as an https URL with the sha256 the build wrote beside it — and the job then
   fetches it, holds it to that hash, and reads the record from the image's own
-  root, where it is the stage's `CHECKS.txt` byte for byte. The AAX run is still
+  root, where it is the stage's `CHECKS.txt` byte for byte — and holds the commit
+  that record names to the one the dispatch is about, so a build of another
+  commit is refused as that rather than as the stage hash and every tool
+  fingerprint disagreeing, one check at a time. The AAX run is still
   found by commit, because the pair is the point. The procedure is five steps
   and no new machinery:
     1. check the tree out at the commit the dispatch will name, and build from
@@ -1954,7 +1957,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   named image with no bundle run is still refused. The fetch step is run against
   stub `curl`, `hdiutil` and `shasum`: the record lands in
   `image/dist/stage/CHECKS.txt`, a hash that does not match stops the job, and an
-  image with no root `CHECKS.txt` is refused. One case gives the directory
+  image with no root `CHECKS.txt` is refused. A record naming another commit is
+  refused with both commits named, one that names none is refused for that, and
+  one whose tree had moved still passes, since the pair comparison is what
+  refuses a line that says so. One case gives the directory
   a guard record that agrees with the image and a signed record that does not, so
   the step is held to comparing the signed one whenever it is there. A dispatch's
   image record is held to the identity its signature line names: a Developer ID

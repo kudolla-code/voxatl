@@ -232,6 +232,7 @@ jobs:
         env:
           URL: ${{ inputs.image }}
           SHA: ${{ inputs.sha256 }}
+          UNDER_TEST: ${{ steps.under-test.outputs.sha }}
         run: |
           set -euo pipefail
           mkdir -p image/dist/stage
@@ -244,7 +245,30 @@ jobs:
           test -f "$mnt/CHECKS.txt" \
             || { echo "::error::the image carries no CHECKS.txt at its root, so nothing in it says which sources and identity made it"; exit 1; }
           cp "$mnt/CHECKS.txt" image/dist/stage/CHECKS.txt
-          echo "the image's own record names: $(sed -n 's/^signature  *//p' image/dist/stage/CHECKS.txt | head -1)"
+          # Which commit made the image, held to the one this dispatch is about
+          # before anything else reads the record. Building an image and then
+          # dispatching at another commit is the ordinary slip, and without this
+          # it reads as thirty-nine failures about the stage hash and the tool
+          # fingerprints: every one true, none of them naming the mistake. The
+          # record is inside the image, so this is the first point it can be
+          # read — the hash above is the only check that precedes the mount — and
+          # it is still ahead of the verifier, which mounts and checks the image
+          # again. tools/tree_hash.sh writes the short twelve-character hash, so
+          # the record's is compared as a prefix of the full commit.
+          recorded="$(sed -n 's/^commit  *//p' image/dist/stage/CHECKS.txt | head -1)"
+          recorded="${recorded%%,*}"
+          case "$recorded" in
+            ""|*[!0-9a-f]*)
+              echo "::error::the image's record names no commit ('$recorded'), so nothing in it says which sources made it"
+              exit 1 ;;
+          esac
+          case "${UNDER_TEST:?the commit under test is not set}" in
+            "$recorded"*) ;;
+            *) echo "::error::the image's record names commit $recorded, and this dispatch is about $UNDER_TEST: the image is a build of a different commit, so its stage hash and tool fingerprints cannot match — dispatch at $recorded, or build an image at $UNDER_TEST"
+               exit 1 ;;
+          esac
+          echo "the image's own record names commit $recorded, the one this dispatch is about"
+          echo "and its identity: $(sed -n 's/^signature  *//p' image/dist/stage/CHECKS.txt | head -1)"
 
       - name: the packaging run's record
         if: env.IMAGE_SOURCE == 'proof'
