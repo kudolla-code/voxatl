@@ -80,9 +80,9 @@ legacy_swap_restore() {
     if [ ! -x "$legacy_swap_installer" ]; then
         status=1
     else
-        # The installer's scan is its own, plain and unbounded, and reports rather
-        # than fails; the run's bounded step has already asked, so this puts the
-        # bytes back and leaves that scan out of it rather than scanning twice.
+        # The installer's scan is its own — bounded by its own ceiling, and it
+        # reports rather than fails; the run's step has already asked, so this puts
+        # the bytes back and leaves that scan out of it rather than scanning twice.
         VOXATL_SKIP_AUVAL=1 \
         "$legacy_swap_installer" "$legacy_swap_back" </dev/null \
             >"${LEGACY_SWAP_LOG:-/tmp/voxatl-legacy-restore.log}" 2>&1 || status=$?

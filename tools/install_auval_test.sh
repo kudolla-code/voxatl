@@ -4,13 +4,14 @@
 #     bash tools/install_auval_test.sh        (exit 0 = every check passed)
 #
 # tools/install-plugins.sh is the only script a user runs. Its auval branch has
-# two answers — validated, and answered and refused — which no other suite
-# reaches: install_choice_test sets VOXATL_INSTALL_SANDBOX=1, which leaves the
-# branch alone by design, and legacy_swap_test only ever sees a stub that
-# succeeds. The other half is where it stops before "Done": one case per die
-# site, so the sentence a person meets is pinned rather than remembered. Both
-# halves run on one image, one set of stubs and a throwaway HOME per case. The
-# wait itself is plain and unbounded, which is why nothing here measures one.
+# three answers — validated, refused, and a scan still running at its ceiling —
+# which no other suite reaches: install_choice_test sets VOXATL_INSTALL_SANDBOX=1,
+# which leaves the branch alone by design, and legacy_swap_test only ever sees a
+# stub that succeeds. A refusal and a ceiling keep the report and print the path
+# to it, because a person who closes that window has nothing else to send. The
+# other half is where it stops before "Done": one case per die site, so the
+# sentence a person meets is pinned rather than remembered. Both halves run on one
+# image, one set of stubs and a throwaway HOME per case.
 #
 # The Mac's own audio is not part of this: `killall` and `codesign` are stubs too,
 # so the registrar this script restarts is a file of recorded calls, HOME is a
@@ -93,28 +94,44 @@ chmod +x "$stubs/sw_vers" "$stubs/codesign" "$stubs/killall" \
 out=""
 rc=0
 home=""
-logs=0
 calls=""
-install() { # install <case> <auval stub dir> <sandbox 0|1> [skip auval 0|1]
-    local dir="$work/$1"
+case_dir=""
+install() { # install <case> <auval stub dir> <sandbox 0|1> [skip auval 0|1] [ceiling]
+    local dir="$work/$1" ceiling_env=""
     rm -rf "$dir"
     mkdir -p "$dir/home" "$dir/tmp"
     : > "$dir/calls"
+    # An empty ceiling is the script's own default; `env` drops an empty word, so
+    # the value word-splits away rather than reaching the installer as VOXATL_AUVAL_CEILING=.
+    [ -n "${5:-}" ] && ceiling_env="VOXATL_AUVAL_CEILING=$5"
     out=""; rc=0
-    out="$(CALLS="$dir/calls" TMPDIR="$dir/tmp" \
+    out="$(env $ceiling_env CALLS="$dir/calls" TMPDIR="$dir/tmp" \
         VOXATL_INSTALL_SANDBOX="$3" VOXATL_SKIP_AUVAL="${4:-0}" HOME="$dir/home" \
         PATH="$work/$2:$stubs:$PATH" \
         bash "$image/Install Plug-Ins.command" "$image/Plug-Ins" 2>&1)" || rc=$?
     home="$dir/home"
     calls="$dir/calls"
-    logs="$(ls "$dir/tmp" 2>/dev/null | grep -c voxatl-auval || true)"
+    case_dir="$dir"
+}
+
+# The report the installer says it kept, read from its own sentence: BSD mktemp -t
+# writes into the user's temp directory whatever TMPDIR says, so a case cannot look
+# for it in a directory of its own — the path has to come out of the output, which
+# is the same rule a person reading that line follows.
+kept_report() {
+    # Two -e's, not one alternation: BSD sed has no \|, and a pattern that never
+    # matches here would read as "no report was kept" rather than as a broken read.
+    printf '%s\n' "$out" \
+        | sed -n -e 's/^  the whole report is kept at //p' \
+                 -e 's/^  the report is kept at //p' \
+        | tail -1
 }
 
 # ---- it validates ---------------------------------------------------------
 install ok auval-ok 0
 expect "a validation leaves the installer at exit 0" 0 "$rc"
 has "it says what auval said" "$out" "auval: AU VALIDATION SUCCEEDED"
-expect "and the report it kept is removed" 0 "$logs"
+has_not "and keeps no report of a pass" "$out" "is kept at"
 expect "the AU is where a host looks for it" yes \
     "$([ -f "$home/Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/shape" ] && echo yes || echo no)"
 expect "the registrar was restarted before auval ran, and not the other way" \
@@ -144,9 +161,72 @@ expect "a refusal is not a failed install" 0 "$rc"
 has "the failure is named" "$out" "auval: failed — last lines:"
 has "and the report's last lines are printed under it" "$out" \
     "FATAL ERROR: did not find the component"
-expect "the report is dropped, so nothing is left in TMPDIR" 0 "$logs"
+# Kept, not dropped: the ~1200-line report is the only evidence a person can send,
+# and this window is one they may close on the way past it. The path is read out of
+# the sentence and the file behind it is opened, so the line is not the only claim.
+report="$(kept_report)"
+if [ -n "$report" ] && grep -qF 'FATAL ERROR: did not find the component' "$report" 2>/dev/null; then
+    ok "the report is kept, and holds what the scan said"
+else
+    fail "the refusal names no report that holds its scan (path: '${report:-none}')"
+fi
+rm -f "$report"
 expect "the VST3 landed too, so the refusal is about the check and not the copy" yes \
     "$([ -f "$home/Library/Audio/Plug-Ins/VST3/VoxAtl.vst3/Contents/MacOS/shape" ] && echo yes || echo no)"
+
+# ---- it is stopped at the ceiling, and keeps the report -------------------
+# The one scan nobody else will stop: a packaging run skips it, and the run's own
+# step has its own ceiling. A stub that prints a line and then sleeps is what a
+# cold Audio Unit list looks like from here, and the ceiling is a second so this
+# case is not a wait of its own.
+mkdir -p "$work/auval-slow"
+cat > "$work/auval-slow/auval" <<'STUB'
+#!/bin/sh
+printf 'auval\n' >> "$CALLS"
+printf 'scanning the Audio Unit list\n'
+printf '%s\n' "$$" > "$CALLS.pid"
+exec sleep 20
+STUB
+chmod +x "$work/auval-slow/auval"
+
+start=$SECONDS
+install slow auval-slow 0 0 1
+elapsed=$((SECONDS - start))
+expect "a scan still running at the ceiling does not fail the install" 0 "$rc"
+has "it says it gave up rather than waiting" "$out" \
+    "auval: did not answer in 1s, so it was stopped."
+has "and that the check is unchecked rather than failed" "$out" \
+    "whether macOS can load the Audio Unit is unchecked"
+has "and how to ask for the verdict anyway" "$out" "VOXATL_AUVAL_CEILING=600"
+has "and what the scan had written is printed" "$out" "scanning the Audio Unit list"
+report="$(kept_report)"
+if [ -n "$report" ] && grep -qF 'scanning the Audio Unit list' "$report" 2>/dev/null; then
+    ok "the report so far is kept, and holds what the scan had written"
+else
+    fail "the ceiling names no report that holds the stopped scan (path: '${report:-none}')"
+fi
+rm -f "$report"
+has "and the install still reaches its end" "$out" "Done."
+if [ "$elapsed" -le 6 ]; then
+    ok "it stopped the scan instead of waiting it out (${elapsed}s for a 20s auval)"
+else
+    fail "it stopped the scan instead of waiting it out (took ${elapsed}s for a 20s auval)"
+fi
+slow_pid="$(cat "$case_dir/calls.pid" 2>/dev/null || true)"
+if [ -n "$slow_pid" ] && kill -0 "$slow_pid" 2>/dev/null; then
+    fail "the auval it started is gone (pid $slow_pid outlived the ceiling)"
+else
+    ok "the auval it started is gone"
+fi
+
+# ---- a ceiling that is not a number --------------------------------------
+# The run's file falls back to 120s rather than turning the comparison into an
+# error once a second, and the shipped copy applies the same rule. The stub answers
+# at once, so the fallback costs nothing here; a broken parse would show as a scan
+# stopped immediately or never finishing.
+install junk-ceiling auval-ok 0 0 abc
+expect "a ceiling that is not a number still installs" 0 "$rc"
+has "and its scan is reported as validated" "$out" "auval: AU VALIDATION SUCCEEDED"
 
 # ---- a throwaway HOME asks for none of it ---------------------------------
 install sandbox auval-ok 1
@@ -165,7 +245,7 @@ has_not "it does not scan" "$out" "AU VALIDATION SUCCEEDED"
 expect "the registrar is still restarted: the run's step needs the new list" \
     "killall" "$(paste -sd' ' "$calls")"
 expect "and no auval was started at all" 0 "$(grep -c '^auval$' "$calls" || true)"
-expect "no report file is left either" 0 "$logs"
+has_not "and it mentions no report, because it scanned nothing" "$out" "is kept at"
 
 
 # ---- the installer's refusals -----------------------------------------------

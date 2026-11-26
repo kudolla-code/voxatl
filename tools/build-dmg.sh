@@ -226,7 +226,7 @@ record_file="$workdir/record"
 # other script this run used and can be checked back by tools/verify-image.sh
 printf '%s\n' tools/tree_hash.sh >> "$tools_ran"
 # the ceiling the auval step below waits on, and the step itself: the image carries
-# neither — the installer it ships runs plain auval — so these bound every wait this
+# neither — the installer it ships bounds its own scan inline — so these bound every wait this
 # run makes, and the verdict, its diagnosis and the sentence the run dies with are
 # the step's own, so tools/auval_step_test.sh can drive them with a stub auval and
 # no build
@@ -1673,10 +1673,9 @@ installer="dist/stage/Install Plug-Ins.command"
 # Mac's Audio Unit list, because only then is that list about the bundles just
 # installed.
 #
-# The installer's own scan is stood down here too. Its auval is plain and
-# unbounded — the image's contract, because the person who runs it is the only
-# one watching that wait — and on a cold list it can hold a run past the job's
-# timeout with nothing to read. This call copies the same bytes into the same
+# The installer's own scan is stood down here too. Its auval has a ceiling of its
+# own, but sized for the person watching it rather than for a job, and on a cold
+# list it can still hold a run past the job's timeout with nothing to read. This call copies the same bytes into the same
 # folders that the bounded step above has already scanned in this run, so the
 # second scan would buy no verdict and cost the ceiling. The install here, the
 # 10.11 restore and this call are the three places the run asks for the skip; a

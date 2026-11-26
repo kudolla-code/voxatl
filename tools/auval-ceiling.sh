@@ -10,10 +10,10 @@
 # end, because a job that stops there says nothing about the build — so its step and
 # its long launches come through here.
 #
-# The installer that ships in the image does not: it runs plain auval and reports
-# it. Bounding that wait would mean a second file at the volume's root, which is a
-# contract on everyone who opens the image for a wait only the person running the
-# install is actually watching.
+# The installer that ships in the image keeps its own copy of this rule, inline:
+# the image carries this file nowhere, and a second file at the volume's root is a
+# contract on everyone who opens it. It reads the same VOXATL_AUVAL_CEILING and the
+# same 120s fallback, and tools/install_auval_test.sh holds it to both.
 #
 # AUVAL_CEILING is 120 seconds unless VOXATL_AUVAL_CEILING says otherwise; a value
 # that is not a number falls back to 120 rather than turning the comparison into an

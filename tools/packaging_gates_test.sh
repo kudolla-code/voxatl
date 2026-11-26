@@ -921,8 +921,9 @@ else
 fi
 
 # 31b. the same question asked of the final install, which is the one that reaches
-#      this Mac's plug-in folders: its auval is the installer's plain, unbounded
-#      one, and the run's bounded step has already scanned the pair it copies. A
+#      this Mac's plug-in folders: its auval has the installer's own ceiling, sized
+#      for a person rather than a job, and the run's bounded step has already
+#      scanned the pair it copies. A
 #      call that stopped asking for the skip would spend a job's timeout on a cold
 #      list and print a second verdict over the first, and only a real --install-here
 #      run would reach it.

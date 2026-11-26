@@ -235,8 +235,8 @@ cancelled() { # cancelled <signal> <expected exit status>
     expect "the restore ran as one install pass after $1" 2 \
            "$(grep -c '  installed ' "$box/restore.log" 2>/dev/null || echo 0)"
     contains "the restore installed from the shipped folder after $1" "$box/shipped" "$box/restore.log"
-    # The installer's scan is its own, plain and unbounded, and the run's bounded
-    # step has already asked: the restore puts the bytes back, not a second scan.
+    # The installer's scan is its own, and the run's bounded step has already
+    # asked: the restore puts the bytes back, not a second scan.
     contains "the restore leaves the installer's scan out after $1" \
            'auval left to the packaging run' "$box/restore.log"
     if grep -q 'auval: AU VALIDATION SUCCEEDED\|auval: failed' "$box/restore.log"; then

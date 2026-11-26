@@ -24,12 +24,16 @@
 #     because "does macOS see it at all" is the first question after an install.
 #     A second install of the same bytes restarts nothing: a packaging run with
 #     --install-here installs once for its checks and once to leave the build
-#     behind, and the second copy has no list to refresh. That scan is plain and
-#     unbounded: the image ships this script and nothing beside it, and the first
-#     scan after the restart can rebuild every Audio Unit on the Mac — a wait only
-#     the person installing is watching. It reports rather than fails — the copy
-#     and the signature are what was installed — so a packaging run, whose own step
-#     is the fatal one and is bounded, sets VOXATL_SKIP_AUVAL=1 and validates once
+#     behind, and the second copy has no list to refresh. That scan is bounded
+#     here, in the script: the image ships this file and nothing beside it, so the
+#     ceiling is a few lines rather than a second file at the volume's root, and it
+#     reads the same VOXATL_AUVAL_CEILING and the same 120s fallback as the run's
+#     own step. The first scan after the restart can rebuild every Audio Unit on the
+#     Mac, and this is the only scan nobody else will stop. A refusal and a stop at
+#     the ceiling both keep their report and print the path to it, because a person
+#     who closes that window has nothing else to send. It reports rather than fails
+#     — the copy and the signature are what was installed — so a packaging run,
+#     whose own step is the fatal one, sets VOXATL_SKIP_AUVAL=1 and validates once
 #     instead of twice;
 #   * a marker beside the two folders, at
 #     ~/Library/Audio/Plug-Ins/.voxatl-legacy-swap, is read and removed. It is what
@@ -185,19 +189,50 @@ else
         say ""
         say "  checking that macOS can load the Audio Unit (auval)…"
         auval_log="$(mktemp -t voxatl-auval)"
+        # Bounded here too, and for the reason the run has its own ceiling: the
+        # first scan after the restart can take minutes, a packaging run skips this
+        # one, and nobody else is going to stop it. Same variable, same 120s
+        # fallback — the image carries tools/auval-ceiling.sh nowhere, so the rule
+        # is four lines here rather than a second file at the volume's root.
+        auval_ceiling="${VOXATL_AUVAL_CEILING:-120}"
+        case "$auval_ceiling" in ''|*[!0-9]*) auval_ceiling=120 ;; esac
+        auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 </dev/null &
+        auval_pid=$!
+        auval_waited=0
+        while kill -0 "$auval_pid" 2>/dev/null \
+            && [ "$auval_waited" -lt "$auval_ceiling" ]; do
+            sleep 1
+            auval_waited=$((auval_waited + 1))
+        done
         auval_rc=0
-        # Plain: the run's own step is the bounded one, and it skips this scan.
-        auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 || auval_rc=$?
+        if kill -0 "$auval_pid" 2>/dev/null; then
+            # auval loads the component in its own process, so the pid is the
+            # scan: stopping it stops the work. The run's group sweep exists for
+            # host_test, which opens a host of its own; nothing here spawns one.
+            kill -TERM "$auval_pid" 2>/dev/null || true
+            wait "$auval_pid" 2>/dev/null || true
+            auval_rc=143
+        else
+            wait "$auval_pid" 2>/dev/null || auval_rc=$?
+        fi
         if [ "$auval_rc" -eq 0 ]; then
             say "  auval: AU VALIDATION SUCCEEDED"
             rm -f "$auval_log"
+        elif [ "$auval_rc" -eq 143 ]; then
+            # Stopped, not answered: the check is unchecked rather than failed, and
+            # the report is whatever the scan had written by then.
+            say "  auval: did not answer in ${auval_ceiling}s, so it was stopped."
+            say "  whether macOS can load the Audio Unit is unchecked."
+            say "  VOXATL_AUVAL_CEILING=600 asks again with a longer wait"
+            [ ! -s "$auval_log" ] || tail -15 "$auval_log" | sed 's/^/    /'
+            say "  the report is kept at $auval_log"
         else
-            # The whole report is ~1200 lines, and this window is one a person may
-            # close on their way past it: the last lines are the report, so they
-            # are printed and the file is dropped.
+            # The whole report is ~1200 lines, and this window is one a person
+            # may close on their way past it: the last lines are printed, and the
+            # file is kept so there is something to send rather than a closed one.
             say "  auval: failed — last lines:"
             tail -15 "$auval_log" | sed 's/^/    /'
-            rm -f "$auval_log"
+            say "  the whole report is kept at $auval_log"
         fi
     fi
 fi
