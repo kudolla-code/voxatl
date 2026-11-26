@@ -264,6 +264,13 @@ ln -s /Applications "$mnt/Applications"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
 ditto "$au_src" "$mnt/Plug-Ins/VoxAtl.component"
 ditto "$vst_src" "$mnt/Plug-Ins/VoxAtl.vst3"
+# The cases get this image by copying the file, so what was written here has to be
+# in it before the detach returns — the same flush finish() makes, for the same
+# reason, and it is not optional here: a base image short of its last write would
+# be every case's fixture. Whether a forced detach can return before a write lands
+# is unproven rather than observed, which is why this is a precaution and not a
+# fix; the trap's detach has none because nothing reads that volume afterwards.
+sync
 hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
 
 # record <file> <signature line> <legacy line or empty>
@@ -323,11 +330,13 @@ begin() {
 
 finish() {
     printf '\n== %s\n' "$name"
-    # The verifier reads the file after this, so what a case wrote has to be on
-    # it before the volume goes; a sync is cheap next to a mount. Whether a
-    # forced detach could return before the last write lands is unproven — a
-    # dozen write-then-detach cycles here kept every one — so this is a
-    # precaution, not a fix for a loss anyone has reproduced.
+    # The verifier reads the file after this, so what a case wrote has to be on it
+    # before the volume goes; a sync is cheap next to a mount. Whether a forced
+    # detach could return before the last write lands is unproven — a dozen
+    # write-then-detach cycles here kept every one — so this is a precaution, not a
+    # fix for a loss anyone has reproduced. The base image's build takes the same
+    # precaution because the cases copy that file; the trap's detach does not,
+    # because nothing reads the volume after it.
     sync
     hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
     rc=0
