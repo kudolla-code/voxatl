@@ -134,6 +134,10 @@ app_version="$(plutil -extract CFBundleShortVersionString raw \
     || { printf 'error: the stage app reports no CFBundleShortVersionString\n' >&2; exit 1; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-vtest.XXXXXX")"
+# This run says it is working: the pid that owns the work directory. A killed run
+# leaves the file with a pid that is gone, which is what lets the next run detach
+# a fresh mount instead of waiting for the age guard below.
+printf '%s\n' "$$" > "$work/.running"
 
 # A kill -9 runs no trap, and a cancelled gate job takes the suite with it: what
 # survives is the volume this suite or the verifier had mounted, left at a
@@ -143,17 +147,40 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-vtest.XXXXXX")"
 # guard keeps a second run out of it: two jobs can share a self-hosted runner's
 # TMPDIR, and neither tool here takes half an hour.
 tmp_root="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || tmp_root="${TMPDIR:-/tmp}"
+owner_of() { # owner_of <fixture tree>: live, dead, or nothing to say
+    local file="$1/.running" pid
+    [ -f "$file" ] || return 0
+    pid="$(cat "$file" 2>/dev/null || true)"
+    case "$pid" in ''|*[!0-9]*) printf 'dead'; return ;; esac
+    if kill -0 "$pid" 2>/dev/null; then printf 'live'; else printf 'dead'; fi
+}
 sweep_stale() { # sweep_stale [mount table]: detach and remove what a kill left
-    local mp dir
+    local mp dir tree rel
     while IFS= read -r mp; do
         [ -n "$mp" ] || continue
         case "$mp" in
             "$tmp_root"/voxatl-verify.*|"$tmp_root"/voxatl-vtest.*) ;;
             *) continue ;;
         esac
-        if [ -d "$mp" ] && [ -z "$(find "$mp" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
-            continue
-        fi
+        # The fixture tree is the voxatl-* directory the mount sits in, and the
+        # run that owns it says so by writing its pid there. Three answers, and
+        # two of them need no clock: a live owner keeps its mount, a dead one has
+        # its mount detached now, and a tree with no owner file is either gone —
+        # the case the next run meets as a failed attach — or old enough for the
+        # age guard. Waiting for the guard on an interrupted run's leftovers is
+        # exactly how one run poisons the next.
+        rel="${mp#"$tmp_root"/}"
+        tree="$tmp_root/${rel%%/*}"
+        case "$(owner_of "$tree")" in
+            live) continue ;;
+            dead) ;;
+            *)
+                if [ -d "$tree" ] && [ -d "$mp" ] \
+                        && [ -z "$(find "$mp" -maxdepth 0 -mmin +30 2>/dev/null)" ] \
+                        && [ -z "$(find "$tree" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
+                    continue
+                fi ;;
+        esac
         if hdiutil detach "$mp" -force >/dev/null 2>&1; then
             rmdir "$mp" 2>/dev/null || true
             printf 'note: detached %s, which a killed run left mounted\n' "$mp" >&2
@@ -164,7 +191,13 @@ sweep_stale() { # sweep_stale [mount table]: detach and remove what a kill left
         | sed -n 's/^[^ ]* on \(.*\) (hfs.*/\1/p')
     for dir in "$tmp_root"/voxatl-vtest.*; do
         [ -d "$dir" ] || continue
-        [ -n "$(find "$dir" -maxdepth 0 -mmin +30 2>/dev/null)" ] || continue
+        case "$(owner_of "$dir")" in
+            live) continue ;;
+            dead) ;;
+            *)   # no owner file: an older run, so the clock has to decide
+                 [ -n "$(find "$dir" -maxdepth 0 -mmin +30 2>/dev/null)" ] \
+                     || continue ;;
+        esac
         mount | grep -qF " on $dir (" && continue   # detach refused above
         rm -rf "$dir" 2>/dev/null || true
         printf 'note: removed %s, left by a killed run\n' "$dir" >&2
@@ -1313,19 +1346,30 @@ cases=$((cases + 1))
 printf '\n== %s\n' "$name"
 stale_tree="$work/stale"
 mkdir -p "$stale_tree/bin" "$tmp_root/voxatl-verify.OLDRUN" \
-    "$tmp_root/voxatl-verify.NEWRUN" "$tmp_root/voxatl-vtest.OLDDIR"
+    "$tmp_root/voxatl-verify.NEWRUN" "$tmp_root/voxatl-vtest.OLDDIR" \
+    "$tmp_root/voxatl-vtest.DEADRUN/vol" "$tmp_root/voxatl-vtest.LIVERUN/vol"
 touch -t 202001010000 "$tmp_root/voxatl-verify.OLDRUN" "$tmp_root/voxatl-vtest.OLDDIR"
+# A pid that has been reaped: a live run's file names a live process, a killed
+# run's names one that is gone, and that is what makes a fresh mount stale.
+( : ) & dead_pid=$!; wait "$dead_pid" 2>/dev/null || true
+printf '%s\n' "$dead_pid" > "$tmp_root/voxatl-vtest.DEADRUN/.running"
+printf '%s\n' "$$" > "$tmp_root/voxatl-vtest.LIVERUN/.running"
 cat > "$stale_tree/bin/hdiutil" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$STALE_CALLS"
 exit 0
 STUB
 chmod +x "$stale_tree/bin/hdiutil"
-# One aged and one fresh of this tree's names, and one that belongs to somebody
-# else: the sweep is held to its own prefixes as well as to the age.
+# One aged and one fresh of this tree's names, one fresh mount whose fixture
+# tree is gone — the one the next run meets as a failed attach — and one that
+# belongs to somebody else: the sweep is held to its own prefixes as well as to
+# the age and to whether there is a tree left to be using the mount.
 printf '%s\n' \
     "/dev/disk9s1 on $tmp_root/voxatl-verify.OLDRUN (hfs, local, read-only, nobrowse)" \
     "/dev/disk9s2 on $tmp_root/voxatl-verify.NEWRUN (hfs, local, read-only, nobrowse)" \
+    "/dev/disk9s4 on $tmp_root/voxatl-vtest.GONETREE/vol (hfs, local, read-only, nobrowse)" \
+    "/dev/disk9s5 on $tmp_root/voxatl-vtest.DEADRUN/vol (hfs, local, read-only, nobrowse)" \
+    "/dev/disk9s6 on $tmp_root/voxatl-vtest.LIVERUN/vol (hfs, local, read-only, nobrowse)" \
     "/dev/disk9s3 on /Volumes/Somewhere (hfs, local)" > "$stale_tree/mounts"
 : > "$stale_tree/calls"
 # In a subshell: the stub's hdiutil must not stay on PATH for the image cases.
@@ -1350,6 +1394,30 @@ else
     printf 'FAIL  %s: a fresh mount was taken for a killed run\n' "$name"
     problems=$((problems + 1))
 fi
+if grep -qxF "detach $tmp_root/voxatl-vtest.GONETREE/vol -force" "$stale_tree/calls"; then
+    printf '  ok    and a fresh mount whose fixture tree is gone is detached\n'
+else
+    printf 'FAIL  %s: a mount with no fixture tree was left attached (calls: %s)\n' \
+        "$name" "$(tr '\n' ' ' < "$stale_tree/calls")"
+    problems=$((problems + 1))
+fi
+if grep -qxF "detach $tmp_root/voxatl-vtest.DEADRUN/vol -force" "$stale_tree/calls" \
+        && [ ! -d "$tmp_root/voxatl-vtest.DEADRUN" ]; then
+    printf '  ok    a fresh mount whose owning run is dead is detached, and its tree removed\n'
+else
+    printf 'FAIL  %s: a dead run kept its mount until the age guard (calls: %s)\n' \
+        "$name" "$(tr '\n' ' ' < "$stale_tree/calls")"
+    problems=$((problems + 1))
+fi
+if [ -d "$tmp_root/voxatl-vtest.LIVERUN" ] \
+        && ! grep -qF 'LIVERUN' "$stale_tree/calls"; then
+    printf '  ok    and a live run on the same runner keeps its mount and its tree\n'
+else
+    printf 'FAIL  %s: a live run was detached (calls: %s)\n' "$name" \
+        "$(tr '\n' ' ' < "$stale_tree/calls")"
+    problems=$((problems + 1))
+fi
+rm -rf "$tmp_root/voxatl-vtest.LIVERUN"
 if [ ! -d "$tmp_root/voxatl-vtest.OLDDIR" ]; then
     printf '  ok    and a work directory a killed run left is removed\n'
 else

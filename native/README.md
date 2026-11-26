@@ -2234,15 +2234,20 @@ The headless proof, and why this Mac cannot show it:
     is killed outright — a `kill -9`, or a job cancelled mid-phase — leaves
     no trap to run: the volume it had mounted stays at a `voxatl-vtest.*` or
     `voxatl-verify.*` directory in `TMPDIR`, and the directory stays with it.
-    The next start recovers both before it mounts anything, from the mount table
-    with an age guard of half an hour, so a second job sharing a runner keeps
-    its own; the case that holds it makes an aged mountpoint of each name, a
-    fresh one, and a mount that is not this tree's, and runs the sweep against a
-    stub `hdiutil`. Three further cases read the packaging run's script rather
-    than run it: that it asks `dist/plugins` the payload rule, that it still
-    `discard_image`, and — running the plist step itself in a throwaway tree —
-    that a plist naming another version stops the run, and that the Intel pair's
-    two plists are held to it when `dist/legacy` is there. A passing case also
+    The next start recovers both before it mounts anything, and it does not have
+    to wait for them to age: a run writes its pid into its work directory, so a
+    mount whose owner pid is gone is detached and its tree removed at once, a
+    live owner's is left alone, and only a tree carrying no owner file — an older
+    run, or one from before this rule — falls back to an age guard of half an
+    hour. The case that holds it makes an aged mountpoint of each name, a fresh
+    one, a fresh one whose tree is gone, one whose owner is dead, one whose owner
+    is this very shell, and one that is not this tree's, and runs the sweep
+    against a stub `hdiutil`. Three further cases read the packaging run's
+    script rather than run it: that it asks `dist/plugins` the payload rule,
+    that it still calls `discard_image`, and — running the plist step itself in
+    a throwaway tree — that a plist naming another version stops the run, and
+    that the Intel pair's two plists are held to it when `dist/legacy` is
+    there. A passing case also
     requires the verifier's summary to name the image it read, since
     `clean-package.yml` now reads that line to decide a packaging run passed:
     without the name, a verdict about another file would look the same.
