@@ -1854,6 +1854,21 @@ expect_rc 1
 want "ok    the image carries no bundle but the AU and the VST3"
 want "FAIL  the volume's root holds .Trashes"
 
+# 37. a root short of an entry the run stages. The comparison used to be
+#     one-sided — only names the volume had and nothing staged were refused — so
+#     an image whose READ ME FIRST.txt never reached the volume passed this check,
+#     and no check below opened the file to notice it was not there. Both
+#     directions are read now, and the missing one is named the same way.
+begin root-missing-entry
+volume
+record "$vol/CHECKS.txt" "ad-hoc: runs on this Mac only" ""
+cp "$vol/CHECKS.txt" "$vol/VoxAtl.app/Contents/Resources/app/BUILD-RECORD.txt"
+rm "$vol/READ ME FIRST.txt"
+finish
+expect_rc 1
+want "ok    the image carries no bundle but the AU and the VST3"
+want "FAIL  the volume's root is missing READ ME FIRST.txt"
+
 fi
 
 if [ "$runs" = 1 ]; then
