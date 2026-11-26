@@ -23,9 +23,13 @@
 # set on every call and read straight after. The accounting stays in build-dmg.sh:
 # a 0 is a check that passed and goes into the record, and a problem ends the run.
 #
-# The installer says its own sentence for the same wait: it is the image's one
-# script, so it cannot source this file, and it has just proved a copy where this
-# one raises a ceiling the run owns.
+# The installer runs the same scan in its own terms. It is the image's one
+# script, so it cannot source this file and its copy of the wait is inline; what
+# it does with the answer is a report, not a verdict — a scan that reaches the
+# ceiling is stopped and called unchecked rather than failed, the last fifteen
+# lines of the report are printed, and the install still exits 0. This is the
+# fatal half: the same scan under a ceiling the run can raise with
+# VOXATL_AUVAL_CEILING, where a refusal or a stop at it ends the run.
 
 auval_step() { # auval_step <log>
     local rc=0

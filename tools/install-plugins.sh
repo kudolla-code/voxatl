@@ -38,10 +38,11 @@
 #     --install-here installs once for its checks and once to leave the build
 #     behind, and the second copy has no list to refresh. That scan is bounded
 #     here, in the script: the image puts one script at its root and nothing for
-#     it to source, so the ceiling is a few lines rather than a second script at
-#     that root, and it reads the same VOXATL_AUVAL_CEILING and the same 120s
-#     fallback as the run's own step. The first scan after the restart can rebuild
-#     every Audio Unit on the Mac, and this is the only scan nobody else will stop.
+#     it to source, and a second file at that root is a contract on everyone who
+#     opens the image. The ceiling is a few lines rather than that file, and it
+#     reads the same VOXATL_AUVAL_CEILING and the same 120s fallback as the run's
+#     own step. The first scan after the restart can rebuild every Audio Unit on
+#     the Mac, and this is the only scan nobody else will stop.
 #     A refusal and a stop at the ceiling both keep their report and print the
 #     path to it, because a person who closes that window has nothing else to
 #     send. It reports rather than fails
@@ -211,7 +212,8 @@ else
         # first scan after the restart can take minutes, a packaging run skips this
         # one, and nobody else is going to stop it. Same variable, same 120s
         # fallback — the image carries tools/auval-ceiling.sh nowhere, so the rule
-        # is four lines here rather than a second file at the volume's root.
+        # is four lines here rather than a second file at the volume's root, which
+        # would be a contract on everyone who opens the image.
         auval_ceiling="${VOXATL_AUVAL_CEILING:-120}"
         case "$auval_ceiling" in ''|*[!0-9]*) auval_ceiling=120 ;; esac
         auval -v aufx Vx01 VxAt > "$auval_log" 2>&1 </dev/null &
