@@ -46,7 +46,15 @@ concurrency:
 jobs:
   wiring:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Measured on one Mac with a warm tree: 403s for these steps —
+    # gate_wiring_test 232s, release_check 49s, notarise_block 48s,
+    # release_dispatch and auval_step 19s each, run_workflow and juce_pin 9s each,
+    # step_bodies 8s, legacy_block and notarise_path 5s each, waits_table under a
+    # second — before the checkout above and before a hosted runner starts cold.
+    # The old 5 was under that on a slow day; 15 is the same run with room for the
+    # walk gate_wiring_test makes through this file and for a machine having a bad
+    # minute, so a timeout reports a hang rather than the clock.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
