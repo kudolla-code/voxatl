@@ -285,8 +285,9 @@ build_slow_after="${VOXATL_BUILD_SLOW_AFTER:-900}"
 case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # ---- what a failed run leaves behind --------------------------------------
 # Every message this run dies with names a log: some in this work directory,
-# which the trap below deletes with the record and the tool list, some at
-# /tmp/voxatl-*.log, which a hosted runner throws away with the machine. A
+# which the trap below deletes, some at /tmp/voxatl-*.log, which a hosted
+# runner throws away with the machine. The record and the tool list go with
+# them, so the folder says which sources and scripts produced what it holds. A
 # failure nobody can read is a failure nobody can act on, so anything but a
 # clean finish copies them out first — to dist/logs unless VOXATL_LOG_DIR names
 # another place — and .github/workflows/clean-package.yml uploads that
@@ -311,7 +312,7 @@ build_ok=0
 failure_status=0
 logs_before="$workdir/logs-before"
 keep_logs() {
-    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log log_line copied=0
+    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log log_line extra copied=0
     # No step was reached, so this run wrote nothing to hand over.
     [ -f "$logs_before" ] || return 0
     for log in "$workdir"/*.log /tmp/voxatl-*.log; do
@@ -332,23 +333,76 @@ keep_logs() {
         fi
         cp "$log" "$kept/" 2>/dev/null || true
     done
-    if [ "$copied" -eq 1 ]; then
-        # Each file by name, so the entry for a failure says which of these logs
-        # it kept rather than only where to look for them: a remote reader has the
-        # job log and nothing else.
-        printf 'logs kept in %s\n' "$kept"
-        for log in "$kept"/*.log; do
-            printf '  %s\n' "${log#"$root"/}"
-        done
-    fi
+            if [ "$copied" -eq 1 ]; then
+            # What the image's record is made of, beside the logs: the checks this
+            # run had recorded and every script it ran. Neither is a log, so the
+            # snapshot above says nothing about them, and both are cumulative on
+            # purpose — a reader checking a failure wants the whole list, not this
+            # step's. A run that recorded nothing yet keeps no empty file.
+            for extra in "${record_file:-}" "${tools_ran:-}"; do
+                [ -n "$extra" ] && [ -f "$extra" ] || continue
+                cp "$extra" "$kept/" 2>/dev/null || true
+            done
+            # Each file by name, so the entry for a failure says what it kept
+            # rather than only where to look for it: a remote reader has the job
+            # log and nothing else.
+            printf 'logs kept in %s\n' "$kept"
+            for log in "$kept"/*.log "$kept/record" "$kept/tools-ran"; do
+                [ -f "$log" ] || continue
+                printf '  %s\n' "${log#"$root"/}"
+            done
+        fi
     return 0
 }
 run_cleanup() { # the exit trap: a failed run's logs, then the work directory
     if [ "$build_ok" -ne 1 ]; then
+        # The record first, so keep_logs has one to copy: a value the run never
+        # reached is written as such, and this directory is about to go.
+        write_record || true
         keep_logs
         write_failure_manifest "$failure_status"
     fi
     rm -rf "$workdir"
+}
+# The record the image carries, written where a failed run can reach it too:
+# once at the end for the image, and on the way out beside the logs. What the
+# run never got to is named rather than left blank, so a stopped run's record
+# cannot be read as a complete one.
+write_record() {
+    # A run that stopped before it had a place for the record has nothing to
+    # write, and the trap calling this must still reach the cleanup after it.
+    [ -n "${record_file:-}" ] || return 0
+    {
+        printf 'VoxAtl — build record\n\n'
+        printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+        printf 'version         %s\n' "${tree_version:-not reached}"
+        printf 'signature       %s\n' "${signature:-not reached}"
+        printf 'gatekeeper      %s\n' "${record_gatekeeper:-not reached}"
+        printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
+        printf '%s\n' "${record_state:-commit          not reached}"
+        printf 'juce            %s\n' "${record_juce:-not reached}"
+        printf 'stage           packaging/stage sha256 %s (%s entries)\n' \
+            "${record_stage:-not reached}" "${stage_files:-not reached}"
+        printf 'icon            dist/icon/VoxAtl.icns sha256 %s\n' "${record_icon:-not reached}"
+        printf 'xcode           %s\n' "${record_xcode:-not reached}"
+        printf 'clang           %s\n' "${record_clang:-not reached}"
+        printf 'cmake           %s\n' "${record_cmake:-not reached}"
+        printf 'archs           %s\n' "${archs:-not reached}"
+        printf 'deployment      macOS %s\n' "${minos:-not reached}"
+        printf 'flags           %s\n' "${record_flags:-not reached}"
+        printf 'arguments       %s\n' "${run_arguments:-none}"
+        printf 'python          %s\n' "$(command python3 --version 2>&1)"
+        printf 'system          macOS %s (%s) — codesign, auval, iconutil and lipo are this build of it\n' \
+            "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)"
+        printf '%s\n' "${stamp_body:-}"
+        if [ -s "${tools_ran:-}" ]; then
+            printf '\ntools           every script this build ran, by content hash\n'
+            while IFS= read -r tool; do
+                [ -n "$tool" ] || continue
+                printf '  %-36s %s\n' "$tool" "$(fingerprint "$tool")"
+            done < <(sort -u "$tools_ran")
+        fi
+    } > "$record_file"
 }
 # What the folder is a record of. The logs say what the checks printed; they do
 # not say which step died, what the run said about it, what state the sources
@@ -1575,36 +1629,7 @@ if ! root_out="$(stage_root_check dist/stage "$stamp_name" tools/verify-image.sh
     die "dist/stage and tools/verify-image.sh's root_expected disagree: a name in one and not the other is an image the verifier refuses, or an entry nothing stages (bash tools/root_list_test.sh says which)"
 fi
 note "volume root     dist/stage holds exactly what tools/verify-image.sh allows"
-{
-    printf 'VoxAtl — build record\n\n'
-    printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-    printf 'version         %s\n' "$tree_version"
-    printf 'signature       %s\n' "$signature"
-    printf 'gatekeeper      %s\n' "$record_gatekeeper"
-    printf 'builder         tools/build-dmg.sh %s\n' "$(fingerprint tools/build-dmg.sh)"
-    printf '%s\n' "$record_state"
-    printf 'juce            %s\n' "$record_juce"
-    printf 'stage           packaging/stage sha256 %s (%s entries)\n' "$record_stage" "$stage_files"
-    printf 'icon            dist/icon/VoxAtl.icns sha256 %s\n' "$record_icon"
-    printf 'xcode           %s\n' "$record_xcode"
-    printf 'clang           %s\n' "$record_clang"
-    printf 'cmake           %s\n' "$record_cmake"
-    printf 'archs           %s\n' "$archs"
-    printf 'deployment      macOS %s\n' "$minos"
-    printf 'flags           %s\n' "$record_flags"
-    printf 'arguments       %s\n' "$run_arguments"
-    printf 'python          %s\n' "$(command python3 --version 2>&1)"
-    printf 'system          macOS %s (%s) — codesign, auval, iconutil and lipo are this build of it\n' \
-        "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)"
-    printf '%s\n' "$stamp_body"
-    if [ -s "$tools_ran" ]; then
-        printf '\ntools           every script this build ran, by content hash\n'
-        while IFS= read -r tool; do
-            [ -n "$tool" ] || continue
-            printf '  %-36s %s\n' "$tool" "$(fingerprint "$tool")"
-        done < <(sort -u "$tools_ran")
-    fi
-} > "$record_file"
+write_record
 cp "$record_file" "dist/stage/$stamp_name"
 
 # The same record inside the app, so it is readable without the image: the panel

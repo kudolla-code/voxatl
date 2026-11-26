@@ -1731,9 +1731,12 @@ awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit
 # writes a log, calls this, and writes the log that fails.
 awk '/^step\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
-# The trap also writes the manifest, from the sentence die() recorded, so both
-# come out of the run rather than out of a fixture's idea of them.
+# The trap writes the record and then copies it out, so the writer comes out of
+# the run too, and the manifest is built from the sentence die() recorded: all of
+# them the run's own code rather than a fixture's idea of it.
 awk '/^write_failure_manifest\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+awk '/^write_record\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 awk '/^die\(\)/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
@@ -1743,6 +1746,7 @@ if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
     && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh" \
     && grep -q '^step() {' "$logs_tree/cleanup.sh" \
     && grep -q '^write_failure_manifest() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^write_record() {' "$logs_tree/cleanup.sh" \
     && grep -q '^die()' "$logs_tree/cleanup.sh"; then
     printf '  ok    the cleanup, its manifest, the step and the die come out of %s\n' \
         build-dmg.sh
@@ -1770,8 +1774,12 @@ step_name="${5:-the check that failed}"; failure_status="${6:-1}"
 # arguments the run was given. The status is the trap's, which reads it before
 # the restore runs; a case that writes no sentence is a run a signal stopped.
 workdir="$tree/workdir"; logs_before="$workdir/logs-before"; tools_ran="$tree/tools-ran"
+record_file="$workdir/record"
 record_state="commit         0123456789ab"
 run_arguments="--install-here --no-checks"
+# fingerprint is the run's hasher for the record's builder line; a stub keeps the
+# fixture from reading this checkout.
+fingerprint() { printf '000000000000'; }
 : > "$tools_ran"
 . "$tree/cleanup.sh"
 discard_old_logs
@@ -1820,7 +1828,6 @@ cat > "$logs_tree/between-logs.sh" <<'BETWEEN'
 printf 'auval said no\n'          > "$workdir/auval.log"
 printf '10.11 auval said no\n'    > "$workdir/legacy-auval.log"
 printf 'no answer from Rosetta\n' > "$workdir/intel-probe.log"
-printf 'the record\n'             > "$workdir/record"
 printf 'this run\n'               > "$fresh_log"
 BETWEEN
 make_run() { # make_run <dir>: a work directory and the cleanup, no logs yet
@@ -1849,12 +1856,26 @@ fi
 if [ -f "$kept/auval.log" ] && [ -f "$kept/legacy-auval.log" ] \
     && [ -f "$kept/intel-probe.log" ] \
     && grep -Fq 'auval said no' "$kept/auval.log" \
-    && [ ! -e "$kept/record" ] && [ -f "$kept/voxatl-fixture.run.log" ] \
+    && [ -f "$kept/voxatl-fixture.run.log" ] \
     && [ ! -e "$kept/voxatl-fixture.stale.log" ] \
     && [ ! -e "$kept/earlier-failure.log" ]; then
     printf '  ok    and keeps this run\047s logs, dropping the one an earlier failure left\n'
 else
     printf 'FAIL  %s: what was kept is not this run\047s logs (%s)\n' "$name" "$(ls "$kept" 2>/dev/null | tr '\n' ' ')"
+    problems=$((problems + 1))
+fi
+# What the image's record is made of goes beside the logs: the checks the run had
+# recorded and every script it ran. The trap deletes both with the work directory,
+# and neither is a log, so the rule that picks the failing step's log says nothing
+# about them — a reader with neither cannot say which sources and scripts produced
+# what these files describe.
+if [ -f "$kept/record" ] && [ -f "$kept/tools-ran" ] \
+    && grep -Fxq 'VoxAtl — build record' "$kept/record" \
+    && grep -Fxq 'arguments       --install-here --no-checks' "$kept/record"; then
+    printf '  ok    and keeps the record and the tool list, which the trap deletes with it\n'
+else
+    printf 'FAIL  %s: the record or the tool list was not kept (%s)\n' "$name" \
+        "$(ls "$kept" 2>/dev/null | tr '\n' ' ')"
     problems=$((problems + 1))
 fi
 if grep -Fq "logs kept in $kept" "$failed/out" \
@@ -1930,7 +1951,7 @@ if [ -d "$after/kept" ]; then after_kept="$(ls "$after/kept" | tr '\n' ' ')"; fi
 if [ "$after_rc" -eq 0 ] && [ -f "$after/kept/voxatl-fixture.host_test.log" ] \
     && [ ! -e "$after/kept/voxatl-fixture.parity.log" ] \
     && [ -f "$parity_log" ] \
-    && [ "$after_kept" = 'failure.txt voxatl-fixture.host_test.log ' ]; then
+    && [ "$after_kept" = 'failure.txt record tools-ran voxatl-fixture.host_test.log ' ]; then
     printf '  ok    a failure after a check that passed keeps the failing step\047s log alone\n'
 else
     printf 'FAIL  %s: what was kept is not the failing step\047s log (%s)\n' \

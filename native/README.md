@@ -2240,16 +2240,22 @@ The headless proof, and why this Mac cannot show it:
     the shell was leaving with — read by the exit trap before the restore, which
     answers 0 whoever it puts back — the commit the run started from and the
     arguments it was given, one line each, because a download of `dist/logs` has
-    no job log beside it to say what it is a download of. What counts as the failing
-    check's is decided by what the logs held when the step began: `step()`
+    no job log beside it to say what it is a download of. Beside those logs go the
+    two files the image's record is made of — the record itself, written at that
+    moment with a value the run never reached named rather than left blank, and
+    the tool list of every script it ran — because the trap deletes the work
+    directory holding both, and the logs alone cannot say which sources and
+    scripts produced them. What counts as the failing check's is decided by what
+    the logs held when the step began: `step()`
     records a checksum of every log beside it, and one that still holds what it
     held belongs to a check that said something else — at the second's
     resolution the run can read, a fast failure and the check just before it are
     the same instant, which is how a passing dev-parity log rode into `dist/logs`
     beside the failure. Names alone fail the other way: a path an earlier build
     left would drop a log the failing check has just rewritten. That cleanup, its
-    manifest, the step that records the checksums and the die whose sentence the
-    manifest prints are still extracted out of `build-dmg.sh` and driven with
+    manifest and record writer, the step that records the checksums and the die
+    whose sentence the manifest prints are still extracted out of `build-dmg.sh`
+    and driven with
     shims — a failure after dev parity keeps the host test's log and not parity's
     with their times made identical, a log an earlier build left at the failing
     check's own path is kept once it is rewritten, and the manifest names the step,
