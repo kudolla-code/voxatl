@@ -50,8 +50,8 @@ cd "$root" || exit 2
 # The suites this command runs, fastest first.
 all=(legacy_swap auval_step legacy_block notarise_path waits_table bundle_rule
      slow_watch legacy_step install_choice install_auval publish_hash floor_rule
-     release_check same_source notarise_block root_list stamp_name step_bodies
-     packaging_gates gate_wiring)
+     release_check release_dispatch same_source notarise_block root_list
+     stamp_name step_bodies packaging_gates gate_wiring)
 
 # The suites it does not, and why. Each one is a decision rather than a gap:
 #   clean_install      MANUAL: it installs into this Mac's real Library and

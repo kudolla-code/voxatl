@@ -98,6 +98,12 @@ jobs:
       - name: the notarisation block
         run: bash tools/notarise_block_test.sh
 
+      # A dispatch of release-check.yml run step by step against stubs: the https
+      # and sha256 refusals, the record's commit and identity, and the hand-off to
+      # verify-image.sh --release, none of which needs a certificate or a network.
+      - name: the dispatch a release takes
+        run: bash tools/release_dispatch_test.sh
+
       # The release image's gated path in the headless job, which needs a
       # certificate, an Apple account and a Mac: the keychain import and teardown
       # are executed against a stub security, so the refusals, the identity
@@ -160,6 +166,12 @@ jobs:
 
       - name: the notarisation block
         run: bash tools/notarise_block_test.sh
+
+      # A dispatch of release-check.yml run step by step against stubs: the https
+      # and sha256 refusals, the record's commit and identity, and the hand-off to
+      # verify-image.sh --release, none of which needs a certificate or a network.
+      - name: the dispatch a release takes
+        run: bash tools/release_dispatch_test.sh
 
       - name: the notarised path
         run: bash tools/notarise_path_test.sh

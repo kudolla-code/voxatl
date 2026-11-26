@@ -2010,6 +2010,21 @@ anchored to their logs by `Tools/readme_counts.py`.
   nothing writes or miss an input the job grew. Ruby for the YAML, a stub `gh`
   for the lookup, no run and no artifact;
   `.github/workflows/gate-wiring.yml` runs it.
+- `tools/release_dispatch_test.sh`: a dispatch of `release-check.yml`, step by
+  step against stubs. `release_check_test.sh` decides each step body on its own;
+  this one decides the line they form — the commit resolved, the runs looked up,
+  the image fetched and held to the sha256 the dispatch named, the record copied
+  out of it and read for its commit and identity, and that same file handed to
+  `tools/verify-image.sh --release`. The image's bytes are a file `curl` serves,
+  the volume inside them is a directory `hdiutil` mounts, `gh` answers the
+  lookup, and the verifier is a stub in the scratch checkout that records what
+  it was handed — so no certificate, no network and no mount are involved. Each
+  refusal is exercised where it sits: a URL that is not https, and a digest that
+  is missing, malformed or short, stop before anything is fetched; bytes that do
+  not match stop before a mount; an image with no root `CHECKS.txt`, and one
+  built at another commit, stop after it; an ad-hoc, unnamed or unknown
+  signature is refused by the step that reads the record; and a verifier's own
+  refusal fails the dispatch.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
   clean records naming different commits are refused by name, a changed tree on
