@@ -366,9 +366,10 @@ mkdir -p "$mnt/VoxAtl.app/Contents/Resources/app" "$mnt/Plug-Ins"
 cp packaging/stage/VoxAtl.app/Contents/Info.plist "$mnt/VoxAtl.app/Contents/Info.plist"
 cp tools/install-plugins.sh "$mnt/Install Plug-Ins.command"
 # The two entries a real image also ships at its root. The verifier compares the
-# root as one list, so a fixture without them would fail every case for a reason
-# no image has: the image carries the stage's READ ME FIRST.txt and the link the
-# reader drags the app through.
+# root both ways — an entry nothing stages and a staged entry that is not there —
+# so a fixture without them would fail every case for a reason no image has: the
+# image carries the stage's READ ME FIRST.txt and the link the reader drags the
+# app through.
 cp "packaging/stage/READ ME FIRST.txt" "$mnt/READ ME FIRST.txt"
 ln -s /Applications "$mnt/Applications"
 printf '%s\n' "$editor_sha" > "$mnt/VoxAtl.app/Contents/Resources/Editor-SHA.txt"
@@ -499,7 +500,7 @@ finish
 expect_rc 0
 expect_zero_failures
 want "ok    the image carries no bundle but the AU and the VST3"
-want "ok    the volume's root holds nothing but the files a reader and the installer expect"
+want "ok    the volume's root holds exactly the files a reader and the installer expect"
 want "ok    the record says ad-hoc and the image names no signer"
 want "ok    Plug-Ins/VoxAtl.component reports CFBundleShortVersionString $plist_version, the version the record names"
 want "ok    VoxAtl.app reports CFBundleShortVersionString $app_version, the version the record names"

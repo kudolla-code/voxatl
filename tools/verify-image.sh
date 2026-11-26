@@ -396,30 +396,28 @@ root_expected=("VoxAtl.app" "Plug-Ins" "Install Plug-Ins.command"
                "CHECKS.txt" "READ ME FIRST.txt" "Applications")
 [ -d "$vol/Plug-Ins-10.11" ] && root_expected+=("Plug-Ins-10.11")
 # One comparison, both sides sorted by the same tool with the same collation, so
-# the order ls happens to give is not part of the question, and both directions of
-# it. comm -13 prints the lines only the volume has — the entries nothing stages
-# there — and comm -23 the lines only the list has, a staged name the volume does
-# not carry. Both empty is the pass. With only the first direction a volume short
-# of a staged entry passed here: READ ME FIRST.txt could go missing and nothing
-# below opened it, while a name that is not there cannot appear in what nothing
+# the order ls happens to give is not part of the question, and read both ways:
+# comm -13 is the entries only the volume has, comm -23 the names only the list
+# has. Empty twice is the pass. One way was a hole rather than a shortcut — a
+# volume missing READ ME FIRST.txt passed here, and nothing below opens that file
+# to notice — because a name that is not there cannot show up among what nothing
 # reads. The checks above refuse an absent record, app, plug-ins or installer one
-# at a time; this refuses any other name the run stages and the image lacks, in the
-# words of the list that starts it.
-root_found="$(ls -A "$vol" 2>/dev/null | LC_ALL=C sort | sed '/^$/d')"
+# at a time; this refuses every other name the run stages and the image lacks as
+# well as every name it carries that the run does not.
+root_found="$(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)"
 root_want="$(printf '%s\n' "${root_expected[@]}" | LC_ALL=C sort)"
 root_extra="$(comm -13 <(printf '%s\n' "$root_want") <(printf '%s\n' "$root_found") \
     | paste -sd, - | sed 's/,/, /g')"
 root_missing="$(comm -23 <(printf '%s\n' "$root_want") <(printf '%s\n' "$root_found") \
     | paste -sd, - | sed 's/,/, /g')"
 if [ -z "$root_extra" ] && [ -z "$root_missing" ]; then
-    ok "the volume's root holds nothing but the files a reader and the installer expect"
-else
-    if [ -n "$root_extra" ]; then
-        fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
-    fi
-    if [ -n "$root_missing" ]; then
-        fail "the volume's root is missing $root_missing, which the run stages there: an image short of an entry a reader or the installer expects is not the one the build made"
-    fi
+    ok "the volume's root holds exactly the files a reader and the installer expect"
+fi
+if [ -n "$root_extra" ]; then
+    fail "the volume's root holds $root_extra, which nothing in the image reads: a release image carries no .DS_Store, no leftover script and no old helper"
+fi
+if [ -n "$root_missing" ]; then
+    fail "the volume's root is missing $root_missing, which the run stages there: an image short of an entry a reader or the installer expects is not the one the build made"
 fi
 
 # ---- one identity across the image -----------------------------------------
