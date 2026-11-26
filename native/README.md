@@ -1388,9 +1388,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   the two directions nothing else sees: a name the build stages and the list
   lacks — an image refused at the verifier's root check, twenty minutes in — and
   a name the list keeps that the build has stopped staging, an entry a stray
-  could ride in under. It also holds the `--no-checks` record name, the
-  conditional `Plug-Ins-10.11`, and that `tools/build-dmg.sh` calls the check
-  once, before `hdiutil create`, with the module sourced.
+  could ride in under. It also holds the `--no-checks` record name and that
+  `tools/build-dmg.sh` calls the check once, before `hdiutil create`, with the
+  module sourced. The one conditional entry, `Plug-Ins-10.11`, is the verifier's
+  own line because the verifier ships alone and sources nothing; `root_allowed_for`
+  applies it once for both readers, and this suite reads the name and the folder
+  out of that line and holds the function to them, so the two cannot disagree
+  about when the Intel pair is allowed.
 - `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step and
   named in one of these bullets. A suite nothing runs is a file, not a gate —
   `tools/legacy_swap_test.sh` sat in the tree unwired until this test existed —

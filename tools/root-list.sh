@@ -2,7 +2,8 @@
 # The image's volume root, as one list — sourced, not run.
 #
 #   . "$root/tools/root-list.sh"
-#   root_allowlist tools/verify-image.sh root_expected    # the names it allows
+#   root_allowlist tools/verify-image.sh root_expected   # the names, or a refusal
+#   root_allowed_for tools/verify-image.sh dist/stage    # …and what a tree may hold
 #   stage_root_check dist/stage CHECKS.txt tools/verify-image.sh
 #
 # tools/verify-image.sh refuses an entry in the volume's root that its
@@ -12,19 +13,47 @@
 # staging is an entry a stray could ride in under, refused by nothing. Neither
 # file alone can see the disagreement, so the list is read out of the verifier —
 # the one place it lives — and the stage is held to it before the image is made.
-# tools/clean_install_test.sh reads the same list through root_allowlist, so the
-# image's root is checked from three directions against one array, and
-# tools/root_list_test.sh drives stage_root_check on fixture stages.
+# tools/clean_install_test.sh reads the same list through these functions, so the
+# image's root is answered from three directions by one array, and
+# tools/root_list_test.sh drives them on fixture stages.
 #
-# The two entries that are not a straight name match. CHECKS.txt is the verifier's
-# name for the record, and a --no-checks run writes CHECKS-NOT-RUN.txt into the
-# stage instead: the caller passes the name this run wrote, and that name is the
-# allowed one. Plug-Ins-10.11 is allowed when the stage holds it, the way the
-# verifier appends it only when the volume has it, and required never — a run
-# that could not load the 10.11 pair takes it back out.
+# The verifier ships alone — it is the file a reader of an image runs, and it
+# sources nothing — so the one entry it makes conditional it makes itself.
+# Plug-Ins-10.11 is allowed for a directory that holds it and required never,
+# because only a run that could load the Intel pair stages it. root_allowed_for is
+# that decision, once, for both readers, and tools/root_list_test.sh reads the
+# verifier's own append line and holds the two together.
 
-root_allowlist() { # root_allowlist <verify-image.sh> <array name>: the quoted names
-    sed -n "/^$2=(/,/)/p" "$1" | grep -o '"[^"]*"' | tr -d '"'
+# The names in the array, one per line, or a message and status 1 when they could
+# not be read. An empty answer is not "no names": a caller that took it for a list
+# would require nothing and allow nothing, and both of those pass or fail the
+# wrong things. So the parse refuses rather than shrugs.
+root_allowlist() { # root_allowlist <verify-image.sh> <array name>
+    local file="$1" array="$2" names
+    # Comments go before the range, not after it: a note beside the array that
+    # quotes a name is prose and not an entry, and a note that happens to end in a
+    # bracket would otherwise close the assignment on the line it sits on and lose
+    # everything after it. The range then ends only at the line whose ) ends it, so
+    # an element holding one cannot end it early either.
+    names="$(sed 's/#.*//' "$file" \
+        | sed -n "/^$array=(/,/)[[:space:]]*$/p" \
+        | grep -o '"[^"]*"' | tr -d '"' || true)"
+    [ -n "$names" ] \
+        || { printf 'no %s names could be read from %s\n' "$array" "$file" >&2
+             return 1; }
+    printf '%s\n' "$names"
+}
+
+# The names a directory may hold: the array, plus Plug-Ins-10.11 for one that has
+# it. Both readers come through here, so the conditional entry has one home beside
+# the verifier's rather than a copy in each of them — the copy the two would
+# otherwise make cannot drift from this or from the verifier.
+root_allowed_for() { # root_allowed_for <verify-image.sh> <dir>
+    local verifier="$1" dir="$2"
+    root_allowlist "$verifier" root_expected || return 1
+    if [ -d "$dir/Plug-Ins-10.11" ]; then
+        printf '%s\n' Plug-Ins-10.11
+    fi
 }
 
 stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh>
@@ -33,11 +62,7 @@ stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh>
     # stage's own path is in each sentence, so a fixture reads as itself.
     local stage="$1" record="$2" verifier="$3" allowed name found want rc=0
     [ -d "$stage" ] || { printf 'the stage %s is not there\n' "$stage"; return 1; }
-    allowed="$(root_allowlist "$verifier" root_expected)"
-    case "$allowed" in
-        '') printf 'no root_expected names could be read from %s\n' "$verifier"
-            return 1 ;;
-    esac
+    allowed="$(root_allowed_for "$verifier" "$stage")" || return 1
     want=""
     while IFS= read -r name; do
         [ -n "$name" ] || continue
@@ -45,7 +70,6 @@ stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh>
         want="$want$name"$'\n'
     done <<< "$allowed"
     want="${want}${record}"$'\n'
-    [ -d "$stage/Plug-Ins-10.11" ] && want="${want}Plug-Ins-10.11"$'\n'
     found="$(ls -A "$stage" 2>/dev/null | LC_ALL=C sort)"
     while IFS= read -r name; do
         [ -n "$name" ] || continue

@@ -16,6 +16,10 @@
 #
 # What it proves is the comparison, not the run: a real stage, a built image and a
 # mounted volume are tools/packaging_gates_test.sh's job.
+#
+# The conditional entry has two homes by necessity — the verifier ships alone and
+# sources nothing — so the last two checks read the name and the folder out of the
+# verifier's own append line and hold root_allowed_for to them.
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,10 +72,11 @@ if printf '%s\n' "$names" | grep -qxF CHECKS.txt \
 else
     fail "the parse missed names the array holds: $(printf '%s ' $names)"
 fi
-# The control: an array the file does not have is no names at all, which is what
-# every case below would read as agreement if the scan had matched anything.
-if [ -z "$(root_allowlist "$verifier" no_such_array)" ]; then
-    ok "an array the verifier does not have reads as no names"
+# The control: an array the file does not have is a refusal, not an empty list.
+# An empty list read as agreement is what every case below would become if the
+# scan stopped finding the array and stopped saying so.
+if ! root_allowlist "$verifier" no_such_array >/dev/null 2>&1; then
+    ok "an array the verifier does not have is refused, not read as no names"
 else
     fail "a name the verifier does not have was reported as a list"
 fi
@@ -133,6 +138,50 @@ if [ "$rc" -eq 0 ] && [ -z "$said" ]; then
     ok "a stage carrying Plug-Ins-10.11 passes, and one without it did above"
 else
     fail "a stage carrying Plug-Ins-10.11 was refused ($rc): $(printf '%s' "$said" | tr '\n' '|')"
+fi
+
+# The conditional entry, read from the verifier itself: the name it appends and the
+# folder it tests have to be one name and one folder, because root_allowed_for
+# allows that name exactly for a tree holding a folder of that name. A change to
+# either side — a subdirectory added to the test, a rename — fails here instead of
+# leaving the two readers allowing something the verifier refuses.
+# Read off the append line itself, not off any line that tests a folder: the
+# verifier's earlier checks test folders too, and a scan for one of those answers
+# about the wrong entry. One append, one name, one folder is also what
+# root_allowed_for assumes — it knows a single conditional entry — so a second
+# append fails here rather than going unread.
+append_line="$(grep -F 'root_expected+=(' "$verifier" | head -1)"
+append_count="$(grep -cF 'root_expected+=(' "$verifier" || true)"
+append_name="$(printf '%s\n' "$append_line" | sed -n 's/.*+=(.*"\([^"]*\)").*/\1/p')"
+append_dir="$(printf '%s\n' "$append_line" | sed -n 's/.*-d "\$vol\/\([^"]*\)" \].*/\1/p')"
+if [ "${append_count:-0}" -eq 1 ] && [ -n "$append_name" ] && [ "$append_name" = "$append_dir" ]; then
+    ok "the verifier's conditional entry is one append, one name and one folder"
+else
+    fail "the verifier's conditional entry could not be read (${append_count:-0} append(s), name '$append_name', folder '$append_dir')"
+fi
+mkdir -p "$work/with/$append_name" "$work/without"
+if [ -n "$append_name" ] \
+    && root_allowed_for "$verifier" "$work/with" | grep -qxF "$append_name" \
+    && ! root_allowed_for "$verifier" "$work/without" | grep -qxF "$append_name"; then
+    ok "and root_allowed_for allows it for a tree that holds it, and not for one that does not"
+else
+    fail "root_allowed_for disagrees with the verifier about '$append_name'"
+fi
+
+# The scan itself: a note inside the array that quotes a name is prose, not an
+# entry; a note ending in a bracket does not end the assignment; and an element
+# holding one is read to the end of it. All three in one copy of the verifier,
+# compared with the file it came from — a scan that lost the last element or read
+# a quoted note would answer a different list, and the real stage would then be
+# refused by name for a name nothing stages.
+sed 's/"READ ME FIRST.txt" "Applications")/\
+"READ ME FIRST.txt" # "Ghost.helper" is a note, not an entry (see READ ME)\
+               "Applications (old).txt")/' "$verifier" > "$work/annotated.sh"
+expected_names="$(printf '%s\n' "$names" | sed 's/^Applications$/Applications (old).txt/')"
+if [ "$(root_allowlist "$work/annotated.sh" root_expected)" = "$expected_names" ]; then
+    ok "a note in the array and an element holding a bracket are read as the array, not as entries"
+else
+    fail "the scan answered $(root_allowlist "$work/annotated.sh" root_expected | tr '\n' ' '), not the array with Applications (old).txt"
 fi
 
 # And the call the run makes: once, before the image is written, with the module

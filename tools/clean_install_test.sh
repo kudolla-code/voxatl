@@ -151,27 +151,22 @@ fi
 # The image's root is the verifier's list, not a second copy of it: a name added
 # to tools/verify-image.sh's allowlist is required here too, and one removed stops
 # being required, so the two cannot contradict each other after a change to what
-# the image carries. The parser is tools/root-list.sh's, which the packaging run
-# reads the same array through, so there is one list and one way of reading it. Plug-Ins-10.11 is the one entry not required of every image —
-# only a run that could load it stages it, and the verifier appends it only when
-# the volume has it — so nothing outside the verifier's list may ride in the root,
-# and that entry is required only of an image that carries it.
-verifier_root=()
-while IFS= read -r name; do
-    verifier_root+=("$name")
-done < <(root_allowlist "$root/tools/verify-image.sh" root_expected)
-if [ "${#verifier_root[@]}" -ge 5 ]; then
-    ok "the verifier's root list could be read (${#verifier_root[@]} names)"
-else
-    fail "the verifier's root list could be read (${#verifier_root[@]} names)"
+# the image carries. tools/root-list.sh parses the array and owns the one
+# conditional entry — Plug-Ins-10.11, allowed for an image that holds it and never
+# required — so this file has no copy of either rule. A list that cannot be read
+# is a run that cannot judge, and it stops here rather than reporting on an image
+# it never compared.
+# The names every image must carry, and the names this one may carry: the second
+# is the first plus the entry the verifier allows only for a volume that holds it.
+if ! verifier_root="$(root_allowlist "$root/tools/verify-image.sh" root_expected)" \
+    || ! image_root="$(root_allowed_for "$root/tools/verify-image.sh" "$vol")"; then
+    printf "the verifier's root list could not be read, so nothing here was checked\n" >&2
+    exit 2
 fi
-# the app's own copy of the Intel plug-ins is in the image only when the run that
-# staged it could load them, so it counts as allowed when it is there and is never
-# required; the verifier makes the same conditional append for the same reason
-[ -d "$vol/Plug-Ins-10.11" ] && verifier_root+=("Plug-Ins-10.11")
-for name in "${verifier_root[@]}"; do
+while IFS= read -r name; do
+    [ -n "$name" ] || continue
     present "the image carries $name" "$vol/$name"
-done
+done <<< "$verifier_root"
 for path in "Plug-Ins/VoxAtl.component" "Plug-Ins/VoxAtl.vst3"; do
     present "the image carries $path" "$vol/$path"
 done
@@ -185,11 +180,8 @@ absent "the image carries no auval-ceiling.sh beside the installer" "$vol/auval-
 strays=""
 while IFS= read -r entry; do
     [ -n "$entry" ] || continue
-    allowed=0
-    for name in "${verifier_root[@]}"; do
-        [ "$entry" = "$name" ] && { allowed=1; break; }
-    done
-    [ "$allowed" -eq 1 ] || strays="${strays}${strays:+, }$entry"
+    printf '%s\n' "$image_root" | grep -qxF -- "$entry" \
+        || strays="${strays}${strays:+, }$entry"
 done < <(ls -A "$vol" 2>/dev/null | LC_ALL=C sort)
 if [ -z "$strays" ]; then
     ok "nothing else rides in the image's root"
