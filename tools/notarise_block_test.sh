@@ -81,12 +81,19 @@ STUB
 cat > "$work/bin/notarytool" <<'STUB'
 #!/bin/sh
 printf 'notarytool %s\n' "$*" >> "$CALLS"
-if [ "${SUBMIT_REFUSE:-0}" = 1 ]; then
-    printf 'Error: HTTP status code 401. Credentials are invalid\n' >&2
-    exit 1
+if [ "${1:-}" = log ]; then
+    [ "${LOG_REFUSE:-0}" = 1 ] && { printf 'Could not download the log\n' >&2; exit 1; }
+    [ -n "${3:-}" ] && printf '{ "issues": [] }\n' > "$3"
+    exit 0
 fi
 printf 'Conducting pre-submission checks\n'
-printf '  id: 00000000-0000-0000-0000-000000000000\n'
+[ -z "${SUBMIT_NO_ID:-}" ] \
+    && printf '  id: 00000000-0000-0000-0000-00000000abcd\n'
+if [ "${SUBMIT_REFUSE:-0}" = 1 ]; then
+    printf 'Current status: Invalid\n'
+    printf 'Error: the image was rejected\n' >&2
+    exit 1
+fi
 printf '  status: Accepted\n'
 STUB
 cat > "$work/bin/stapler" <<'STUB'
@@ -115,11 +122,14 @@ STUB
 chmod +x "$work/bin/xcrun" "$work/bin/notarytool" "$work/bin/stapler" \
     "$work/bin/spctl"
 
-# run.sh: the run's own shape around the block. `set -eu` is build-dmg.sh's, so a
-# refusal the block does not catch stops the run exactly as it does there.
+# run.sh: the run's own shape around the block. `set -euo pipefail` is
+# build-dmg.sh's, so a refusal the block does not catch stops the run exactly as
+# it does there. The log directory is the case's own, so nothing this suite does
+# reaches a checkout's dist/logs.
 cat > "$work/run.sh" <<'RUN'
-set -eu
+set -euo pipefail
 root="$1"; tree="$2"
+VOXATL_LOG_DIR="$tree/logs"
 . "$root/tools/slow-watch.sh"
 step() { printf 'STEP %s\n' "$*"; }
 say()  { printf '%s\n' "$*"; }
@@ -233,12 +243,45 @@ fi
 # submit Apple rejected, and no file is assessed that was never stapled. With
 # `set -eu` there is no die for the first three — the command's own failure is the
 # refusal — so what is asserted is that the run stopped and how far it got.
+# A rejected submit is the one refusal with something to read afterwards: the
+# status says invalid and the reason is behind the id Apple printed, so both are
+# fetched before the run dies. Nothing is stapled over an image Apple refused.
 run submit-refused SUBMIT_REFUSE=1
-if [ "$case_rc" -ne 0 ] && made_only submit-refused 2 \
+with_log="xcrun notarytool|notarytool submit|xcrun notarytool|notarytool log"
+if [ "$case_rc" -eq 1 ] && [ "$(calls_of submit-refused)" = "$with_log" ] \
     && ! grep -Fq "$ticket" "$work/submit-refused.out"; then
-    ok "a submit Apple refuses stops the run before anything is stapled"
+    ok "a submit Apple refuses stops before the staple, after asking for its log"
 else
-    fail "a refused submit went on (exit $case_rc: $(calls_of submit-refused))"
+    fail "a refused submit went on or skipped its log (exit $case_rc: $(calls_of submit-refused))"
+fi
+refused_log="$work/logs/notarytool-log.json"
+if [ -s "$work/logs/notarisation-submit.txt" ] && [ -s "$refused_log" ] \
+    && grep -qF 'submission 00000000-0000-0000-0000-00000000abcd' \
+        "$work/submit-refused.out" \
+    && grep -qF "Apple's log is $refused_log" "$work/submit-refused.out"; then
+    ok "and the submission's own words and Apple's log are in the log directory"
+else
+    fail "the refusal names no log or left none: $(tr '\n' ' ' < "$work/submit-refused.out")"
+fi
+
+# The id is what the log is fetched by. A submit that died before printing one
+# has nothing to ask with, and saying that is better than an empty filename.
+run submit-no-id SUBMIT_REFUSE=1 SUBMIT_NO_ID=1
+if [ "$case_rc" -eq 1 ] && [ "$(calls_of submit-no-id)" = "xcrun notarytool|notarytool submit" ] \
+    && grep -qF 'printed no submission id' "$work/submit-no-id.out"; then
+    ok "a submit that died before printing an id says so, and asks for no log"
+else
+    fail "a submit with no id did not say so (exit $case_rc: $(calls_of submit-no-id))"
+fi
+
+# A log Apple will not hand over must not hide the refusal it was fetched for.
+run submit-log-refused SUBMIT_REFUSE=1 LOG_REFUSE=1
+if [ "$case_rc" -eq 1 ] && grep -qF 'its log could not be fetched' \
+        "$work/submit-log-refused.out" \
+    && grep -qF 'notarytool-log.txt' "$work/submit-log-refused.out"; then
+    ok "and a log that cannot be fetched is named, with the file its words went to"
+else
+    fail "the log failure is not named, or the run did not die (exit $case_rc)"
 fi
 
 run staple-refused STAPLE_REFUSE=1

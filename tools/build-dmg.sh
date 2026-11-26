@@ -1657,7 +1657,24 @@ fi
 # ---- notarisation ---------------------------------------------------------
 if [ "$notarise" -eq 1 ]; then
     step "submitting for notarisation (this waits for Apple)"
-    xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait
+    kept="${VOXATL_LOG_DIR:-$root/dist/logs}"
+    submit_out="$kept/notarisation-submit.txt"
+    mkdir -p "$kept"
+    # Apple's answer is a status; the reason is a log behind the id it prints.
+    # Both are kept, because this run is about to die and the first attempt is
+    # the one somebody will want to read.
+    if ! xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait 2>&1 \
+            | tee "$submit_out"; then
+        submit_id="$(sed -n 's/^ *id: *//p' "$submit_out" | head -1)"
+        [ -n "$submit_id" ] \
+            || die "Apple did not accept the image, and the submit printed no submission id to ask for its log: $submit_out"
+        notary_log="$kept/notarytool-log.json"
+        if ! xcrun notarytool log "$submit_id" "$notary_log" "${notary_auth[@]}" \
+                > "$kept/notarytool-log.txt" 2>&1; then
+            die "Apple rejected the image (submission $submit_id) and its log could not be fetched — notarytool's words are in $kept/notarytool-log.txt, the submit's in $submit_out"
+        fi
+        die "Apple rejected the image (submission $submit_id): Apple's log is $notary_log"
+    fi
 
     step "stapling the ticket to the image"
     watch_slow "$slow_after" "xcrun stapler staple" xcrun stapler staple "$dmg"

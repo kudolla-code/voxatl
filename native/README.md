@@ -903,6 +903,14 @@ order: sign the image, `notarytool submit --wait`, `stapler staple`,
 `stapler validate`, `spctl --assess`. Its waits are the table below — and the
 submit is the one with no ceiling of its own, which is what the table says.
 
+A rejected submit is not left as one word. Its output is kept in
+`dist/logs/notarisation-submit.txt`, the run reads the submission id out of it,
+and `notarytool log` writes Apple's own reason to `dist/logs/notarytool-log.json`
+before the run dies — the two files a failing job uploads with the rest of
+`dist/logs`, so the first attempt can be read rather than repeated. A submit that
+died before printing an id, and a log Apple will not hand over, are each said by
+name instead.
+
 **What the record must say.** `tools/verify-image.sh` is the reader, and
 `--release` is the mode that matters: it holds the record's `signature` line to a
 Developer ID, that identity to `codesign`'s Authority, the team to the one the
@@ -1617,12 +1625,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   and `spctl`: the four calls in the order they are made — submit, staple,
   validate, then Gatekeeper's assess — and what each refusal leaves behind, with
   Gatekeeper's refusal dying on the block's own sentence and the branch that is
-  not notarising calling none of them. The run's own preflight is cut out beside
-  the block, so the two refusals that stop a `--notarise` run before it submits
-  are executed too — an ad-hoc identity, and no credentials — and the submit is
-  held to the credentials array that preflight builds, a keychain profile or the
-  three `APPLE_` values. Nothing here needs a certificate, an account or a
-  bundle.
+  not notarising calling none of them. A rejected submit keeps its own words and
+  Apple's log in the log directory, asks for no log when it printed no id, and
+  still dies when the log cannot be fetched. The run's own preflight is cut out
+  beside the block, so the two refusals that stop a `--notarise` run before it
+  submits are executed too — an ad-hoc identity, and no credentials — and the
+  submit is held to the credentials array that preflight builds, a keychain
+  profile or the three `APPLE_` values. Nothing here needs a certificate, an
+  account or a bundle.
 - `tools/notarise_path_test.sh`: the headless proof's gated release image, and
   the switch that keeps every other run ad-hoc. When the repository sets
   `NOTARISE_RELEASE` and carries `DEVELOPER_ID_P12` plus Apple's three
