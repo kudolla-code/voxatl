@@ -21,7 +21,9 @@ permissions:
 # to read an installed Audio Unit from, and writing into /Applications would test
 # the runner's permissions as much as this tree; the image is still fetched,
 # drawn, built, staged, signed and checked, and the record names the checks the
-# flag skipped. The installed-AU path belongs to the self-hosted headless proof.
+# flag skipped. The installed-AU path belongs to a job of its own,
+# `.github/workflows/installed-au.yml`, which decides the session question before
+# it builds and names the reason when a runner has none.
 
 on:
   push:

@@ -1,0 +1,172 @@
+name: installed Audio Unit
+
+permissions:
+  contents: read
+
+# The clean-checkout job packages with --no-install, so its record names auval,
+# the AU's parameter ranges and the AU half of host_test as skipped: the Audio
+# Component registrar answers with an Audio Unit installed for this user, and a
+# run that installed nothing has none. This job is the other half of that record.
+# It runs `tools/build-dmg.sh --install-here`, which installs what it just built
+# into the runner's own ~/Library/Audio/Plug-Ins and /Applications, and then asks
+# those three checks to open that copy. build-dmg.sh empties its Audio Unit skip
+# budget for that flag, so a check coming back skipped fails the run instead of
+# being counted on the image's first line (tools/build-dmg.sh, the au_explained
+# block; tools/auval_step_test.sh and tools/packaging_gates_test.sh hold it).
+#
+# Why a hosted runner is the machine for this: its user is logged in at the
+# console, and the registrar lives in a user's session. It is also why
+# headless-proof.yml cannot carry this — its premise is that nobody owns the
+# console, and there auval sees no third-party Audio Unit whatever is installed.
+# A runner without a session would get three skips and nothing else, so the first
+# step below decides that before anything is built and fails with the owner named
+# rather than letting it read as a build that broke. Nothing after it is
+# conditional: a green job here means the Audio Unit was opened.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/installed-au.yml"
+      - "packaging/**"
+      - "native/**"
+      - "tools/**"
+
+# Two of these installing into one workspace would fight over dist/, native/build
+# and the runner's plug-in folders; neither run is safe beside the other.
+concurrency:
+  group: installed-au
+  cancel-in-progress: true
+
+jobs:
+  installed-au:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      # The same test tools/headless_proof.sh makes from the other side: there an
+      # owner means the machine has a window server and a display-less run is
+      # refused, here a real user is the session the registrar answers in. A
+      # packaging run started on a machine without one would build for twenty
+      # minutes and stop at the empty skip budget with the same three names, so
+      # the reason is recorded here, by name, instead.
+      - name: a console session, or the reason there is none
+        run: |
+          set -euo pipefail
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          owner="$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)"
+          echo "console owner: $owner"
+          case "$owner" in
+            loginwindow|root|_mbsetupuser|unknown|"")
+              {
+                echo "### installed Audio Unit: not run"
+                echo ""
+                echo "/dev/console belongs to \`$owner\`, so this runner has no login"
+                echo "session. The Audio Component registrar answers only inside one, so"
+                echo "\`auval\`, the AU's parameter ranges and the AU half of \`host_test\`"
+                echo "cannot run here, and a \`--install-here\` run would stop at its empty"
+                echo "skip budget with those three names and no verdict from any of them."
+              } >> "$summary"
+              echo "::error::/dev/console belongs to '$owner', so this runner has no console session and cannot open an installed Audio Unit. The packaging run was not started: with --install-here a skipped AU check fails the run, so all it could do is build an image none of the three was checked against. A hosted macOS runner auto-logs its user in; a self-hosted one needs a user logged in at the console."
+              exit 1
+              ;;
+            *)
+              {
+                echo "### installed Audio Unit"
+                echo ""
+                echo "/dev/console belongs to \`$owner\`, so a session exists and the"
+                echo "three checks can open the copy this run installs."
+              } >> "$summary"
+              echo "a session exists ($owner owns /dev/console), so the Audio Unit can be opened"
+              ;;
+          esac
+
+      # The scripts run CMake as `python3 -m cmake`, so the module has to be in
+      # the interpreter they call. auval is named here rather than left to fail
+      # in the run's own words later: without it the step refuses to skip and the
+      # run ends, which is the same verdict a missing tool should get early.
+      - name: the tools the run needs
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/pkg"
+          "$RUNNER_TEMP/pkg/bin/python3" -m pip install --quiet --upgrade pip cmake
+          echo "$RUNNER_TEMP/pkg/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pkg/bin/python3" -m cmake --version
+          xcode-select -p
+          codesign --version
+          command -v hdiutil rsync shasum auval
+
+      # The JUCE clone is the longest download this job makes and the same bytes
+      # every run: bootstrap.sh fetches one pinned commit and refuses a tree that
+      # is not at it. Restoring the clone is keyed on that commit rather than the
+      # tag, so a moved tag misses here rather than inside the packaging run.
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          commit="$(bash tools/juce_pin.sh)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          path: native/third_party/JUCE
+          key: "juce-${{ steps.juce.outputs.commit }}"
+
+      # One command, as the README says. --install-here is the point of the job:
+      # the bundles go into this user's folders and the registrar can see them,
+      # which is what makes auval, the AU's ranges and the AU host test runnable
+      # at all. The runner is discarded afterwards, so nothing installed here
+      # outlives the machine it was installed on.
+      - name: package here, with the Audio Unit installed for this user
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/installed-au.log"
+          if ! bash tools/build-dmg.sh --install-here 2>&1 | tee "$log"; then
+            echo "::error::the packaging run stopped: $(grep '^error: ' "$log" | tail -1)"
+            exit 1
+          fi
+
+      # A run that exited 0 is not the same as three checks that ran: the skip
+      # budget refuses an Audio Unit skip, but the record is what says which
+      # checks were taken, and the verifier's own line is about the image rather
+      # than about this. So the three are read back by name — the scan's verdict,
+      # the range the AU itself answered with, and a host test with no AU half
+      # marked skipped.
+      - name: the AU checks ran, and the record says so
+        run: |
+          set -euo pipefail
+          record=dist/stage/CHECKS.txt
+          if [ ! -f "$record" ]; then
+            echo "::error::the run wrote no $record, so none of the Audio Unit checks can be shown to have run"
+            exit 1
+          fi
+          sed -n '1,16p' "$record"
+          grep -qE '^  auval +AU VALIDATION SUCCEEDED$' "$record" \
+            || { echo "::error::the record carries no 'auval AU VALIDATION SUCCEEDED' line, so macOS was never shown to load the Audio Unit this run installed"; exit 1; }
+          grep -q 'parameter ranges AU:' "$record" \
+            || { echo "::error::the record reads no AU parameter range, so the shipped contract was checked over the VST3 alone"; exit 1; }
+          grep -qE '^  host test +[0-9]+ checks, 0 failures' "$record" \
+            || { echo "::error::the record carries no host test line with 0 failures, so nothing shows a host opening the plug-in"; exit 1; }
+          if grep -qE '^  AU host test ' "$record"; then
+            echo "::error::the record still marks the AU half of the host test as skipped: $(grep -E '^  AU host test ' "$record")"
+            exit 1
+          fi
+          echo "the AU was validated, its ranges read from the installed copy, and its host test run"
+
+      # The record and the run's own words when it failed, as in the two other
+      # packaging jobs: the machine goes with the job, so this copy is the only
+      # one, and the auval log, the range dump and the host test log are in
+      # dist/logs because build-dmg.sh copies them out before its trap runs.
+      - name: what the run recorded, when it failed
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: installed-au-record
+          path: |
+            dist/stage/CHECKS.txt
+            dist/stage/CHECKS-NOT-RUN.txt
+            dist/logs
+            ${{ runner.temp }}/installed-au.log
+          if-no-files-found: warn

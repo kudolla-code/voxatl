@@ -46,7 +46,10 @@ what it builds. Replacing the app matters as much as the plug-ins: an older pane
 beside newer plug-ins makes its own notice ("these plug-ins are not the ones this
 build was made with") fire against the app, and new panel work would never reach
 the copy being launched. `--no-install` installs nothing anywhere. A running app
-is not stopped; quit and reopen it to pick up the build.
+is not stopped; quit and reopen it to pick up the build. In CI,
+`.github/workflows/installed-au.yml` is the job that passes `--install-here` on a
+runner whose user is logged in, so `auval`, the AU's parameter ranges and the AU
+half of the host test run there instead of being recorded as skipped.
 
 The app's server pushes that status instead of the panel asking for it. It watches
 the two bundles and the record (`stat` every 0.4 s, which is all it takes to notice

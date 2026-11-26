@@ -1094,10 +1094,16 @@ anchored to their logs by `Tools/readme_counts.py`.
   does not run it, because every image a runner builds is ad-hoc and refusing
   one would leave a tag's two builds uncompared. No image a runner can build
   would pass the mode, since that needs a certificate.
-- **The AU half needs an installed Audio Unit.** On a `--no-install` run
-  `auval`, the AU's parameter ranges and the AU half of `host_test` are
-  recorded as skipped, each with its reason in `CHECKS.txt`; `--install-here` is
-  the path that takes them, and no workflow runs it.
+- **The AU half needs an installed Audio Unit, and the job that installs one
+  has not run.** On a `--no-install` run `auval`, the AU's parameter ranges and
+  the AU half of `host_test` are recorded as skipped, each with its reason in
+  `CHECKS.txt`; `--install-here` is the path that takes them, and
+  `.github/workflows/installed-au.yml` is the job that passes it. What is held in
+  the tree is the refusal, not a run: with `--install-here` any of the three
+  coming back skipped fails the run (`tools/auval_step_test.sh`,
+  `tools/packaging_gates_test.sh`), and the job's first step fails by name when
+  a runner has no console session rather than leaving that branch silent. No
+  hosted runner's `auval` has answered for this tree.
 - **The 10.11 pair is hand-built.** `tools/build-legacy.sh` makes it, not
   `build-dmg.sh`, and only an install-capable run stages it into the image, so
   a `--no-install` run validates its `BUILD.txt` and plists and leaves it out.
@@ -2028,6 +2034,28 @@ worth keeping:
   before anything else touches the image, and it is what a local run uses too;
   a step would test a second implementation and leave the writer free to
   publish a wrong one. `tools/publish_hash_test.sh` runs that function.
+
+The installed-Audio-Unit job, and what it alone can run:
+
+- `.github/workflows/installed-au.yml` passes `--install-here`: the bundles go
+  into the runner's own `~/Library/Audio/Plug-Ins` and the app into
+  `/Applications`, and the three checks that need an installed copy open it —
+  `auval`'s scan, the AU's parameter ranges read through the registrar, and the
+  AU half of `host_test`. `tools/build-dmg.sh` empties its Audio Unit skip
+  budget for that flag, so any of the three recorded as skipped fails the run
+  instead of being counted.
+- Its first step decides whether the runner can run them at all: the registrar
+  answers only inside a login session, so `/dev/console` owned by `loginwindow`,
+  `root`, `_mbsetupuser` or nobody means there is none, and the job fails there
+  with that owner named and the three checks it costs. That is the branch
+  `tools/headless_proof.sh` refuses from the other side — there an owner is a
+  desktop, here it is the session being asked for.
+- A green run is held to the record rather than to the exit code: the last step
+  prints `dist/stage/CHECKS.txt` and requires the `auval` success line, an
+  `AU:` range line, a host test with no failures and no `AU host test` skip.
+  `tools/gate_wiring_test.sh` parses the file, holds its paths to files they
+  name and its steps to one `tools/` script each that exists. No runner has
+  executed any of it yet, which is the claim above, unchanged.
 
 The headless proof, and why this Mac cannot show it:
 
