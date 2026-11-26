@@ -1643,7 +1643,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   reach is a packaging run against a built AU: the block `build-dmg.sh` carries
   is extracted and run here with `say`, `note`, `die` and `au_skip` shimmed, so a
   dropped call, a verdict nothing dies on, or an error that stops naming its log
-  fails here. The two source lines are pinned beside it, because
+  fails here; the extraction stops at the run's next `step` line and a case holds
+  it to exactly one, so a reworded comment can no longer pull the rest of the run
+  into the harness. The log the error names is asserted from the file itself, and
+  from the failing scan's own line rather than its existence — the passing case
+  wrote the same path first. The two source lines are pinned beside it, because
   a dropped source would leave `auval_step` undefined in the run and every check
   here would still pass: this suite sources the files itself.
   The poll under it — `run_within_ceiling <seconds> <log> <command…>`, reporting

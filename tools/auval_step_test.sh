@@ -133,14 +133,24 @@ expect "a value that is not a number falls back to two minutes" 120 "$(ceiling a
 # itself, as packaging_gates_test.sh does with the plist step, and run against the
 # same libs with build-dmg's own say/note/die replaced by shims: the mapping from
 # verdict to a passing check or a dead run is then the run's code, not a copy.
-awk '/^    step "running auval"$/ {on=1} on && /^    # The AU has auval;/ {exit} on' \
+#
+# The block ends at the next `step "` line, not at a comment: a boundary that
+# depended on prose would silently swallow the rest of the run when that comment
+# was reworded, and the harness would then source — and execute — a thousand lines
+# of it. The count below is the assertion that it stopped there.
+awk '/^    step "running auval"$/ {on=1} on && /^    step "/ && $0 !~ /running auval/ {exit} on' \
     "$root/tools/build-dmg.sh" > "$work/step.sh"
-# What the block does is run below with shims, so its shape is not grepped for:
-# the pass case fails if the call or its note goes, the refusal case fails if the
-# run stops dying, and the ceiling case fails if the verdict is ignored. The one
-# thing text could pin and behaviour could not — the log the sentence names, which
-# lives in the work directory the exit trap deletes — is asserted from the run's
-# own output in the refusal case below.
+if [ "$(grep -c '^    step "' "$work/step.sh")" -eq 1 ]; then
+    ok "the run's auval step is read out on its own, not with the steps after it"
+else
+    fail "the extraction did not stop at the next step: $(grep -c '^    step "' "$work/step.sh") step lines came with it"
+fi
+# What the block does is run below with shims, so its shape is not grepped for.
+# Each case owns one part of it: the note by the pass, the call and the die by the
+# refusal and the ceiling, because a call that went somewhere else — or a verdict
+# nothing dies on — leaves a run that says it passed. The log the sentence names
+# cannot be read from any of that, because it lives in the work directory the exit
+# trap deletes, so it is asserted from the file the refusal run wrote.
 caller="$root/tools/build-dmg.sh"
 # The call is only a call if the run has the function: a dropped source line
 # leaves auval_step undefined and the build dies on "command not found", which
@@ -182,13 +192,14 @@ run_run 5 "$work/bad:$PATH"
 expect "the run stops on a refusal" 1 "$rc"
 has "with the step's own sentence as its error" "$out" "error: auval did not validate the Audio Unit"
 has "and the log a reader can fetch" "$out" "(log: $work/auval.log"
-# The sentence and the file have to name one path: a call given another log would
-# leave the error pointing at a file nothing wrote, and the text alone would not
-# notice.
-if [ -f "$work/auval.log" ]; then
-    ok "and the log the sentence names is the one the step wrote"
+# The sentence and the file have to name one path, and the file has to hold this
+# run's scan: the pass case wrote the same path minutes earlier, so existence on
+# its own would be satisfied by a log the refusal never touched. The failing
+# stub's line is what only this run can have written.
+if grep -qF 'FATAL ERROR: did not find the component' "$work/auval.log" 2>/dev/null; then
+    ok "and the log the sentence names is the one this run wrote"
 else
-    fail "the step's error names $work/auval.log, but no such log was written"
+    fail "the step's error names $work/auval.log, but it does not hold this run's scan ($(tail -1 "$work/auval.log" 2>/dev/null || echo 'no such file'))"
 fi
 has_not "and no check recorded" "$out" "NOTE auval"
 run_run 1 "$work/slow:$PATH"
