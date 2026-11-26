@@ -1617,8 +1617,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   and `spctl`: the four calls in the order they are made — submit, staple,
   validate, then Gatekeeper's assess — and what each refusal leaves behind, with
   Gatekeeper's refusal dying on the block's own sentence and the branch that is
-  not notarising calling none of them. Nothing here needs a certificate, an
-  account or a bundle.
+  not notarising calling none of them. The run's own preflight is cut out beside
+  the block, so the two refusals that stop a `--notarise` run before it submits
+  are executed too — an ad-hoc identity, and no credentials — and the submit is
+  held to the credentials array that preflight builds, a keychain profile or the
+  three `APPLE_` values. Nothing here needs a certificate, an account or a
+  bundle.
 - `tools/notarise_path_test.sh`: the headless proof's gated release image, and
   the switch that keeps every other run ad-hoc. When the repository sets
   `NOTARISE_RELEASE` and carries `DEVELOPER_ID_P12` plus Apple's three

@@ -11,8 +11,11 @@
 # tools/slow-watch.sh around it, against stubbed `xcrun`, `notarytool`, `stapler`
 # and `spctl`. What is decided is the order the four commands are called in, that
 # a refusal at any of them stops the run before the next, and that Gatekeeper's
-# refusal dies with its own sentence. tools/legacy_block_test.sh does the same for
-# the 10.11 step's blocks.
+# refusal dies with its own sentence. The run's own preflight is cut out beside
+# the block, so the two refusals that stop a --notarise run before it submits —
+# an ad-hoc identity, and no credentials — are executed too, and the submit is
+# held to the array the preflight builds rather than to one written here.
+# tools/legacy_block_test.sh does the same for the 10.11 step's blocks.
 #
 # What it does not decide: that Apple accepts the upload, that a ticket stapled
 # here survives a copy, or that Gatekeeper accepts the real image. Those need the
@@ -45,6 +48,23 @@ if grep -qx 'if \[ "\$notarise" -eq 1 \]; then' "$work/notarise-block.sh" \
     ok "the block comes out of the run, with its guard and its four commands"
 else
     fail "the notarisation block could not be read out of tools/build-dmg.sh"
+fi
+
+# The preflight's notarise section: the first `if [ "$notarise" -eq 1 ]` in the
+# run, from its line to its own closing `fi`. It is where the identity and the
+# credentials are held, so it is run rather than retyped: what the block submits
+# with is what this says it may.
+awk '/^if \[ "\$notarise" -eq 1 \]; then$/ { seen++; if (seen == 1) on = 1 }
+     on { print }
+     on && /^fi$/ { exit }' tools/build-dmg.sh > "$work/preflight.sh"
+if grep -qF 'An ad-hoc signature cannot be notarised' "$work/preflight.sh" \
+    && grep -qF -- '--notarise needs credentials: NOTARY_PROFILE' \
+        "$work/preflight.sh" \
+    && grep -qF 'notary_auth=(--keychain-profile "$NOTARY_PROFILE")' \
+        "$work/preflight.sh"; then
+    ok "the preflight comes out of the run, with both refusals and the profile array"
+else
+    fail "the notarise preflight could not be read out of tools/build-dmg.sh"
 fi
 
 # ---- the tools it calls -------------------------------------------------------
@@ -106,10 +126,12 @@ say()  { printf '%s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 notarise="${NOTARISE:-1}"
 dmg="$tree/VoxAtl.dmg"
-notary_auth=(--keychain-profile "an.example")
-identity="Developer ID Application: Example (ABCDE12345)"
+identity="${IDENTITY:-Developer ID Application: Example (ABCDE12345)}"
+NOTARY_PROFILE="${NOTARY_PROFILE-an.example}"
 slow_after=30
+. "$tree/preflight.sh"
 . "$tree/notarise-block.sh"
+printf 'auth %s\n' "${notary_auth[*]:-none}"
 printf 'end\n'
 RUN
 
@@ -136,6 +158,50 @@ ticket='the image is notarised and the ticket is stapled'
 made_only() {
     [ "$(calls_of "$1")" = "$(printf '%s' "$order" | cut -d'|' -f1-"$2")" ]
 }
+
+# ---- the two refusals ahead of the block --------------------------------------
+# Both are the preflight's, and both stop a --notarise run before it can reach a
+# submit: an ad-hoc identity is not something Apple accepts, and no credentials
+# is a queue waited on with nothing to authenticate. Neither call is made, which
+# is what the empty call log says.
+run ad-hoc-identity IDENTITY=- NOTARY_PROFILE=
+if [ "$case_rc" -eq 1 ] && [ ! -s "$work/ad-hoc-identity.calls" ] \
+    && grep -qF 'An ad-hoc signature cannot be notarised' \
+        "$work/ad-hoc-identity.out"; then
+    ok "an ad-hoc identity is refused before anything is submitted"
+else
+    fail "an ad-hoc --notarise run reached the block (exit $case_rc)"
+fi
+
+run no-credentials NOTARY_PROFILE= APPLE_ID= APPLE_TEAM_ID= APPLE_APP_PASSWORD=
+if [ "$case_rc" -eq 1 ] && [ ! -s "$work/no-credentials.calls" ] \
+    && grep -qF 'needs credentials: NOTARY_PROFILE, or APPLE_ID' \
+        "$work/no-credentials.out"; then
+    ok "and a run with no credentials is refused, naming both ways to give it some"
+else
+    fail "a --notarise run with no credentials submits anyway (exit $case_rc)"
+fi
+
+# The two ways that do work. The submit is held to the array the preflight built,
+# so a change there is this case's failure and not a line nobody reads.
+run profile-auth NOTARY_PROFILE="another.example"
+if [ "$case_rc" -eq 0 ] \
+    && grep -qF -- '--keychain-profile another.example --wait' \
+        "$work/profile-auth.calls"; then
+    ok "a keychain profile is what the submit authenticates with"
+else
+    fail "the submit does not carry the profile the preflight built (exit $case_rc)"
+fi
+
+export APPLE_ID="a@example.test" APPLE_TEAM_ID="TEAM123456"
+NOTARY_PROFILE= APPLE_APP_PASSWORD="an.example.password" run apple-id-auth
+apple_args='--apple-id a@example.test --team-id TEAM123456'
+apple_args="$apple_args --password an.example.password --wait"
+if [ "$case_rc" -eq 0 ] && grep -qF -- "$apple_args" "$work/apple-id-auth.calls"; then
+    ok "and the three APPLE_ values are the other way in, in the order submit expects"
+else
+    fail "the submit does not carry the preflight's APPLE_ values (exit $case_rc)"
+fi
 
 # ---- the order a notarised image takes ----------------------------------------
 run accept
