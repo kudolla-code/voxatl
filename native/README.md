@@ -2406,7 +2406,10 @@ The headless proof, and why this Mac cannot show it:
     `tools/gate_wiring_test.sh` holds both phases to a step, so half the suite
     cannot stop running while this bullet still says it does, and holds each
     budget under the minutes of every step that runs that phase — a budget outgrown
-    by its step would be a kill before the note it exists to print. A run that
+    by its step would be a kill before the note it exists to print. A step running
+    a phase with no `timeout-minutes` anywhere, on the step or on its job, is a
+    refusal rather than a skip: nothing bounds that phase, so the budget would be
+    compared against nothing, and the refusal names the workflow and the job. A run that
     is killed outright — a `kill -9`, or a job cancelled mid-phase — leaves
     no trap to run: the volume it had mounted stays at a `voxatl-vtest.*` or
     `voxatl-verify.*` directory in `TMPDIR`, and the directory stays with it.

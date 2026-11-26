@@ -419,11 +419,15 @@ unreached() { # unreached <workflow files> <subjects> -> the subjects none reach
 }
 
 # The minutes a step gets for one phase of the packaging gates: its own
-# timeout-minutes, or its job's when the step names none. A budget longer than the
-# step that runs it is a step killed mid-mount with nothing in the log to say which
-# half was slow, which is the failure the two phases exist to prevent, so the two
-# numbers are compared rather than left to whoever edits one of them.
-step_minutes() { # step_minutes <workflow> <phase> -> "<job> <minutes>", one a line
+# timeout-minutes, or its job's when the step names none — and `-` when neither
+# does, which is a refusal rather than a skip. A step with no minutes is not a
+# step the budget was compared against: it has no bound at all, so a phase that
+# grew past its budget would be killed by nothing and the comparison would pass by
+# absence. A budget longer than the step that runs it is a step killed mid-mount
+# with nothing in the log to say which half was slow, which is the failure the two
+# phases exist to prevent, so the two numbers are compared rather than left to
+# whoever edits one of them.
+step_minutes() { # step_minutes <workflow> <phase> -> "<job> <minutes|->", one a line
     ruby -ryaml -e '
         wf, phase = ARGV
         doc = YAML.load_file(wf) rescue nil
@@ -437,7 +441,7 @@ step_minutes() { # step_minutes <workflow> <phase> -> "<job> <minutes>", one a l
                 next unless run.include?("packaging_gates_test.sh")
                 next unless run.match?(/--phase[ =]#{Regexp.escape(phase)}(\s|$)/)
                 minutes = step["timeout-minutes"] || spec["timeout-minutes"]
-                puts "#{job} #{minutes}" unless minutes.nil?
+                puts "#{job} #{minutes.nil? ? "-" : minutes}"
             end
         end
     ' "$1" "$2" 2>/dev/null
@@ -469,10 +473,19 @@ for phase in images run; do
         ok "the packaging gates state a ${budget}s budget for $phase"
     else
         fail "packaging_gates_test.sh states no $budget_name: its summary compares against nothing"
+        continue
     fi
     for wf in "$root"/.github/workflows/*.yml; do
         while read -r sjob smins; do
             [ -n "${sjob:-}" ] || continue
+            # No minutes anywhere on the way down from the job to the step: the
+            # phase runs with nothing bounding it, so the budget is compared
+            # against nothing and any overrun is a job killed with no words. Named
+            # by workflow and job because that is where the omission is.
+            if [ "$smins" = - ]; then
+                fail "the $phase step in $sjob ($(basename "$wf")) carries no timeout-minutes, on the step or on its job: the ${budget}s budget is compared against nothing, and a run that outgrows it is killed with nothing said"
+                continue
+            fi
             if [ "$((smins * 60))" -gt "$budget" ]; then
                 ok "the $phase budget fits $sjob's ${smins}m step ($(basename "$wf"))"
             else
