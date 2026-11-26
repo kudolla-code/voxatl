@@ -134,6 +134,44 @@ app_version="$(plutil -extract CFBundleShortVersionString raw \
     || { printf 'error: the stage app reports no CFBundleShortVersionString\n' >&2; exit 1; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-vtest.XXXXXX")"
+
+# A kill -9 runs no trap, and a cancelled gate job takes the suite with it: what
+# survives is the volume this suite or the verifier had mounted, left at a
+# `voxatl-vtest.*` or `voxatl-verify.*` directory in TMPDIR, and that directory
+# itself. Neither tool can clean up from inside a process that is gone, so the
+# recovery is here, on the mount table, before this run mounts anything. The age
+# guard keeps a second run out of it: two jobs can share a self-hosted runner's
+# TMPDIR, and neither tool here takes half an hour.
+tmp_root="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || tmp_root="${TMPDIR:-/tmp}"
+sweep_stale() { # sweep_stale [mount table]: detach and remove what a kill left
+    local mp dir
+    while IFS= read -r mp; do
+        [ -n "$mp" ] || continue
+        case "$mp" in
+            "$tmp_root"/voxatl-verify.*|"$tmp_root"/voxatl-vtest.*) ;;
+            *) continue ;;
+        esac
+        if [ -d "$mp" ] && [ -z "$(find "$mp" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
+            continue
+        fi
+        if hdiutil detach "$mp" -force >/dev/null 2>&1; then
+            rmdir "$mp" 2>/dev/null || true
+            printf 'note: detached %s, which a killed run left mounted\n' "$mp" >&2
+        else
+            printf 'note: %s is mounted by a killed run and would not detach\n' "$mp" >&2
+        fi
+    done < <(if [ $# -gt 0 ]; then cat "$1"; else mount; fi \
+        | sed -n 's/^[^ ]* on \(.*\) (hfs.*/\1/p')
+    for dir in "$tmp_root"/voxatl-vtest.*; do
+        [ -d "$dir" ] || continue
+        [ -n "$(find "$dir" -maxdepth 0 -mmin +30 2>/dev/null)" ] || continue
+        mount | grep -qF " on $dir (" && continue   # detach refused above
+        rm -rf "$dir" 2>/dev/null || true
+        printf 'note: removed %s, left by a killed run\n' "$dir" >&2
+    done
+}
+sweep_stale
+
 # the fixture volume is mounted while cases run, so it is detached before the
 # directory that holds it is removed — including on an interrupt
 _tidy() {
@@ -1261,6 +1299,73 @@ launch_case build-dmg-host-state-launch \
     '^ *run_within_ceiling .*voxatl-host_state\.log' \
     "--state $work/build-dmg-host-state-launch/VoxAtl.component $work/build-dmg-host-state-launch/VoxAtl.vst3" \
     /tmp/voxatl-host_state.log "state round trip"
+
+# 41. what a kill leaves, recovered at startup. Neither tool can run a trap once
+#     it has been killed, so the only place to clean up is the next run's mount
+#     table: a volume left at one of this tree's own TMPDIR names is detached and
+#     its directory removed when it is older than half an hour, and a fresh one
+#     left to the run that owns it, because two jobs can share a runner.
+name=stale-mounts-after-a-kill
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+stale_tree="$work/stale"
+mkdir -p "$stale_tree/bin" "$tmp_root/voxatl-verify.OLDRUN" \
+    "$tmp_root/voxatl-verify.NEWRUN" "$tmp_root/voxatl-vtest.OLDDIR"
+touch -t 202001010000 "$tmp_root/voxatl-verify.OLDRUN" "$tmp_root/voxatl-vtest.OLDDIR"
+cat > "$stale_tree/bin/hdiutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STALE_CALLS"
+exit 0
+STUB
+chmod +x "$stale_tree/bin/hdiutil"
+# One aged and one fresh of this tree's names, and one that belongs to somebody
+# else: the sweep is held to its own prefixes as well as to the age.
+printf '%s\n' \
+    "/dev/disk9s1 on $tmp_root/voxatl-verify.OLDRUN (hfs, local, read-only, nobrowse)" \
+    "/dev/disk9s2 on $tmp_root/voxatl-verify.NEWRUN (hfs, local, read-only, nobrowse)" \
+    "/dev/disk9s3 on /Volumes/Somewhere (hfs, local)" > "$stale_tree/mounts"
+: > "$stale_tree/calls"
+# In a subshell: the stub's hdiutil must not stay on PATH for the image cases.
+( STALE_CALLS="$stale_tree/calls" PATH="$stale_tree/bin:$PATH" \
+    sweep_stale "$stale_tree/mounts" ) 2> "$stale_tree/notes"
+if grep -qxF "detach $tmp_root/voxatl-verify.OLDRUN -force" "$stale_tree/calls"; then
+    printf '  ok    a mount left by a killed run is detached\n'
+else
+    printf 'FAIL  %s: the stale mount was left alone (calls: %s)\n' "$name" \
+        "$(tr '\n' ' ' < "$stale_tree/calls")"
+    problems=$((problems + 1))
+fi
+if [ ! -d "$tmp_root/voxatl-verify.OLDRUN" ]; then
+    printf '  ok    and its mountpoint removed\n'
+else
+    printf 'FAIL  %s: the stale mountpoint is still there\n' "$name"
+    problems=$((problems + 1))
+fi
+if [ -d "$tmp_root/voxatl-verify.NEWRUN" ] && ! grep -qF 'NEWRUN' "$stale_tree/calls"; then
+    printf '  ok    a fresh mount is left to the run that owns it\n'
+else
+    printf 'FAIL  %s: a fresh mount was taken for a killed run\n' "$name"
+    problems=$((problems + 1))
+fi
+if [ ! -d "$tmp_root/voxatl-vtest.OLDDIR" ]; then
+    printf '  ok    and a work directory a killed run left is removed\n'
+else
+    printf 'FAIL  %s: the stale work directory is still there\n' "$name"
+    problems=$((problems + 1))
+fi
+if grep -qx 'sweep_stale' tools/packaging_gates_test.sh; then
+    printf '  ok    and the sweep runs at startup, before this run mounts anything\n'
+else
+    printf 'FAIL  %s: nothing calls the sweep, so a killed run is still nobody'\''s\n' "$name"
+    problems=$((problems + 1))
+fi
+if ! grep -qF 'Volumes/Somewhere' "$stale_tree/calls"; then
+    printf '  ok    and nothing outside this tree'\''s own names is touched\n'
+else
+    printf 'FAIL  %s: a mount outside this tree was detached\n' "$name"
+    problems=$((problems + 1))
+fi
+rm -rf "$tmp_root/voxatl-verify.NEWRUN"
 
 # 39. the ceiling stops the group, not only the child. host_test opens a host and
 #     a plug-in scan can start a second process, so a step that killed just what

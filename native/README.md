@@ -2230,8 +2230,16 @@ The headless proof, and why this Mac cannot show it:
     `tools/gate_wiring_test.sh` holds both phases to a step, so half the suite
     cannot stop running while this bullet still says it does, and holds each
     budget under the minutes of every step that runs that phase — a budget outgrown
-    by its step would be a kill before the note it exists to print. Three further cases read the packaging run's script rather than
-    run it: that it asks `dist/plugins` the payload rule, that it still calls
+    by its step would be a kill before the note it exists to print. A run that
+    is killed outright — a `kill -9`, or a job cancelled mid-phase — leaves
+    no trap to run: the volume it had mounted stays at a `voxatl-vtest.*` or
+    `voxatl-verify.*` directory in `TMPDIR`, and the directory stays with it.
+    The next start recovers both before it mounts anything, from the mount table
+    with an age guard of half an hour, so a second job sharing a runner keeps
+    its own; the case that holds it makes an aged mountpoint of each name, a
+    fresh one, and a mount that is not this tree's, and runs the sweep against a
+    stub `hdiutil`. Three further cases read the packaging run's script rather
+    than run it: that it asks `dist/plugins` the payload rule, that it still
     `discard_image`, and — running the plist step itself in a throwaway tree —
     that a plist naming another version stops the run, and that the Intel pair's
     two plists are held to it when `dist/legacy` is there. A passing case also
