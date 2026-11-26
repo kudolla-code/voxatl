@@ -199,21 +199,60 @@ sweep_stale() { # sweep_stale [mount table]: detach and remove what a kill left
                      || continue ;;
         esac
         mount | grep -qF " on $dir (" && continue   # detach refused above
+        # What the dead run's watcher left: the case it had reached, which is the
+        # only thing that says where a kill stopped it.
+        if [ -s "$dir/killed-at" ]; then
+            printf 'note: %s\n' "$(sed -n 1p "$dir/killed-at" 2>/dev/null)" >&2
+        fi
         rm -rf "$dir" 2>/dev/null || true
         printf 'note: removed %s, left by a killed run\n' "$dir" >&2
     done
 }
 sweep_stale
 
+# A kill -9 runs no trap, and a cancelled job sends its signal to the process
+# group; neither reaches a child that is only watching. This one watches the pid
+# that owns the work directory and, once that is gone, says where the run had got
+# to: on the same stderr the cases log to, and in the directory the next run's
+# sweep reads and removes. A run that reaches its summary stops it first, so a
+# finished log never carries the line.
+supervise() { # supervise <work dir> <pid> <seconds between looks> <start epoch>
+    local dir="$1" pid="$2" every="${3:-5}" epoch="${4:-0}" where elapsed
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep "$every"
+    done
+    where="$(sed -n 1p "$dir/where" 2>/dev/null || true)"
+    where="${where:-its first case}"
+    elapsed=$(( $(date +%s) - epoch ))
+    printf 'note: the run that owned %s stopped without finishing, at %s, after %ss\n' \
+        "$dir" "$where" "$elapsed" >&2
+    printf 'stopped without finishing at %s, after %ss\n' "$where" "$elapsed" \
+        >> "$dir/killed-at" 2>/dev/null || true
+}
+
 # the fixture volume is mounted while cases run, so it is detached before the
 # directory that holds it is removed — including on an interrupt
 _tidy() {
+    local status=$?
     hdiutil detach "${mnt:-}" -force >/dev/null 2>&1 || true
-    rm -rf "$work"
+    if [ "$status" -le 1 ]; then
+        # 0 and 1 are the two a finished run leaves: green, or with problems. The
+        # summary is on the log, so the watcher is stopped rather than left to
+        # announce a death that did not happen.
+        [ -n "${supervisor_pid:-}" ] && kill "$supervisor_pid" 2>/dev/null || true
+        rm -rf "$work"
+    else
+        # Interrupted before its summary: the directory stays for the watcher to
+        # write into and for the next run to report and remove.
+        printf 'note: interrupted, leaving %s for the next run to sweep\n' "$work" >&2
+    fi
 }
 trap _tidy EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+supervise "$work" "$$" 5 "$(date +%s)" &
+supervisor_pid=$!
 
 cases=0
 problems=0
@@ -375,6 +414,8 @@ volume() {
 # ---- the image cases' harness ------------------------------------------------
 begin() {
     name="$1"
+    # What the watcher reads if this run is killed: the case it had reached.
+    printf 'image case %s\n' "$name" > "$work/where"
     case_dir="$work/$name"
     log="$case_dir/verify.log"
     img="$case_dir/volume.dmg"
@@ -813,6 +854,7 @@ fi
 # the call it makes. `--phase run` is this block, `--phase images` is the rest, and
 # the default `all` is both.
 if [ "$runs" = 1 ]; then
+printf 'the run cases\n' > "$work/where"
 
 # 26. the packaging run asks dist/plugins the payload rule. The rule's decisions
 #     and its wording are tools/bundle_rule_test.sh's subject; what that test
@@ -1382,6 +1424,10 @@ printf '%s\n' \
     "/dev/disk9s6 on $tmp_root/voxatl-vtest.LIVERUN/vol (hfs, local, read-only, nobrowse)" \
     "/dev/disk9s3 on /Volumes/Somewhere (hfs, local)" > "$stale_tree/mounts"
 : > "$stale_tree/calls"
+# What a killed run's watcher leaves in its tree, which is what says where the
+# kill stopped it.
+printf 'stopped without finishing at image case the one it died in, after 12s\n' \
+    > "$tmp_root/voxatl-vtest.DEADRUN/killed-at"
 # In a subshell: the stub's hdiutil must not stay on PATH for the image cases.
 ( STALE_CALLS="$stale_tree/calls" PATH="$stale_tree/bin:$PATH" \
     sweep_stale "$stale_tree/mounts" ) 2> "$stale_tree/notes"
@@ -1419,6 +1465,13 @@ else
         "$name" "$(tr '\n' ' ' < "$stale_tree/calls")"
     problems=$((problems + 1))
 fi
+if grep -Fq 'stopped without finishing at image case the one it died in' "$stale_tree/notes"; then
+    printf '  ok    and says which case the killed run had reached\n'
+else
+    printf 'FAIL  %s: the tree was removed without saying where the run stopped (%s)\n' \
+        "$name" "$(tr '\n' ' ' < "$stale_tree/notes")"
+    problems=$((problems + 1))
+fi
 if [ -d "$tmp_root/voxatl-vtest.LIVERUN" ] \
         && ! grep -qF 'LIVERUN' "$stale_tree/calls"; then
     printf '  ok    and a live run on the same runner keeps its mount and its tree\n'
@@ -1448,6 +1501,51 @@ else
 fi
 rm -rf "$tmp_root/voxatl-verify.NEWRUN"
 
+# 42. a run that is killed says where it stopped. SIGKILL runs no trap and a
+#     cancelled job takes the process group, but the watcher is a child of its
+#     own: it watches the pid that owns the work directory and, once that is
+#     gone, names the case the run had reached — on the same stderr the cases
+#     log to, and in the tree the next run's sweep reports and removes. A run
+#     that reaches its summary stops it first, and a stopped watcher is silent.
+name=supervised-death
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+supdir="$work/supervised"
+mkdir -p "$supdir"
+printf 'image case the one it died in\n' > "$supdir/where"
+sleep 30 & doomed=$!
+epoch="$(date +%s)"
+( supervise "$supdir" "$doomed" 1 "$epoch" ) 2> "$supdir/notes" &
+watcher=$!
+# It looks once at a live owner, then the owner goes away: the next look is the
+# one that speaks, so the sleep covers one interval on either side.
+sleep 2
+kill "$doomed" 2>/dev/null || true
+wait "$doomed" 2>/dev/null || true
+sleep 2
+wait "$watcher" 2>/dev/null || true
+if grep -Fq 'stopped without finishing, at image case the one it died in' "$supdir/notes" \
+    && grep -Fq 'stopped without finishing at image case the one it died in' \
+        "$supdir/killed-at"; then
+    printf '  ok    a killed run leaves the case it had reached, on the log and in its tree\n'
+else
+    printf 'FAIL  %s: the watcher recorded no death (%s)\n' "$name" \
+        "$(tr '\n' ' ' < "$supdir/notes")"
+    problems=$((problems + 1))
+fi
+( supervise "$supdir" "$$" 1 "$epoch" ) 2> "$supdir/quiet" &
+quiet=$!
+sleep 1
+kill "$quiet" 2>/dev/null || true
+wait "$quiet" 2>/dev/null || true
+if [ -s "$supdir/quiet" ]; then
+    printf 'FAIL  %s: a stopped watcher announced a death it never saw (%s)\n' "$name" \
+        "$(tr '\n' ' ' < "$supdir/quiet")"
+    problems=$((problems + 1))
+else
+    printf '  ok    and a watcher stopped at the end of a run says nothing\n'
+fi
+
 # 39. the ceiling stops the group, not only the child. host_test opens a host and
 #     a plug-in scan can start a second process, so a step that killed just what
 #     it launched left the rest running under a run that had already reported it
@@ -1470,18 +1568,38 @@ STUB
 chmod +x "$group_tree/spawn.sh"
 cat > "$group_tree/run.sh" <<'RUN'
 set -u
-root="$1"; tree="$2"
+root="$1"; tree="$2"; ceiling="$3"
 . "$root/tools/auval-ceiling.sh"
-run_within_ceiling 3 "$tree/log" "$tree/spawn.sh"
+run_within_ceiling "$ceiling" "$tree/log" "$tree/spawn.sh"
 printf 'ceiling %s\n' "$?"
 RUN
-group_status=0
-group_start=$SECONDS
-( cd "$group_tree" && CHILD_PID="$group_tree/child.pid" \
-    GRANDCHILD_PID="$group_tree/grandchild.pid" \
-    bash "$group_tree/run.sh" "$root" "$group_tree" ) > "$group_tree/out" 2>&1 \
-    || group_status=$?
-group_wait=$((SECONDS - group_start))
+# The ceiling's clock starts when the command is forked, so a loaded machine can
+# reach it before the stub's first line — five runs in six did at a 1s ceiling,
+# with an empty log and no pid files, while the poll still reported a stop. A run
+# that stopped a stub which never spoke proves nothing about the group, so the
+# launch is repeated with the ceiling doubled until the stub speaks; failing to
+# speak at 12s is not a slow machine, and the diagnostic below says which one it
+# was.
+group_ceiling=3
+group_try=1
+while :; do
+    rm -f "$group_tree/child.pid" "$group_tree/grandchild.pid"
+    group_status=0
+    group_start=$SECONDS
+    ( cd "$group_tree" && CHILD_PID="$group_tree/child.pid" \
+        GRANDCHILD_PID="$group_tree/grandchild.pid" \
+        bash "$group_tree/run.sh" "$root" "$group_tree" "$group_ceiling" ) \
+        > "$group_tree/out" 2>&1 || group_status=$?
+    group_wait=$((SECONDS - group_start))
+    if [ -s "$group_tree/child.pid" ] && [ -s "$group_tree/grandchild.pid" ]; then
+        break
+    fi
+    [ "$group_try" -ge 3 ] && break
+    printf '  note:  the stub had not spoken at a %ss ceiling; launched again\n' \
+        "$group_ceiling"
+    group_try=$((group_try + 1))
+    group_ceiling=$((group_ceiling * 2))
+done
 if [ "$group_status" -eq 0 ] && grep -qx 'ceiling 2' "$group_tree/out"; then
     printf '  ok    a command still running at its ceiling is stopped, and says so\n'
 else
@@ -1504,9 +1622,13 @@ for role in child grandchild; do
     pid="$(cat "$group_tree/$role.pid" 2>/dev/null || true)"
     if [ -z "$pid" ]; then
         # A pid the stub never wrote is a case that proves nothing, not a process
-        # that survived: the two failures need different fixes, so they say so.
-        printf 'FAIL  %s: the stub never wrote the %s pid, so the case proved nothing\n' \
-            "$name" "$role"
+        # that survived. The ceiling stopped it between the fork and its first
+        # line: this is the fixture losing its race with its own clock, and the
+        # ceiling and the wait are here so the next reader does not go looking for
+        # a group that outlived a stop.
+        printf 'FAIL  %s: the stub never wrote the %s pid at a %ss ceiling (%ss): ' \
+            "$name" "$role" "$group_ceiling" "$group_wait"
+        printf 'it was stopped before it spoke, so the case proved nothing\n'
         problems=$((problems + 1))
     elif gone "$pid"; then
         printf '  ok    the %s it started is gone\n' "$role"
@@ -1515,7 +1637,7 @@ for role in child grandchild; do
         problems=$((problems + 1))
     fi
 done
-if [ "$group_wait" -le 9 ]; then
+if [ "$group_wait" -le $((group_ceiling + 3)) ]; then
     printf '  ok    it stopped the pair instead of waiting it out (%ss for a 30s stub)\n' \
         "$group_wait"
 else

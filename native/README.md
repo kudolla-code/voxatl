@@ -2315,7 +2315,13 @@ The headless proof, and why this Mac cannot show it:
     mount whose owner pid is gone is detached and its tree removed at once, a
     live owner's is left alone, and only a tree carrying no owner file — an older
     run, or one from before this rule — falls back to an age guard of half an
-    hour. The case that holds it makes an aged mountpoint of each name, a fresh
+    hour. Beside the pid sits a watcher, started with the work directory: once
+    that pid is gone it names the case the run had reached, on the log and in a
+    `killed-at` file the next start prints before it removes the tree, and a run
+    that reaches its summary stops it first, so a finished log never carries the
+    line. `supervised-death` drives both halves: a watcher whose run is taken
+    away speaks, and one stopped at the end of a run says nothing.
+    The case that holds it makes an aged mountpoint of each name, a fresh
     one, a fresh one whose tree is gone, one whose owner is dead, one whose owner
     is this very shell, and one that is not this tree's, and runs the sweep
     against a stub `hdiutil`. Three further cases read the packaging run's
