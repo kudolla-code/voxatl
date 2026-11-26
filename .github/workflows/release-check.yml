@@ -59,8 +59,11 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
+      tag:
+        description: "the v* tag this release is cut from; the commit is the one it points at"
+        required: false
       commit:
-        description: "the commit both artefacts must come from (default: this dispatch's)"
+        description: "the commit both artefacts must come from (default: the tag's; refused when no tag points at it)"
         required: false
       image:
         description: "a .dmg built with tools/build-dmg.sh --notarise, at an https URL (default: the proof's image)"
@@ -96,31 +99,83 @@ jobs:
         id: under-test
         env:
           GIVEN: ${{ inputs.commit }}
+          GIVEN_TAG: ${{ inputs.tag }}
           FINISHED_AT: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          # A dispatch names it, or means the commit it was started on; a completion
-          # hands over the head_sha of the run that just ended, which is the commit
-          # its artefacts were built from.
-          sha="$(printf '%s' "${GIVEN:-${FINISHED_AT:-$GITHUB_SHA}}" | tr 'A-F' 'a-f')"
-          case "$sha" in
-            *[!0-9a-f]*)
-              echo "::error::the commit under test is not a hex sha: '$sha'"
-              exit 1 ;;
-          esac
-          # The lookup below asks GitHub by commit, and that takes the full sha: a
-          # short one is refused here rather than turning into "no successful run
-          # for it" one step later.
-          if [ "${#sha}" -ne 40 ]; then
-            echo "::error::the commit under test has to be the full 40-character sha, and '${sha}' has ${#sha}"
+          # A release is a tag. A dispatch names one and the commit comes from it;
+          # a completion hands over the head_sha of the run that ended, and the tag
+          # is read off that commit. Either way the commit is held to a tag and to
+          # main, because an image built from an untagged commit, or from one main
+          # never carried, is not a release whatever its record says.
+          tag="$(printf '%s' "${GIVEN_TAG:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          given="$(printf '%s' "${GIVEN:-}" | tr 'A-F' 'a-f')"
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ -z "$tag" ]; then
+            echo "::error::a release is dispatched at its tag, and none was named: put the v* tag the image was built from in 'tag'"
             exit 1
           fi
-          echo "under test: $sha"
+          # A named commit is checked for shape first, so one gh cannot ask about
+          # is refused as that rather than as a commit no tag happens to point at.
+          check_sha() { # check_sha <sha>: the full lower-case hex a lookup takes
+            case "$1" in
+              *[!0-9a-f]*)
+                echo "::error::the commit under test is not a hex sha: '$1'"
+                exit 1 ;;
+            esac
+            # The lookup below asks GitHub by commit, and that takes the full sha:
+            # a short one is refused here rather than becoming "no successful run
+            # for it" one step later.
+            if [ "${#1}" -ne 40 ]; then
+              echo "::error::the commit under test has to be the full 40-character sha, and '$1' has ${#1}"
+              exit 1
+            fi
+          }
+          if [ -n "$given" ]; then check_sha "$given"; fi
+          if [ -n "$tag" ]; then
+            # The tag peeled to its commit: one answer whether it is annotated or
+            # not, and empty when this checkout has no such tag.
+            tagged="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" 2>/dev/null \
+              | tr 'A-F' 'a-f' || true)"
+            if [ -z "$tagged" ]; then
+              echo "::error::this checkout has no tag '$tag': the release is the tag, so nothing here says what it contains"
+              exit 1
+            fi
+            if [ -n "$given" ] && [ "$given" != "$tagged" ]; then
+              echo "::error::no tag points at $given: '$tag' points at $tagged, so the image was built from another commit"
+              exit 1
+            fi
+            sha="$tagged"
+          else
+            sha="$(printf '%s' "${FINISHED_AT:-$GITHUB_SHA}" | tr 'A-F' 'a-f')"
+            check_sha "$sha"
+            tag="$(git tag --points-at "$sha" --list 'v*' | head -1)"
+            if [ -z "$tag" ]; then
+              echo "::error::no tag points at $sha: a release pairs a commit a v* tag was cut from, and this one has none"
+              exit 1
+            fi
+          fi
+          # A tag can be cut from a branch that never merged, and such a commit is
+          # not on main: nothing released, however green its pair. The ancestry is
+          # read from the remote ref, so a checkout of any ref answers both ways.
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "::error::this checkout has no origin/main, so nothing says whether $sha is on main: fetch it and run again"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$sha is not on main: '$tag' was cut from a commit main does not carry, so the release would ship something main never had"
+            exit 1
+          fi
+          echo "under test: $sha, tag $tag"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           ref: ${{ steps.under-test.outputs.sha }}
+          # Every tag, and main's history: the step below holds the commit to a
+          # tag and to main, and neither question can be asked of one fetched
+          # commit.
+          fetch-depth: 0
 
       # Both runs, by commit: a successful one of each, because a release pairs
       # two artefacts that both passed their own gates. An empty answer is a
@@ -309,6 +364,8 @@ jobs:
       # ended and the pair would never be compared at all.
       - name: the image's record names an identity a release can ship under
         if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.under-test.outputs.tag }}
         run: |
           set -euo pipefail
           record=image/dist/stage/CHECKS.txt
@@ -326,6 +383,16 @@ jobs:
               echo "::error::$record's signature line is not an identity this check knows: '$signature'"
               exit 1 ;;
           esac
+          # The version the record claims is the tag's, without the v: a release
+          # is a tag, and an image whose record names another version is a build
+          # of some other release, however right its signature.
+          version="$(sed -n 's/^version  *//p' "$record" | head -1)"
+          want="${TAG#v}"
+          if [ -n "$want" ] && [ "$version" != "$want" ]; then
+            echo "::error::$record states version '$version', and the release tag '$TAG' names $want: the image is a build of another version"
+            exit 1
+          fi
+          echo "the record's version $version is the one '$TAG' names"
 
       # The record is a claim; the file is what a downloader gets — and in both
       # halves it is a claim about this file, because the record was copied out of

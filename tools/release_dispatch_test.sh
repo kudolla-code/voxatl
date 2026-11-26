@@ -81,8 +81,26 @@ payload="$work/payload"
 printf 'the bytes a dispatch pins, and nothing mountable in them\n' > "$payload"
 payload_sha="$(shasum -a 256 "$payload" | cut -d' ' -f1)"
 other_sha="$(printf 'some other bytes\n' | shasum -a 256 | cut -d' ' -f1)"
-sha=0123456789abcdef0123456789abcdef01234567
+# The tree every case is checked out from: one commit on main with the release
+# tag on it, and one on a side branch with a tag of its own that main never
+# carried. Fixed dates keep its sha the same on every run, so a failure names
+# one commit rather than whichever one that minute made.
+repo="$work/repo"
+git init -q "$repo" && git -C "$repo" symbolic-ref HEAD refs/heads/main
+commit_as() { # commit_as <author-date>: the release commit, identically each run
+    GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" \
+        git -C "$repo" -c user.name=test -c user.email=test@example.test \
+        commit -q --allow-empty -m "the release"
+}
+commit_as '2026-01-01T00:00:00Z'
+sha="$(git -C "$repo" rev-parse HEAD)"
 short="${sha:0:12}"
+git -C "$repo" tag v0.9.2
+version=0.9.2
+git -C "$repo" checkout -q -b side
+commit_as '2026-01-02T00:00:00Z'
+git -C "$repo" tag v0.9.3
+git -C "$repo" checkout -q main
 url='https://example.test/VoxAtl.dmg'
 dev_id='Developer ID Application: VoxAtl Ltd (ABCDE12345)'
 
@@ -128,6 +146,9 @@ chmod +x "$work/bin/gh" "$work/bin/curl" "$work/bin/hdiutil"
 case_begin() { # case_begin <label>: a checkout with the steps, the stubs, an image
     tree="$work/$1"
     rm -rf "$tree"
+    # A clone rather than a copy: the resolver asks git for the tag and for
+    # main's history, and a clone of the fixture answers both as a checkout does.
+    git clone -q --no-hardlinks "$repo" "$tree"
     mkdir -p "$tree/steps" "$tree/tools" "$tree/bin" "$tree/vol"
     printf '%s\n' "$resolve" > "$tree/steps/resolve.sh"
     printf '%s\n' "$lookup" > "$tree/steps/lookup.sh"
@@ -150,6 +171,8 @@ STUB
     if [ "${IMAGE_RECORD:-1}" = 1 ]; then
         printf 'commit          %s\n' "${RECORD_COMMIT:-$short}" \
             > "$tree/vol/CHECKS.txt"
+        printf 'version         %s\n' "${RECORD_VERSION:-$version}" \
+            >> "$tree/vol/CHECKS.txt"
         if [ -z "${RECORD_SIG+x}" ]; then
             printf 'signature       %s\n' "$dev_id" >> "$tree/vol/CHECKS.txt"
         elif [ -n "$RECORD_SIG" ]; then
@@ -183,21 +206,24 @@ step() { # step <name>: that step of the job, run here, its GITHUB_ENV read on
 
 # The dispatch's inputs are URL and SHA to the fetch, and the commit it is about
 # is the one resolved. Both are set from the case, never carried over from it.
-resolved() { # resolved <label> <url> <sha>: a checkout, and the commit resolved
+resolved() { # resolved <label> <url> <sha> [tag] [commit input]
     case_begin "$1"
-    # The same two values as the job passes them: inputs.image and inputs.sha256
-    # are GIVEN_IMAGE and GIVEN_SHA to the lookup, URL and SHA to the fetch.
+    # The same values as the job passes them: inputs.image and inputs.sha256 are
+    # GIVEN_IMAGE and GIVEN_SHA to the lookup, URL and SHA to the fetch, and the
+    # tag and commit inputs are GIVEN_TAG and GIVEN to the resolver.
     export GIVEN_IMAGE="$2" GIVEN_SHA="$3" URL="$2" SHA="$3"
+    export GIVEN_TAG="${4-v0.9.2}" GIVEN="${5:-}"
     step resolve || return "$step_rc"
     UNDER_TEST="$(sed -n 's/^sha=//p' "$tree/resolve.put")"
-    export UNDER_TEST
+    TAG="$(sed -n 's/^tag=//p' "$tree/resolve.put")"
+    export UNDER_TEST TAG
 }
 
 # The line a named image takes: the commit resolved, the runs looked up, and then
 # each step run only when the job would run it — the fetch for a named image, the
 # record and the verifier on a dispatch.
 dispatch() {
-    resolved "$1" "$2" "$3" || return "$step_rc"
+    resolved "$1" "$2" "$3" "${4-v0.9.2}" || return "$step_rc"
     step lookup && step fetch && step identity && step verify
 }
 
@@ -230,6 +256,52 @@ if grep -qF "the image's own record names commit $short" "$tree/fetch.log"; then
     ok "and the fetch says which commit the image's record names"
 else
     fail "the fetch does not say what the record names: $(tail -1 "$tree/fetch.log")"
+fi
+if grep -qx 'tag=v0.9.2' "$tree/resolve.put" \
+    && grep -qF "the record's version $version is the one 'v0.9.2' names" \
+        "$tree/identity.log"; then
+    ok "the tag it resolved is the release, and the record's version is that tag's"
+else
+    fail "the tag and the record's version do not agree ($(tr '\n' ' ' < "$tree/identity.log"))"
+fi
+
+# ---- the tag a release is cut from --------------------------------------------
+# A release is a tag: the dispatch names one and the commit is the one it points
+# at. A dispatch with no tag, a tag this checkout does not carry, a commit no tag
+# points at and a tag cut from a branch main never took each stop the run before
+# an image is fetched.
+resolved no-tag "$url" "$payload_sha" ''
+if [ "$step_rc" -eq 1 ] && unfetched \
+    && grep -qF 'a release is dispatched at its tag' "$tree/resolve.log"; then
+    ok "a dispatch with no tag is refused, before anything is looked up"
+else
+    fail "a dispatch with no tag went on (exit $step_rc: $(tail -1 "$tree/resolve.log"))"
+fi
+
+resolved unknown-tag "$url" "$payload_sha" v9.9.9
+if [ "$step_rc" -eq 1 ] && unfetched \
+    && grep -qF "has no tag 'v9.9.9'" "$tree/resolve.log"; then
+    ok "a tag this checkout does not carry is refused by name"
+else
+    fail "an unknown tag is accepted (exit $step_rc: $(tail -1 "$tree/resolve.log"))"
+fi
+
+side="$(git -C "$repo" rev-parse side)"
+resolved other-commit-tag "$url" "$payload_sha" v0.9.2 "$side"
+if [ "$step_rc" -eq 1 ] && unfetched \
+    && grep -qF 'no tag points at' "$tree/resolve.log" \
+    && grep -qF "$sha" "$tree/resolve.log"; then
+    ok "a named commit no tag points at is refused, naming the tag's own commit"
+else
+    fail "a commit no tag points at is accepted (exit $step_rc)"
+fi
+
+resolved off-main "$url" "$payload_sha" v0.9.3
+if [ "$step_rc" -eq 1 ] && unfetched \
+    && grep -qF 'is not on main' "$tree/resolve.log"; then
+    ok "a tag cut from a branch main never carried is refused"
+else
+    fail "a tag off main is accepted (exit $step_rc: $(tail -1 "$tree/resolve.log"))"
 fi
 
 # ---- what the dispatch refuses before anything is fetched ---------------------
@@ -314,6 +386,14 @@ if [ "$step_rc" -ne 0 ] && grep -qF 'opens only on the Mac that built it' \
     ok "an ad-hoc record is refused after the fetch, naming --notarise, never verified"
 else
     fail "an ad-hoc image is handed to the verifier: $(tail -1 "$tree/identity.log")"
+fi
+
+RECORD_VERSION=0.9.1 dispatch wrong-version "$url" "$payload_sha"
+if [ "$step_rc" -ne 0 ] && grep -qF 'is a build of another version' \
+        "$tree/identity.log" && ! verify_called; then
+    ok "a record whose version is not the tag's is refused before the verifier"
+else
+    fail "an image of another version reaches the verifier: $(tail -1 "$tree/identity.log")"
 fi
 
 RECORD_SIG='' dispatch no-signature "$url" "$payload_sha"

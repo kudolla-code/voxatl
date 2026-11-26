@@ -290,6 +290,11 @@ if [ "$(step_env 'the commit under test is not a' GIVEN)" = '${{ inputs.commit }
 else
     fail "the resolver does not read inputs.commit"
 fi
+if [ "$(step_env 'the commit under test is not a' GIVEN_TAG)" = '${{ inputs.tag }}' ]; then
+    ok "and the tag a dispatch names, which is what decides that commit"
+else
+    fail "the resolver does not read inputs.tag"
+fi
 if [ "$(step_env 'the commit under test is not a' FINISHED_AT)" = '${{ github.event.workflow_run.head_sha }}' ]; then
     ok "and the automatic half takes the head_sha of the run that finished"
 else
@@ -301,47 +306,105 @@ else
     fail "the run lookup resolves its own commit instead of the checked-out one"
 fi
 
-# The resolver's own body, run: a dispatch that names a commit must get that one
-# even though the finished run and the dispatch's own sha are both in the
-# environment, and a value gh cannot use has to be refused here rather than
+# The resolver's own body, run in a checkout that has tags: a dispatch names the
+# tag and the commit comes from it, a completion brings the head_sha and the tag
+# is read off it, and either way the commit has to be one a v* tag was cut from
+# and one main carries. A value gh cannot use is refused here rather than
 # becoming "no successful run for it" one step later.
 resolve_tree="$work/resolve"
 mkdir -p "$resolve_tree"
 printf '%s\n' "$resolve" > "$resolve_tree/step.sh"
-run_resolve() { # run_resolve <GIVEN> <FINISHED_AT> <GITHUB_SHA> -> rc and its output
+git -C "$resolve_tree" init -q
+git -C "$resolve_tree" symbolic-ref HEAD refs/heads/main
+commit_in() { # commit_in <date>: an empty commit in the resolver's tree
+    GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" \
+        git -C "$resolve_tree" -c user.name=test -c user.email=test@example.test \
+        commit -q --allow-empty -m "commit"
+}
+commit_in '2026-01-01T00:00:00Z'
+tagged_sha="$(git -C "$resolve_tree" rev-parse HEAD)"
+git -C "$resolve_tree" tag v0.9.2
+commit_in '2026-01-02T00:00:00Z'
+untagged_sha="$(git -C "$resolve_tree" rev-parse HEAD)"
+git -C "$resolve_tree" checkout -q -b side "$tagged_sha"
+commit_in '2026-01-03T00:00:00Z'
+side_sha="$(git -C "$resolve_tree" rev-parse HEAD)"
+git -C "$resolve_tree" tag v0.9.3
+git -C "$resolve_tree" checkout -q main
+git -C "$resolve_tree" update-ref refs/remotes/origin/main "$untagged_sha"
+
+run_resolve() { # run_resolve <tag> <GIVEN> <FINISHED_AT> <GITHUB_SHA> [event]
     rc=0
     : > "$resolve_tree/out"
-    ( cd "$resolve_tree" && GIVEN="$1" FINISHED_AT="$2" GITHUB_SHA="$3" \
+    ( cd "$resolve_tree" && GIVEN_TAG="$1" GIVEN="$2" FINISHED_AT="$3" \
+        GITHUB_SHA="$4" GITHUB_EVENT_NAME="${5:-workflow_dispatch}" \
         GITHUB_OUTPUT="$resolve_tree/out" bash "$resolve_tree/step.sh" ) \
         > "$resolve_tree/log" 2>&1 || rc=$?
 }
 if [ -n "$resolve" ]; then
-    run_resolve "$sha" ffffffffffffffffffffffffffffffffffffffff "$sha"
-    if [ "$rc" -eq 0 ] && grep -qx "sha=$sha" "$resolve_tree/out"; then
-        ok "a named commit wins over the finished run and the dispatch's own sha"
+    run_resolve v0.9.2 "" "" "$untagged_sha"
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$tagged_sha" "$resolve_tree/out" \
+            && grep -qx 'tag=v0.9.2' "$resolve_tree/out"; then
+        ok "a dispatch's tag is what its commit is resolved from"
     else
-        fail "a named commit is not the one resolved (exit $rc)"
+        fail "a named tag does not resolve to its commit (exit $rc)"
     fi
-    run_resolve "" 91a0bb3c55de0123456789abcdef0123456789ab "$sha"
-    if [ "$rc" -eq 0 ] \
-            && grep -qx 'sha=91a0bb3c55de0123456789abcdef0123456789ab' "$resolve_tree/out"; then
-        ok "and the finished run's head_sha is resolved when nothing is named"
+    run_resolve v0.9.2 "$tagged_sha" ffffffffffffffffffffffffffffffffffffffff "$untagged_sha"
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$tagged_sha" "$resolve_tree/out"; then
+        ok "and a commit agreeing with the tag is accepted, over the other two"
     else
-        fail "the automatic half resolves no commit (exit $rc)"
+        fail "a commit agreeing with its tag is not the one resolved (exit $rc)"
     fi
-    run_resolve 0123456789ABCDEF0123456789ABCDEF01234567 "" "$sha"
-    if [ "$rc" -eq 0 ] && grep -qx "sha=$sha" "$resolve_tree/out"; then
-        ok "and an upper-case sha is lowered, which is what gh takes"
+    run_resolve "" "" "$tagged_sha" "$untagged_sha" workflow_run
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$tagged_sha" "$resolve_tree/out" \
+            && grep -qx 'tag=v0.9.2' "$resolve_tree/out"; then
+        ok "a completion's commit is resolved with the tag read off it"
     else
-        fail "an upper-case sha is not lowered (exit $rc)"
+        fail "the automatic half resolves no tag (exit $rc)"
     fi
-    run_resolve "not-a-sha" "" "$sha"
+    run_resolve "" "" "$untagged_sha" "$untagged_sha" workflow_run
+    if [ "$rc" -eq 1 ] && grep -qF 'no tag points at' "$resolve_tree/log"; then
+        ok "and a commit no tag points at is refused"
+    else
+        fail "an untagged commit is resolved (exit $rc)"
+    fi
+    run_resolve v0.9.2 0123456789ABCDEF0123456789ABCDEF01234567 "" "$untagged_sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'no tag points at' "$resolve_tree/log"; then
+        ok "a named commit the tag does not point at is refused, in any case"
+    else
+        fail "a commit of another tag is accepted (exit $rc)"
+    fi
+    run_resolve v0.9.2 "" "" "$untagged_sha"
+    if [ "$rc" -eq 0 ] && grep -qx "sha=$tagged_sha" "$resolve_tree/out"; then
+        ok "the tag decides, not the dispatch's own sha"
+    else
+        fail "the dispatch's sha wins over its tag (exit $rc)"
+    fi
+    run_resolve "" "" "" "$untagged_sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'dispatched at its tag' "$resolve_tree/log"; then
+        ok "a dispatch with no tag is refused, because a release is a tag"
+    else
+        fail "a dispatch with no tag is resolved (exit $rc)"
+    fi
+    run_resolve v9.9.9 "" "" "$untagged_sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'has no tag' "$resolve_tree/log"; then
+        ok "and one this checkout does not carry is refused by name"
+    else
+        fail "an unknown tag is resolved (exit $rc)"
+    fi
+    run_resolve v0.9.3 "" "" "$untagged_sha"
+    if [ "$rc" -eq 1 ] && grep -qF 'is not on main' "$resolve_tree/log"; then
+        ok "a tag cut from a branch main never carried is refused"
+    else
+        fail "a tag off main is resolved (exit $rc)"
+    fi
+    run_resolve v0.9.2 not-a-sha "" ""
     if [ "$rc" -eq 1 ] && grep -qF 'is not a hex sha' "$resolve_tree/log"; then
         ok "a commit that is not a sha is refused, naming it"
     else
         fail "a commit that is not a sha is accepted (exit $rc)"
     fi
-    run_resolve 0123456 "" "$sha"
+    run_resolve v0.9.2 0123456 "" ""
     if [ "$rc" -eq 1 ] && grep -qF 'full 40-character sha' "$resolve_tree/log"; then
         ok "and a short one is refused for being short, not as a missing run"
     else
@@ -895,14 +958,17 @@ ship_tree="$work/ship"
 mkdir -p "$ship_tree/image/dist/stage"
 record_file="$ship_tree/image/dist/stage/CHECKS.txt"
 printf '%s\n' "$ship" > "$ship_tree/step.sh"
-run_ship() { # run_ship <the signature line the record carries, or empty>
+run_ship() { # run_ship <signature line, or empty> [version] [tag]
     if [ -n "$1" ]; then
-        printf 'commit          %s\nsignature       %s\n' "$commit" "$1" > "$record_file"
+        printf 'commit          %s\nversion         %s\nsignature       %s\n' \
+            "$commit" "${2:-0.9.2}" "$1" > "$record_file"
     else
-        printf 'commit          %s\n' "$commit" > "$record_file"
+        printf 'commit          %s\nversion         %s\n' \
+            "$commit" "${2:-0.9.2}" > "$record_file"
     fi
     rc=0
-    ( cd "$ship_tree" && bash "$ship_tree/step.sh" ) > "$ship_tree/out" 2>&1 || rc=$?
+    ( cd "$ship_tree" && TAG="${3:-v0.9.2}" bash "$ship_tree/step.sh" ) \
+        > "$ship_tree/out" 2>&1 || rc=$?
 }
 
 run_ship "Developer ID Application: VoxAtl Ltd (ABCDE12345)"
@@ -932,6 +998,15 @@ if [ "$rc" -ne 0 ] && grep -qF 'not an identity this check knows' "$ship_tree/ou
     ok "an identity the check does not know is refused by name"
 else
     fail "an unknown signature line is refused (exit $rc: $(tail -1 "$ship_tree/out"))"
+fi
+
+# The record's version is the tag's, without the v: a release is a tag, and an
+# image built from another version is another release however signed it is.
+run_ship "Developer ID Application: VoxAtl Ltd (ABCDE12345)" 0.9.2 v0.9.3
+if [ "$rc" -ne 0 ] && grep -qF 'is a build of another version' "$ship_tree/out"; then
+    ok "a record whose version is not the tag's is refused, naming both"
+else
+    fail "a record of another version passes (exit $rc: $(tail -1 "$ship_tree/out"))"
 fi
 
 # ---- the bundle's record, on a dispatch -------------------------------------

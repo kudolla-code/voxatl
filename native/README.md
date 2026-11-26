@@ -939,13 +939,22 @@ image, the `dist/VoxAtl.dmg.sha256` the build wrote beside it, its `CHECKS.txt`
 and its packaging log. Whatever takes the image out of that artifact — a
 `workflow_run` pairing or a dispatch with no image named — puts it to that digest
 before anything mounts it, so a download that stopped short fails by name instead
-of reaching the release verifier as bytes nobody published. The release check is
-then a dispatch naming a `commit`, an https URL for the image, and the digest from
-`dist/VoxAtl.dmg.sha256` — or, with no image named, one that takes the newest
-headless proof run for that commit whose title says `notarised`. The proof names
-each run after the build it made (`run-name` reads `vars.NOTARISE_RELEASE`), so an
-ad-hoc rebuild of the same commit, which is newer by definition, cannot shadow
-the image a release would ship; a commit with no such run is a refusal naming
+of reaching the release verifier as bytes nobody published.
+
+A release is its tag, and the first step decides which commit that is. A
+dispatch names the `tag` and the commit comes from it — refused when the checkout
+has no such tag, when a `commit` is named that the tag does not point at, and
+when the tag was cut from a commit main does not carry. The automatic half hands
+over the run's `head_sha` and reads the tag off it, refusing a commit no `v*` tag
+points at. Either way the checkout is pinned to the resolved commit, the run
+lookup asks GitHub about it, and the image's record has to state that tag's
+version — a `version` line that names another release is refused by the step
+that reads the record. The dispatch then names an https URL for the image and
+the digest from `dist/VoxAtl.dmg.sha256` — or, with no image named, takes the
+newest headless proof run for that commit whose title says `notarised`. The
+proof names each run after the build it made (`run-name` reads
+`vars.NOTARISE_RELEASE`), so an ad-hoc rebuild of the same commit, which is
+newer by definition, cannot shadow the image a release would ship; a commit with no such run is a refusal naming
 `NOTARISE_RELEASE`, not a pair with whatever proof run happens to be newest. Only
 the dispatch filters that way: a tag's automatic pairing is a source check and
 still takes the newest successful run of each producer. That proof puts the image to
