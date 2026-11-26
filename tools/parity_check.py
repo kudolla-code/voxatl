@@ -19,6 +19,12 @@ server serving its panel, so an installed app that fell behind fails here instea
 in someone's Dock. `--installed PATH` points the check at another copy, and
 `--no-installed` leaves it out.
 
+Each pair of servers writes its output to a voxatl-parity-*.log in the temp
+directory, and a check that agrees removes them again: their only reader is a
+disagreement, whose message names them, so a build that says yes leaves nothing
+behind in a directory nothing sweeps. A run that disagrees keeps them — the
+packaging run's trap copies the new logs out of there when it fails.
+
 Exit 0 when they agree, 1 when they do not (naming the difference), 2 when the
 check could not run at all — the same shape as the other checks, so packaging can
 tell "disagrees" from "could not be asked".
@@ -42,6 +48,9 @@ STATUS_PATH = "/__plugin-status.json"
 EVENTS_PATH = "/__plugin-events"
 HEADERS = ("content-type", "cache-control")
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Every log a pair of servers was started with, so a run that agreed can remove
+# them at the end; a disagreement keeps them, because it names them.
+SERVER_LOGS = []
 
 
 def free_port():
@@ -172,6 +181,7 @@ def start_pair(app, directory, home, launcher=False):
     for command, name, group in commands:
         log = str(pathlib.Path(tempfile.gettempdir()) / ("voxatl-parity-%s-%d.log" % (name, os.getpid())))
         logs.append(log)
+        SERVER_LOGS.append(log)
         processes.append(start(command, env, log, group=group))
     return (port_dev, port_app), processes, logs, run_directory
 
@@ -365,6 +375,17 @@ def main(argv):
             shutil.rmtree(installed_home, ignore_errors=True)
     elif not args.no_installed:
         print("parity  no app at %s: only the built copy was compared" % args.installed)
+
+    # What the servers wrote is diagnosis for a disagreement, and this check found
+    # none: three files per build used to stay in TMPDIR for ever, named by
+    # nothing. A run that did disagree keeps them for the message below, which
+    # names them, and for the packaging run's trap, which copies them out.
+    if not problems:
+        for log in SERVER_LOGS:
+            try:
+                os.unlink(log)
+            except OSError:
+                pass
 
     for problem in problems:
         print("error: " + problem)
