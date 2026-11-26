@@ -24,6 +24,12 @@
 # refused by name, and the step is held to a dispatch alone, because the automatic
 # half pairs a tag's two builds as a source check rather than a release.
 #
+# It also holds the procedure native/README.md states to the files that procedure
+# is for: the keys the write-up says the image's record must carry, the one it says
+# the record does not carry, and the inputs a dispatch takes — each read out of
+# tools/build-dmg.sh, tools/tree_hash.sh and release-check.yml, so a write-up
+# naming a key nothing writes, or an input the job grew unnamed, fails here.
+#
 # It needs ruby for the YAML and nothing else: no run, no artifact, no network.
 # The lookup step runs against a stub gh, so no token is read and nothing leaves
 # the machine.
@@ -1057,6 +1063,82 @@ if [ "$rc" -ne 0 ] && grep -qF 'carries no dist/VoxAtl.dmg.sha256' "$dig/out"; t
     ok "and an artifact that stopped carrying the digest is refused by name"
 else
     fail "an artifact with no digest file passes the step (exit $rc: $(tail -1 "$dig/out"))"
+fi
+
+# ---- the procedure the write-up states --------------------------------------
+# native/README.md's release section is the procedure a person follows, and it
+# states what the image's record must carry, that it carries no build id, and the
+# inputs a dispatch takes. Each statement is held here to the file that would have
+# to change for it to stop being true: a key nothing writes, or an input the job
+# grew that the procedure does not name, is a procedure followed off a cliff.
+readme="$root/native/README.md"
+writer="$root/tools/build-dmg.sh"
+dispatch="$root/.github/workflows/release-check.yml"
+
+said() { grep -qF -- "$1" "$readme"; }   # the write-up still says it
+# key_printed <key> <file> [function]: the record writer in that file prints the
+# key. The block is cut out first, because build-dmg.sh writes a second record
+# elsewhere and a key surviving there must not stand in for the image's.
+key_printed() {
+    sed -n "/^${3:-write_record}() {/,/^}/p" "$2" | grep -qE "printf '$1 +%s"
+}
+
+# The three keys it says the record must carry. `commit` is source_state's line,
+# printed whole, so it is held in the file that writes it rather than in the
+# writer that passes it through.
+if said 'has to carry a' && said 'Developer ID `signature`, a bare `commit`' \
+    && said '`--notarise` in' \
+    && key_printed signature "$writer" \
+    && key_printed arguments "$writer" \
+    && grep -qF '${record_state:-commit' "$writer" \
+    && key_printed commit "$root/tools/tree_hash.sh" source_state; then
+    ok "the record carries signature, commit and arguments, as the write-up says"
+else
+    fail "the write-up's record keys are not the ones tools/build-dmg.sh prints"
+fi
+
+# `--notarise` lands in those arguments because the record keeps the command line
+# the run was given, and the flag is parsed before anything reads the record.
+if grep -qF 'run_arguments="${*:-none}"' "$writer" \
+    && grep -qE '^[[:space:]]+--notarise\)' "$writer"; then
+    ok "and a --notarise run says so, because the arguments are its command line"
+else
+    fail "the record no longer keeps the command line a --notarise build needs"
+fi
+
+# The one key the write-up says the record does not carry, held both ways: the
+# sentence still there, and no line of the writer putting such a key in a record.
+if said 'a record carries no build id' && ! grep -qiE 'build[ _]id' "$writer"; then
+    ok "and the key it says is absent, a build id, is still absent"
+else
+    fail "the write-up says no build id, and tools/build-dmg.sh now prints one"
+fi
+
+# The dispatch's inputs, read from the workflow rather than restated here. Both
+# directions matter: an input the procedure names and the job dropped is a step
+# someone cannot take, and an input the job takes that nobody documents is one
+# nobody uses.
+inputs="$(ruby -ryaml -e '
+    doc = YAML.load_file(ARGV[0])
+    on = doc["on"] || doc[true] || {}
+    ((on["workflow_dispatch"] || {})["inputs"] || {}).each_key { |k| puts k }
+' "$dispatch" 2>/dev/null | sort)"
+for input in commit image sha256; do
+    if said "\`$input\`" && printf '%s\n' "$inputs" | grep -qx -- "$input"; then
+        ok "the dispatch takes $input, as the write-up says it does"
+    else
+        taken="$(printf '%s' "$inputs" | tr '\n' ' ')"
+        fail "the write-up names $input and the dispatch lacks it ($taken)"
+    fi
+done
+unnamed=""
+for input in $inputs; do
+    said "\`$input\`" || unnamed="$unnamed $input"
+done
+if [ -z "$unnamed" ]; then
+    ok "and every input the job takes is one the procedure names"
+else
+    fail "the dispatch takes inputs the write-up does not name:$unnamed"
 fi
 
 summary

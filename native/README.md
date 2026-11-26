@@ -2002,8 +2002,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   held to a dispatch alone too. The image itself is put to
   `tools/verify-image.sh --release` on a dispatch, and the suite runs that step
   against a stub verifier: the flag, the path, a pass and a refusal that fails
-  the job. Ruby for the YAML, a stub `gh` for the lookup, no run and no
-  artifact;
+  the job. It also holds the procedure in the release section to the files it
+  is a procedure for: the record keys the image must carry and the one it must
+  not, and the dispatch inputs the write-up names, read out of
+  `tools/build-dmg.sh`, `tools/tree_hash.sh` and
+  `.github/workflows/release-check.yml`, so the write-up cannot name a key
+  nothing writes or miss an input the job grew. Ruby for the YAML, a stub `gh`
+  for the lookup, no run and no artifact;
   `.github/workflows/gate-wiring.yml` runs it.
 - `tools/same_source_test.sh`: that check's refusals, on records written the way
   the two builders write them — one commit and two clean records pass, two
