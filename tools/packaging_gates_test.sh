@@ -1041,21 +1041,29 @@ cases=$((cases + 1))
 printf '\n== %s\n' "$name"
 # The step file's own two launches are tools/legacy_block_test.sh's: they need no
 # bundles, so they are driven in the wiring job, where a bare checkout has them.
-# What remains here is the run's side of the same question.
-if grep -Eq '^ *("\$host_test"|arch -x86_64 "\$host_test")[^|]* > ' tools/build-dmg.sh; then
+# What remains here is the run's side of the same question — and since the three
+# host_test steps moved into tools/host-step.sh, the run is the file plus that
+# module, which is where their launches are now.
+host_files="tools/build-dmg.sh tools/host-step.sh"
+loose=0
+for file in $host_files; do
+    grep -Eq '^ *(\"\$host_test\"|arch -x86_64 \"\$host_test\")[^|]* > ' "$file" && loose=1
+done
+if [ "$loose" -eq 1 ]; then
     printf 'FAIL  %s: a host_test launch still redirects on its own line, so nothing bounds it\n' "$name"
     problems=$((problems + 1))
 else
     printf '  ok    no host_test launch stands alone with its own redirection\n'
 fi
-# Three launches in the run: the AP's bundle, the installed copy and the run's own
-# pair. The Intel copy in the step file is counted by tools/legacy_block_test.sh.
-host_launches=$(grep -Fc 'run_within_ceiling "$host_ceiling"' tools/build-dmg.sh)
+# Three launches in the run: the range dump, the host test and the state round
+# trip. The Intel copy in the step file is counted by tools/legacy_block_test.sh.
+host_launches="$( { grep -Fh 'run_within_ceiling "$host_ceiling"' $host_files || true; } | wc -l)"
 if grep -Fq 'host_ceiling="${VOXATL_HOST_CEILING:-600}"' tools/build-dmg.sh \
     && [ "$host_launches" -ge 3 ]; then
     printf '  ok    every host_test launch goes through the poll, under its own ceiling\n'
 else
-    printf 'FAIL  %s: host_test launches are not all under run_within_ceiling\n' "$name"
+    printf 'FAIL  %s: host_test launches are not all under run_within_ceiling (%s)\n' \
+        "$name" "$host_launches"
     problems=$((problems + 1))
 fi
 
@@ -1083,258 +1091,260 @@ else
     problems=$((problems + 1))
 fi
 
-# 36. the range dump's ceiling, executed. Until now the only pin on it was the
-#     shape of the call, and a stub that hangs answers what the grep cannot: the
-#     sentence a stalled run prints, and that the run stops rather than waiting.
-#     The step is extracted from build-dmg.sh and run with its own functions
-#     shimmed, as the plist step is, so it is the run's code that is driven.
-name=build-dmg-ranges-ceiling
-cases=$((cases + 1))
-printf '\n== %s\n' "$name"
-ranges_tree="$work/ranges"
-mkdir -p "$ranges_tree/bin"
-# Bounded at the statement after it, not at the sentence it asserts: a run that
-# dropped the sentence would otherwise leave the extraction running to the end of
-# build-dmg.sh, and the case would execute a build instead of failing.
-awk '/^    run_within_ceiling "\$host_ceiling" "\$ranges_dump"/ {on=1}
-     on && /^    \[ "\$RUN_STATUS" -eq 0 \]/ {exit}
-     on {print}' tools/build-dmg.sh > "$ranges_tree/step.sh"
-# Only that something came out: what it says is the assertions below, and a guard
-# on the sentence would call a changed message an extraction failure.
-if [ -s "$ranges_tree/step.sh" ]; then
-    printf '  ok    the range dump step comes out of build-dmg.sh\n'
-else
-    printf 'FAIL  %s: the range dump step could not be extracted from build-dmg.sh\n' "$name"
-    problems=$((problems + 1))
-fi
-cat > "$ranges_tree/bin/host_test" <<'STUB'
+# 36. the three host_test steps, driven as the run sources them. Each used to be
+#     cut out of build-dmg.sh between two markers, so a reworded comment was a
+#     change to this suite and the question of what had been launched was left to
+#     a grep. tools/host-step.sh holds the three functions now and the run keeps
+#     one call site each, pinned below. A hanging stub answers what a grep cannot
+#     — the sentence, the stop, the dead process — and an answering stub answers
+#     what a grep should not have had to: the argv, the log the stub wrote and the
+#     line the run prints back from it.
+step_tree="$work/host-steps"
+mkdir -p "$step_tree/bin"
+cat > "$step_tree/bin/host_test.hang" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$$" > "$HOST_PID"
 exec sleep 20
 STUB
-chmod +x "$ranges_tree/bin/host_test"
-cat > "$ranges_tree/run.sh" <<'RUN'
-set -u
-root="$1"; tree="$2"
-. "$root/tools/auval-ceiling.sh"
-host_ceiling="${VOXATL_HOST_CEILING:-600}"
-host_test="$tree/bin/host_test"
-ranges_dump="$tree/ranges.tsv"
-host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
-step() { printf '== %s\n' "$*"; }
-say()  { printf '%s\n' "$*"; }
-note() { printf 'NOTE %s\n' "$*"; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
-. "$tree/step.sh"
-RUN
-ranges_status=0
-ranges_start=$SECONDS
-( cd "$ranges_tree" && HOST_PID="$ranges_tree/pid" VOXATL_HOST_CEILING=1 \
-    PATH="$ranges_tree/bin:$PATH" bash "$ranges_tree/run.sh" "$root" "$ranges_tree" ) \
-    > "$ranges_tree/out" 2>&1 || ranges_status=$?
-ranges_wait=$((SECONDS - ranges_start))
-if [ "$ranges_status" -eq 1 ]; then
-    printf '  ok    a range dump still running at the ceiling stops the run\n'
-else
-    printf 'FAIL  %s: the run answered %d instead of stopping\n' "$name" "$ranges_status"
-    problems=$((problems + 1))
-fi
-if grep -Fq "error: host_test was still running after 1s, so the range dump was stopped: $ranges_tree/bin/host_test --ranges (full log: $ranges_tree/ranges.tsv)" "$ranges_tree/out"; then
-    printf '  ok    and says what it was waiting on, how long, and which log\n'
-else
-    printf 'FAIL  %s: the ceiling sentence is not the one the run prints (%s)\n' "$name" "$(tr '\n' '|' < "$ranges_tree/out")"
-    problems=$((problems + 1))
-fi
-ranges_pid="$(cat "$ranges_tree/pid" 2>/dev/null || true)"
-if [ -n "$ranges_pid" ] && kill -0 "$ranges_pid" 2>/dev/null; then
-    printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' "$name" "$ranges_pid"
-    problems=$((problems + 1))
-else
-    printf '  ok    and the host_test it started is gone\n'
-fi
-if [ "$ranges_wait" -le 6 ]; then
-    printf '  ok    it stopped the dump instead of waiting it out (%ss for a 20s stub)\n' "$ranges_wait"
-else
-    printf 'FAIL  %s: the ceiling did not stop the dump (%ss for a 20s stub)\n' "$name" "$ranges_wait"
-    problems=$((problems + 1))
-fi
-
-# 36b/c. the run's other two host_test waits, executed the way the range dump's
-#     is. All three sit inside a build nothing here can run, and each is a place a
-#     wedged host spends the job's timeout; the shape pin above notices a launch
-#     that stops going through the poll, not one that stops passing its log or its
-#     --state. The block is extracted from build-dmg.sh between the launch and the
-#     line after its refusal, so the sentence a stopped run prints is the run's —
-#     and the whole of it: a refusal that named the log but had lost the command
-#     would send a reader off to run something else, which a prefix check cannot
-#     see.
-wait_case() { # wait_case <case name> <start> <stop> <sentence> <log> [args]
-    local label="$1" start="$2" stop="$3" sentence="$4" log="$5" args="${6:-}"
-    local tree="$work/$label" status=0 elapsed=0 pid="$work/$label/host.pid"
-    local want="error: ${sentence}${work}/${label}/bin/host_test ${args}${args:+ }(log: $log)"
-    cases=$((cases + 1))
-    printf '\n== %s\n' "$label"
-    mkdir -p "$tree/bin"
-    awk -v s="$start" -v e="$stop" \
-        '$0 ~ s {on=1} on && $0 ~ e {exit} on {print}' tools/build-dmg.sh > "$tree/step.sh"
-    if [ -s "$tree/step.sh" ]; then
-        printf '  ok    the step comes out of build-dmg.sh\n'
-    else
-        printf 'FAIL  %s: the step could not be extracted from build-dmg.sh\n' "$label"
-        problems=$((problems + 1))
-        return
-    fi
-    cat > "$tree/bin/host_test" <<'STUB'
-#!/bin/sh
-printf '%s\n' "$$" > "$HOST_PID"
-exec sleep 20
-STUB
-    chmod +x "$tree/bin/host_test"
-    cat > "$tree/run.sh" <<'RUN'
-set -u
-root="$1"; tree="$2"
-. "$root/tools/auval-ceiling.sh"
-host_ceiling="${VOXATL_HOST_CEILING:-600}"
-host_test="$tree/bin/host_test"
-host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
-say()  { printf '%s\n' "$*"; }
-note() { printf 'NOTE %s\n' "$*"; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
-. "$tree/step.sh"
-RUN
-    local started=$SECONDS
-    ( cd "$tree" && HOST_PID="$pid" VOXATL_HOST_CEILING=1 PATH="$tree/bin:$PATH" \
-        bash "$tree/run.sh" "$root" "$tree" ) > "$tree/out" 2>&1 || status=$?
-    elapsed=$((SECONDS - started))
-    if [ "$status" -eq 1 ]; then
-        printf '  ok    a host_test still running at the ceiling stops the run\n'
-    else
-        printf 'FAIL  %s: the run answered %d instead of stopping\n' "$label" "$status"
-        problems=$((problems + 1))
-    fi
-    if grep -qF "$want" "$tree/out"; then
-        printf '  ok    and says what it waited on, how long, which command and its log\n'
-    else
-        printf 'FAIL  %s: the refusal is not "%s" (%s)\n' \
-            "$label" "$want" "$(tr '\n' '|' < "$tree/out")"
-        problems=$((problems + 1))
-    fi
-    if [ -n "$(cat "$pid" 2>/dev/null)" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then
-        printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' \
-            "$label" "$(cat "$pid")"
-        problems=$((problems + 1))
-    else
-        printf '  ok    and the host_test it started is gone\n'
-    fi
-    if [ "$elapsed" -le 6 ]; then
-        printf '  ok    it stopped the wait instead of waiting it out (%ss for a 20s stub)\n' \
-            "$elapsed"
-    else
-        printf 'FAIL  %s: the ceiling did not stop the wait (%ss for a 20s stub)\n' \
-            "$label" "$elapsed"
-        problems=$((problems + 1))
-    fi
-}
-wait_case build-dmg-host-test-ceiling \
-    '^ *run_within_ceiling .*voxatl-host_test\.log' \
-    '^ *require_headless_start /tmp/voxatl-host_test.log "the host test"' \
-    'the host test was still running after 1s, so it was stopped: ' \
-    /tmp/voxatl-host_test.log
-wait_case build-dmg-host-state-ceiling \
-    '^ *run_within_ceiling .*voxatl-host_state\.log' \
-    '^ *require_headless_start /tmp/voxatl-host_state.log "the state round trip"' \
-    'the state round trip was still running after 1s, so it was stopped: ' \
-    /tmp/voxatl-host_state.log --state
-
-# 36d/e. what the two waits launch, read off a run rather than a grep. The shape
-#     pin in 32 catches a launch that stops going through the poll, and the two
-#     cases above catch a stop that goes unreported — neither says what the poll
-#     was asked to run, so a dropped --state, the bundles swapped for one path, or
-#     the log moved somewhere else would pass both and first show in a release run
-#     as a host test that certifies nothing. Here the stub records its argv and
-#     prints one line, and the block is extracted through the line that reads the
-#     log back, so the command, the file it wrote and the line the run reports are
-#     all the run's own. The log paths are the run's /tmp ones on purpose: a moved
-#     path is exactly what has to fail.
-launch_case() { # launch_case <case name> <launch line> <args> <log> <label printed>
-    local label="$1" start="$2" args="$3" log="$4" shown="$5"
-    local tree="$work/$label" status=0 got=""
-    cases=$((cases + 1))
-    printf '\n== %s\n' "$label"
-    mkdir -p "$tree/bin"
-    # Bounded at the `else` or `fi` that closes the branch: everything the launch
-    # prints, including the say that reads its log back, and nothing from the
-    # branch a missing host_test would take (which `rm -f`s the very log the
-    # assertions read).
-    awk -v s="$start" '$0 ~ s {on=1}
-        on && /^    (else|fi)$/ {exit}
-        on {print}' tools/build-dmg.sh > "$tree/step.sh"
-    if [ -s "$tree/step.sh" ]; then
-        printf '  ok    the step comes out of build-dmg.sh, through the line that reads its log back\n'
-    else
-        printf 'FAIL  %s: the step could not be extracted from build-dmg.sh\n' "$label"
-        problems=$((problems + 1))
-        return
-    fi
-    cat > "$tree/bin/host_test" <<'STUB'
+cat > "$step_tree/bin/host_test" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" > "$HOST_ARGV"
 printf 'host_test: %s\n' "$*"
 STUB
-    chmod +x "$tree/bin/host_test"
-    cat > "$tree/run.sh" <<'RUN'
+chmod +x "$step_tree/bin/host_test" "$step_tree/bin/host_test.hang"
+cat > "$step_tree/run.sh" <<'RUN'
 set -u
-root="$1"; tree="$2"
+root="$1"; tree="$2"; fn="$3"
 . "$root/tools/auval-ceiling.sh"
+. "$root/tools/host-step.sh"
 host_ceiling="${VOXATL_HOST_CEILING:-600}"
 host_test="$tree/bin/host_test"
 host_bundles=("$tree/VoxAtl.component" "$tree/VoxAtl.vst3")
+ranges_dump="$tree/ranges.tsv"
+mkdir -p dist/plugins
+step() { printf '== %s\n' "$*"; }
 say()  { printf '%s\n' "$*"; }
 note() { printf 'NOTE %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+au_skip() { printf 'SKIP %s: %s\n' "$*"; }
+skip_note() { printf 'SKIPNOTE %s: %s\n' "$*"; }
 require_headless_start() { :; }
-. "$tree/step.sh"
+au_not_opened() { printf 'no AU here'; }
+"$fn"
 RUN
-    rm -f "$log"
-    ( cd "$tree" && HOST_ARGV="$tree/argv" VOXATL_HOST_CEILING=10 \
-        PATH="$tree/bin:$PATH" bash "$tree/run.sh" "$root" "$tree" ) \
-        > "$tree/out" 2>&1 || status=$?
-    if [ "$status" -eq 0 ]; then
-        printf '  ok    a host_test that answers passes the step\n'
-    else
-        printf 'FAIL  %s: the step failed a stub that answers (exit %d: %s)\n' \
-            "$label" "$status" "$(tr '\n' '|' < "$tree/out")"
-        problems=$((problems + 1))
-    fi
-    got="$(cat "$tree/argv" 2>/dev/null || true)"
-    if [ "$got" = "$args" ]; then
-        printf '  ok    and it was launched as: %s\n' "$args"
-    else
-        printf 'FAIL  %s: the wait ran "%s", not "%s"\n' "$label" "$got" "$args"
-        problems=$((problems + 1))
-    fi
-    if [ -f "$log" ] && grep -qxF "host_test: $args" "$log"; then
-        printf '  ok    and its output is in %s, the log the run reports\n' "$log"
-    else
-        printf 'FAIL  %s: the stub wrote nothing into %s\n' "$label" "$log"
-        problems=$((problems + 1))
-    fi
-    if grep -qF "$shown: host_test: $args" "$tree/out"; then
-        printf '  ok    and the run prints that log back under "%s: "\n' "$shown"
-    else
-        printf 'FAIL  %s: the run did not print the log back (out: %s)\n' \
-            "$label" "$(tr '\n' '|' < "$tree/out")"
-        problems=$((problems + 1))
-    fi
+
+# srun <label> <binary> <function> <ceiling>: the step's own code, run. Leaves its
+# status in $src, its output in $tree/out and how long it took in $took.
+srun() {
+    tree="$work/$1"
+    # The stub lands where the step looks for it, which is the run's shape: the
+    # binary's path is part of the sentence the step dies with.
+    mkdir -p "$tree/bin"
+    cp "$step_tree/bin/$2" "$tree/bin/host_test"
+    src=0
+    local started=$SECONDS
+    ( cd "$tree" && HOST_PID="$tree/host.pid" HOST_ARGV="$tree/argv" \
+        VOXATL_HOST_CEILING="$4" PATH="$step_tree/bin:$PATH" \
+        bash "$step_tree/run.sh" "$root" "$tree" "$3" ) \
+        > "$tree/out" 2>&1 || src=$?
+    took=$((SECONDS - started))
 }
-launch_case build-dmg-host-test-launch \
-    '^ *run_within_ceiling .*voxatl-host_test\.log' \
-    "$work/build-dmg-host-test-launch/VoxAtl.component $work/build-dmg-host-test-launch/VoxAtl.vst3" \
-    /tmp/voxatl-host_test.log "host test"
-launch_case build-dmg-host-state-launch \
-    '^ *run_within_ceiling .*voxatl-host_state\.log' \
-    "--state $work/build-dmg-host-state-launch/VoxAtl.component $work/build-dmg-host-state-launch/VoxAtl.vst3" \
-    /tmp/voxatl-host_state.log "state round trip"
+
+dead() { # dead <pid file>: 0 when nothing from that pid is still running
+    local pid; pid="$(cat "$1" 2>/dev/null || true)"
+    [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null
+}
+
+# The three ceilings: a stub that hangs ends the run, the refusal names the
+# command, the ceiling and the log, nothing it started outlives it, and it took
+# ceiling-seconds rather than the stub's twenty.
+name=host-steps-ranges-ceiling
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+srun "$name" host_test.hang ranges_step 1
+if [ "$src" -eq 1 ]; then
+    printf '  ok    a range dump still running at the ceiling stops the run\n'
+else
+    printf 'FAIL  %s: the run answered %d instead of stopping (%s)\n' \
+        "$name" "$src" "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+want="error: host_test was still running after 1s, so the range dump was stopped: $work/$name/bin/host_test --ranges (full log: $work/$name/ranges.tsv)"
+if grep -qF "$want" "$tree/out"; then
+    printf '  ok    and names what it waited on, how long, which command and its log\n'
+else
+    printf 'FAIL  %s: the refusal is not "%s" (%s)\n' "$name" "$want" \
+        "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+if dead "$tree/host.pid"; then
+    printf '  ok    and the host_test it started is gone\n'
+else
+    printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' \
+        "$name" "$(cat "$tree/host.pid" 2>/dev/null)"
+    problems=$((problems + 1))
+fi
+if [ "$took" -le 6 ]; then
+    printf '  ok    and stopped it instead of waiting it out (%ss for a 20s stub)\n' "$took"
+else
+    printf 'FAIL  %s: the ceiling did not stop it (%ss for a 20s stub)\n' "$name" "$took"
+    problems=$((problems + 1))
+fi
+
+name=host-steps-host-test-ceiling
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+srun "$name" host_test.hang host_test_step 1
+if [ "$src" -eq 1 ]; then
+    printf '  ok    a host test still running at the ceiling stops the run\n'
+else
+    printf 'FAIL  %s: the run answered %d instead of stopping (%s)\n' \
+        "$name" "$src" "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+want="error: the host test was still running after 1s, so it was stopped: $work/$name/bin/host_test (log: /tmp/voxatl-host_test.log)"
+if grep -qF "$want" "$tree/out"; then
+    printf '  ok    and names what it waited on, how long, which command and its log\n'
+else
+    printf 'FAIL  %s: the refusal is not "%s" (%s)\n' "$name" "$want" \
+        "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+if dead "$tree/host.pid"; then
+    printf '  ok    and the host_test it started is gone\n'
+else
+    printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' \
+        "$name" "$(cat "$tree/host.pid" 2>/dev/null)"
+    problems=$((problems + 1))
+fi
+if [ "$took" -le 6 ]; then
+    printf '  ok    and stopped it instead of waiting it out (%ss for a 20s stub)\n' "$took"
+else
+    printf 'FAIL  %s: the ceiling did not stop it (%ss for a 20s stub)\n' "$name" "$took"
+    problems=$((problems + 1))
+fi
+
+name=host-steps-state-ceiling
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+srun "$name" host_test.hang state_step 1
+if [ "$src" -eq 1 ]; then
+    printf '  ok    a state round trip still running at the ceiling stops the run\n'
+else
+    printf 'FAIL  %s: the run answered %d instead of stopping (%s)\n' \
+        "$name" "$src" "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+want="error: the state round trip was still running after 1s, so it was stopped: $work/$name/bin/host_test --state (log: /tmp/voxatl-host_state.log)"
+if grep -qF "$want" "$tree/out"; then
+    printf '  ok    and names what it waited on, how long, which command and its log\n'
+else
+    printf 'FAIL  %s: the refusal is not "%s" (%s)\n' "$name" "$want" \
+        "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+if dead "$tree/host.pid"; then
+    printf '  ok    and the host_test it started is gone\n'
+else
+    printf 'FAIL  %s: the host_test it started outlived the ceiling (pid %s)\n' \
+        "$name" "$(cat "$tree/host.pid" 2>/dev/null)"
+    problems=$((problems + 1))
+fi
+if [ "$took" -le 6 ]; then
+    printf '  ok    and stopped it instead of waiting it out (%ss for a 20s stub)\n' "$took"
+else
+    printf 'FAIL  %s: the ceiling did not stop it (%ss for a 20s stub)\n' "$name" "$took"
+    problems=$((problems + 1))
+fi
+
+# The two that answer, which is where the command and the log are held: a dropped
+# --state, the bundles replaced by one path, or a log moved off /tmp fails here.
+name=host-steps-host-test
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+srun "$name" host_test host_test_step 10
+args="$work/$name/VoxAtl.component $work/$name/VoxAtl.vst3"
+if [ "$src" -eq 0 ]; then
+    printf '  ok    a host_test that answers passes the step\n'
+else
+    printf 'FAIL  %s: the step failed a stub that answers (exit %d: %s)\n' \
+        "$name" "$src" "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+if [ "$(cat "$tree/argv" 2>/dev/null)" = "$args" ]; then
+    printf '  ok    and it was launched as: %s\n' "$args"
+else
+    printf 'FAIL  %s: the step ran "%s", not "%s"\n' "$name" \
+        "$(cat "$tree/argv" 2>/dev/null)" "$args"
+    problems=$((problems + 1))
+fi
+if [ -f /tmp/voxatl-host_test.log ] && grep -qxF "host_test: $args" /tmp/voxatl-host_test.log; then
+    printf '  ok    and its output is in /tmp/voxatl-host_test.log, the log the run reports\n'
+else
+    printf 'FAIL  %s: the stub wrote nothing into /tmp/voxatl-host_test.log\n' "$name"
+    problems=$((problems + 1))
+fi
+if grep -qF "host test: host_test: $args" "$tree/out"; then
+    printf '  ok    and the run prints that log back under "host test: "\n'
+else
+    printf 'FAIL  %s: the run did not print the log back (%s)\n' "$name" \
+        "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+
+name=host-steps-state
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+srun "$name" host_test state_step 10
+args="--state $work/$name/VoxAtl.component $work/$name/VoxAtl.vst3"
+if [ "$src" -eq 0 ]; then
+    printf '  ok    a state round trip that answers passes the step\n'
+else
+    printf 'FAIL  %s: the step failed a stub that answers (exit %d: %s)\n' \
+        "$name" "$src" "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+if [ "$(cat "$tree/argv" 2>/dev/null)" = "$args" ]; then
+    printf '  ok    and it was launched as: %s\n' "$args"
+else
+    printf 'FAIL  %s: the step ran "%s", not "%s"\n' "$name" \
+        "$(cat "$tree/argv" 2>/dev/null)" "$args"
+    problems=$((problems + 1))
+fi
+if [ -f /tmp/voxatl-host_state.log ] && grep -qxF "host_test: $args" /tmp/voxatl-host_state.log; then
+    printf '  ok    and its output is in /tmp/voxatl-host_state.log, the log the run reports\n'
+else
+    printf 'FAIL  %s: the stub wrote nothing into /tmp/voxatl-host_state.log\n' "$name"
+    problems=$((problems + 1))
+fi
+if grep -qF "state round trip: host_test: $args" "$tree/out"; then
+    printf '  ok    and the run prints that log back under "state round trip: "\n'
+else
+    printf 'FAIL  %s: the run did not print the log back (%s)\n' "$name" \
+        "$(tr '\n' '|' < "$tree/out")"
+    problems=$((problems + 1))
+fi
+
+# And the steps are still the run's: one call site each, and the module sourced.
+# This is the shape pin kept as a wiring check now that the code is driven.
+name=host-steps-call-sites
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+for fn in ranges_step host_test_step state_step; do
+    n="$(grep -cE "^[[:space:]]*${fn}[[:space:]]*$" tools/build-dmg.sh || true)"
+    if [ "$n" -eq 1 ]; then
+        printf '  ok    the run calls %s once\n' "$fn"
+    else
+        printf 'FAIL  %s: build-dmg.sh calls %s %s time(s), not once\n' "$name" "$fn" "$n"
+        problems=$((problems + 1))
+    fi
+done
+if grep -qF '. "$root/tools/host-step.sh"' tools/build-dmg.sh; then
+    printf '  ok    and sources the module those calls need\n'
+else
+    printf 'FAIL  %s: build-dmg.sh does not source tools/host-step.sh\n' "$name"
+    problems=$((problems + 1))
+fi
 
 # 41. what a kill leaves, recovered at startup. Neither tool can run a trap once
 #     it has been killed, so the only place to clean up is the next run's mount

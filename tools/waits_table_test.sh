@@ -3,9 +3,10 @@
 #
 #     bash tools/waits_table_test.sh        (exit 0 = every check passed)
 #
-# The table's first line says it is `tools/build-dmg.sh` plus
-# `tools/legacy-step.sh`, which it sources, and it earns that only while every
-# `run_within_ceiling`, `watch_slow` and `watch_slow_quiet` call site has a row.
+# The table's first line says it is `tools/build-dmg.sh` plus the modules it
+# sources — `tools/host-step.sh` and `tools/legacy-step.sh` — and it earns that
+# only while every `run_within_ceiling`, `watch_slow` and `watch_slow_quiet` call
+# site has a row.
 # When it did not, four unbounded validators were missing from a table a person
 # reads to know what a stalled run is waiting on — and nothing failed.
 #
@@ -34,7 +35,7 @@ work="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/voxatl-waits.XXXXXX")" && pwd -P)"
 trap 'keep_logs_if_failed "$failures" "$work"; rm -rf "$work"' EXIT
 
 readme="$root/native/README.md"
-scripts="$root/tools/build-dmg.sh $root/tools/legacy-step.sh"
+scripts="$root/tools/build-dmg.sh $root/tools/host-step.sh $root/tools/legacy-step.sh"
 
 # The first column of every row in the waits table, one row per line. Read from
 # the heading rather than from a line number, so a section added above it cannot
@@ -82,7 +83,7 @@ done
 if [ "$sites" -eq "$mapped" ]; then
     ok "every supervised launch has an entry: $sites call site(s), $mapped mapped"
 else
-    fail "build-dmg.sh and legacy-step.sh have $sites supervised launch(es) and this suite maps $mapped: a new call site needs a row in the waits table and an entry here"
+    fail "build-dmg.sh and its sourced steps have $sites supervised launch(es) and this suite maps $mapped: a new call site needs a row in the waits table and an entry here"
 fi
 
 # The per-site checks. Read as token|needle, so a token may contain spaces.

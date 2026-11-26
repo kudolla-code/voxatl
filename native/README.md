@@ -972,8 +972,9 @@ stops (`tools/auval-ceiling.sh`) is for waits where no answer is a failed check,
 and one that only reports (`tools/slow-watch.sh`) is for copies and Apple tools,
 where a stopped `ditto` leaves half a bundle in the image and a stopped `hdiutil`
 a volume mounted under a half-written file. The table is `tools/build-dmg.sh`
-plus `tools/legacy-step.sh`, which it sources; every value falls back to the
-default beside it when the variable is set to something that is not a number.
+plus the steps it sources, `tools/host-step.sh` and `tools/legacy-step.sh`; every
+value falls back to the default beside it when the variable is set to something
+that is not a number.
 
 | Waited on | Ceiling | When it runs out |
 | --- | --- | --- |
@@ -2180,14 +2181,18 @@ The headless proof, and why this Mac cannot show it:
     `tools/tree_hash.sh`, where they are not: the tools directory the script sits
     in is what decides whether a checkout is there, so a lost helper buys no
     allowance. Three run the run's own waits rather than their text — the range
-    dump, the host test and the state round trip — and a fourth the cleanup a
+    dump, the host test and the state round trip, which are functions in
+    `tools/host-step.sh` — and a fourth the cleanup a
     failed run ends through, which has to copy the logs its messages name — the
     run's own auval, the Intel scan's and the Rosetta probe's, all written in the
     work directory the trap then deletes — out to `dist/logs`, name each file it
     kept so a remote reader knows what to fetch, clear that directory when the
     run starts so an older failure's logs are never handed over as this one's,
-    and leave a run that wrote no log with no directory at all; each is extracted
-    out of `build-dmg.sh` and driven with shims. A stub
+    and leave a run that wrote no log with no directory at all; the cleanup is
+    still extracted out of `build-dmg.sh` and driven with shims, while the three
+    host steps are called as the functions the run calls, so a reworded comment
+    in the run is no longer a change to the test, and the one call site each
+    keeps in `build-dmg.sh` is what the suite pins. A stub
     that hangs for twenty seconds under a one-second ceiling gives, for each wait,
     the sentence a stalled run prints, the stop, and the death of the process it
     started. A second stub
