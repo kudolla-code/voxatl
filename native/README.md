@@ -900,8 +900,16 @@ profile). The same run can be made through the headless proof, where the switch
 above adds `--notarise` through `packaging_flags` in `tools/headless_proof.sh` and
 nothing else. What happens then is that script's notarisation block, in its own
 order: sign the image, `notarytool submit --wait`, `stapler staple`,
-`stapler validate`, `spctl --assess`. Its waits are the table below — and the
-submit is the one with no ceiling of its own, which is what the table says.
+`stapler validate`, `spctl --assess`. Its waits are the table below, and the
+submit's ceiling stops the client: a submit that never answered has not been
+made, so there is nothing to staple and nothing to wait for.
+
+Before any of that, the credentials are asked a question of their own:
+`notarytool history` behind the same profile or the same `APPLE_` values, under
+`VOXATL_NOTARY_AUTH_CEILING` (60 s). A profile that is not on this Mac, or an
+Apple ID with a wrong password, dies there — in seconds, before the build
+spends an hour on an image nobody could send — and the run says which of the two
+it asked.
 
 A rejected submit is not left as one word. Its output is kept in
 `dist/logs/notarisation-submit.txt`, the run reads the submission id out of it,
@@ -979,7 +987,10 @@ Two supervisors, and the difference between them is the point: a ceiling that
 stops (`tools/auval-ceiling.sh`) is for waits where no answer is a failed check,
 and one that only reports (`tools/slow-watch.sh`) is for copies and Apple tools,
 where a stopped `ditto` leaves half a bundle in the image and a stopped `hdiutil`
-a volume mounted under a half-written file. The table is `tools/build-dmg.sh`
+a volume mounted under a half-written file. The notary client is the one Apple
+tool under the stopping ceiling: a submit or a history that never answered has
+made nothing, so stopping it loses nothing — where a stopped staple would leave
+the ticket half written. The table is `tools/build-dmg.sh`
 plus the steps it sources, `tools/host-step.sh` and `tools/legacy-step.sh`; every
 value falls back to the default beside it when the variable is set to something
 that is not a number.
@@ -994,7 +1005,8 @@ that is not a number.
 | the cmake build, with the test targets it builds | `VOXATL_BUILD_SLOW_AFTER`, 900 s | reported only; the build finishes or fails on its own |
 | Intel pair staging, the app copy, `codesign --verify` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a copy or a seal that fails is fatal, a slow one is waited out |
 | `hdiutil create`, `hdiutil detach`, `stapler staple`, `stapler validate` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a broken image is caught by the verifier afterwards |
-| `xcrun notarytool submit --wait` | none | waits for Apple, however long the queue is |
+| `xcrun notarytool submit --wait` | `VOXATL_NOTARY_CEILING`, 1800 s | fatal, and the client is stopped: a submit that never answered has not been made, and its words are kept |
+| `xcrun notarytool history`, before the build | `VOXATL_NOTARY_AUTH_CEILING`, 60 s | fatal, naming the profile or the Apple ID: a run whose credentials do not answer could not send anything it builds |
 | `spctl --assess` after stapling | none | waits for Gatekeeper |
 | `codesign --sign` of a Developer ID (`--timestamp`) | none | waits for Apple's timestamp server |
 | `python3 -m cmake -B` on a fresh tree | none | waits for the configure |
@@ -1008,8 +1020,11 @@ So the launches that are actually bounded are the ones whose silence is a verdic
 — three host tests and two scans, plus the installer's own scan under the ceiling
 it carries — and the Rosetta probe, whose silence is a
 skip. Everything a certificate or Apple's tooling is asked to do is either
-reported and waited out, or not bounded at all: notarisation in particular has
-no ceiling here, because Apple's queue is not this run's to shorten.
+reported and waited out, or not bounded at all — except the submit, which is
+stopped at `VOXATL_NOTARY_CEILING`, since a client stopped before Apple answered
+has submitted nothing, and there is no queue of this run's to shorten. The
+staple and the assess that follow are reported and waited out, because a ticket
+stopped half written is worse than a slow one.
 
 Whichever branch ends a launch, the process group it led is swept. A `host_test`
 that exited while a helper it started still ran would otherwise leave that helper

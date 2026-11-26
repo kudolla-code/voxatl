@@ -50,19 +50,20 @@ else
     fail "the notarisation block could not be read out of tools/build-dmg.sh"
 fi
 
-# The preflight's notarise section: the first `if [ "$notarise" -eq 1 ]` in the
-# run, from its line to its own closing `fi`. It is where the identity and the
-# credentials are held, so it is run rather than retyped: what the block submits
-# with is what this says it may.
-awk '/^if \[ "\$notarise" -eq 1 \]; then$/ { seen++; if (seen == 1) on = 1 }
+# The notary preflight: its heading through its own closing `fi`. It is where the
+# identity, the credentials and their ceilings are decided, so it is run rather
+# than retyped: what the block submits with is what this says it may.
+awk '/^# ---- the notary credentials, before the build/ { on = 1 }
      on { print }
      on && /^fi$/ { exit }' tools/build-dmg.sh > "$work/preflight.sh"
 if grep -qF 'An ad-hoc signature cannot be notarised' "$work/preflight.sh" \
     && grep -qF -- '--notarise needs credentials: NOTARY_PROFILE' \
         "$work/preflight.sh" \
     && grep -qF 'notary_auth=(--keychain-profile "$NOTARY_PROFILE")' \
-        "$work/preflight.sh"; then
-    ok "the preflight comes out of the run, with both refusals and the profile array"
+        "$work/preflight.sh" \
+    && grep -qF 'xcrun notarytool history' "$work/preflight.sh" \
+    && grep -qF 'VOXATL_NOTARY_AUTH_CEILING' "$work/preflight.sh"; then
+    ok "the preflight comes out of the run: both refusals, the profile array, the history check"
 else
     fail "the notarise preflight could not be read out of tools/build-dmg.sh"
 fi
@@ -86,9 +87,17 @@ if [ "${1:-}" = log ]; then
     [ -n "${3:-}" ] && printf '{ "issues": [] }\n' > "$3"
     exit 0
 fi
+if [ "${1:-}" = history ]; then
+    [ "${HISTORY_HANG:-0}" = 1 ] && sleep 10
+    [ "${HISTORY_REFUSE:-0}" = 1 ] \
+        && { printf 'Error: No Keychain password item found for profile\n' >&2; exit 1; }
+    printf '  createdDate: 2026\n'
+    exit 0
+fi
 printf 'Conducting pre-submission checks\n'
 [ -z "${SUBMIT_NO_ID:-}" ] \
     && printf '  id: 00000000-0000-0000-0000-00000000abcd\n'
+[ "${SUBMIT_HANG:-0}" = 1 ] && sleep 10
 if [ "${SUBMIT_REFUSE:-0}" = 1 ]; then
     printf 'Current status: Invalid\n'
     printf 'Error: the image was rejected\n' >&2
@@ -131,6 +140,7 @@ set -euo pipefail
 root="$1"; tree="$2"
 VOXATL_LOG_DIR="$tree/logs"
 . "$root/tools/slow-watch.sh"
+. "$root/tools/auval-ceiling.sh"
 step() { printf 'STEP %s\n' "$*"; }
 say()  { printf '%s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -158,7 +168,8 @@ run() { # run <label> [VAR=value...]: the block, once, in its own directory
 
 # The four calls this block makes, in order, each named by the tool that took it.
 # Two fields are enough to tell them apart and keep the lines below short.
-calls_of() { cut -d' ' -f1-2 "$work/$1.calls" | paste -sd'|' - ; }
+calls_of() { grep -v 'notarytool history' "$work/$1.calls" | cut -d' ' -f1-2 | paste -sd'|' - ; }
+history_of() { grep -c 'notarytool history' "$work/$1.calls" || true; }
 order="xcrun notarytool|notarytool submit|xcrun stapler|stapler staple|"
 order="${order}xcrun stapler|stapler validate|spctl --assess"
 ticket='the image is notarised and the ticket is stapled'
@@ -190,6 +201,31 @@ if [ "$case_rc" -eq 1 ] && [ ! -s "$work/no-credentials.calls" ] \
     ok "and a run with no credentials is refused, naming both ways to give it some"
 else
     fail "a --notarise run with no credentials submits anyway (exit $case_rc)"
+fi
+
+# The credentials are put to notarytool before the build starts, so a profile
+# that is not on this Mac, or an Apple ID with a wrong password, is answered in
+# seconds rather than after an hour of building an image nobody can send.
+run refused-credentials HISTORY_REFUSE=1
+if [ "$case_rc" -eq 1 ] && [ -z "$(calls_of refused-credentials)" ] \
+    && [ "$(history_of refused-credentials)" = 2 ] \
+    && grep -qF "notarytool refuses the keychain profile 'an.example'" \
+        "$work/refused-credentials.out" \
+    && grep -qF 'No Keychain password item found' "$work/refused-credentials.out"; then
+    ok "credentials notarytool refuses die before the build, naming which one"
+else
+    fail "a refused profile reached the block (exit $case_rc: $(tr '\n' ' ' < "$work/refused-credentials.out"))"
+fi
+
+# And an answer that never comes is stopped at its own ceiling, because a
+# history that hangs has said nothing about whether the run can notarise.
+run stalled-credentials HISTORY_HANG=1 VOXATL_NOTARY_AUTH_CEILING=1
+if [ "$case_rc" -eq 1 ] && [ -z "$(calls_of stalled-credentials)" ] \
+    && grep -qF 'did not answer within 1s' "$work/stalled-credentials.out" \
+    && grep -qF "the keychain profile 'an.example'" "$work/stalled-credentials.out"; then
+    ok "a credential check that never answers is stopped at its ceiling"
+else
+    fail "a hung credential check was waited on (exit $case_rc)"
 fi
 
 # The two ways that do work. The submit is held to the array the preflight built,
@@ -272,6 +308,20 @@ if [ "$case_rc" -eq 1 ] && [ "$(calls_of submit-no-id)" = "xcrun notarytool|nota
     ok "a submit that died before printing an id says so, and asks for no log"
 else
     fail "a submit with no id did not say so (exit $case_rc: $(calls_of submit-no-id))"
+fi
+
+# A submit that never answers is stopped at its ceiling rather than waited on
+# for the job's timeout: nothing has been submitted, so there is nothing to
+# staple, and what Apple did say is kept in the log directory.
+run stalled-submit SUBMIT_HANG=1 VOXATL_NOTARY_CEILING=1
+if [ "$case_rc" -eq 1 ] && grep -qF 'did not answer within 1s' "$work/stalled-submit.out" \
+    && grep -qF 'submission 00000000-0000-0000-0000-00000000abcd' \
+        "$work/stalled-submit.out" \
+    && [ -s "$work/logs/notarisation-submit.txt" ] \
+    && ! grep -qF "$ticket" "$work/stalled-submit.out"; then
+    ok "a submit that never answers is stopped at its ceiling, its words kept"
+else
+    fail "a hung submit was waited on (exit $case_rc: $(tr '\n' ' ' < "$work/stalled-submit.out"))"
 fi
 
 # A log Apple will not hand over must not hide the refusal it was fetched for.

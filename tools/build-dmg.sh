@@ -153,17 +153,8 @@ for path in native/CMakeLists.txt native/bootstrap.sh index.html packaging/stage
     [ -e "$path" ] || die "expected $path — run this from the repository"
 done
 
-if [ "$notarise" -eq 1 ]; then
-    [ "$identity" != "-" ] || die "--notarise needs a Developer ID Application certificate: pass --identity \"Developer ID Application: …\" or set SIGN_IDENTITY. An ad-hoc signature cannot be notarised."
-    if [ -n "${NOTARY_PROFILE:-}" ]; then
-        notary_auth=(--keychain-profile "$NOTARY_PROFILE")
-    elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
-        notary_auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
-    else
-        die "--notarise needs credentials: NOTARY_PROFILE, or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD"
-    fi
-    command -v xcrun >/dev/null || die "xcrun is needed for notarytool"
-fi
+# The notary credentials are held in the block below the sourced steps, once a
+# ceiling can be asked for: what they are is decided there, before the build.
 
 # A signed image is a release, and the checks are the only thing that made it one:
 # a Developer ID says the image is fit to reach other Macs, so the two requests
@@ -283,6 +274,43 @@ slow_after="${VOXATL_SLOW_AFTER:-120}"
 case "$slow_after" in ''|*[!0-9]*) slow_after=120 ;; esac
 build_slow_after="${VOXATL_BUILD_SLOW_AFTER:-900}"
 case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
+
+# ---- the notary credentials, before the build ------------------------------
+# A keychain profile that is not on this Mac, or an Apple ID with a wrong
+# password, is answered in seconds. Asking here means a run that cannot notarise
+# dies before the build spends an hour on an image nobody can send, and the
+# question is the smallest one notarytool answers: a page of history.
+notary_ceiling="${VOXATL_NOTARY_CEILING:-1800}"
+case "$notary_ceiling" in ''|*[!0-9]*) notary_ceiling=1800 ;; esac
+notary_auth_ceiling="${VOXATL_NOTARY_AUTH_CEILING:-60}"
+case "$notary_auth_ceiling" in ''|*[!0-9]*) notary_auth_ceiling=60 ;; esac
+if [ "$notarise" -eq 1 ]; then
+    [ "$identity" != "-" ] || die "--notarise needs a Developer ID Application certificate: pass --identity \"Developer ID Application: …\" or set SIGN_IDENTITY. An ad-hoc signature cannot be notarised."
+    if [ -n "${NOTARY_PROFILE:-}" ]; then
+        notary_auth=(--keychain-profile "$NOTARY_PROFILE")
+        notary_who="the keychain profile '$NOTARY_PROFILE'"
+    elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+        notary_auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
+        notary_who="the Apple ID '$APPLE_ID'"
+    else
+        die "--notarise needs credentials: NOTARY_PROFILE, or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD"
+    fi
+    command -v xcrun >/dev/null || die "xcrun is needed for notarytool"
+    # The history is not read, only answered: it is the yes or no that these
+    # credentials work, and it is bounded for the same reason the submit is —
+    # an answer that never comes is a run that cannot notarise, said in a
+    # minute rather than at the end of a build.
+    history_log="${TMPDIR:-/tmp}/voxatl-notary-history.$$.log"
+    run_within_ceiling "$notary_auth_ceiling" "$history_log" \
+        xcrun notarytool history "${notary_auth[@]}" || true
+    if [ "$RUN_STATUS" -eq 143 ]; then
+        die "notarytool history did not answer within ${notary_auth_ceiling}s, so nothing yet says $notary_who can notarise: its words are in $history_log"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        die "notarytool refuses $notary_who: $(tail -3 "$history_log" | tr '\n' ' ')"
+    fi
+    rm -f "$history_log"
+    say "notary credentials: $notary_who answers notarytool history"
+fi
 # ---- what a failed run leaves behind --------------------------------------
 # Every message this run dies with names a log: some in this work directory,
 # which the trap below deletes, some at /tmp/voxatl-*.log, which a hosted
@@ -1662,10 +1690,18 @@ if [ "$notarise" -eq 1 ]; then
     mkdir -p "$kept"
     # Apple's answer is a status; the reason is a log behind the id it prints.
     # Both are kept, because this run is about to die and the first attempt is
-    # the one somebody will want to read.
-    if ! xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait 2>&1 \
-            | tee "$submit_out"; then
-        submit_id="$(sed -n 's/^ *id: *//p' "$submit_out" | head -1)"
+    # the one somebody will want to read. A ceiling here, unlike the tools
+    # slow-watch only reports on: a submit that never answers has not been made,
+    # and saying so in half an hour beats a job timeout with nothing said.
+    submit_rc=0
+    run_within_ceiling "$notary_ceiling" "$submit_out" \
+        xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait || submit_rc=$?
+    cat "$submit_out"
+    submit_id="$(sed -n 's/^ *id: *//p' "$submit_out" | head -1)"
+    if [ "$submit_rc" -eq 2 ]; then
+        die "Apple's notary service did not answer within ${notary_ceiling}s (submission ${submit_id:-not printed}): the submit's words are in $submit_out"
+    fi
+    if [ "$RUN_STATUS" -ne 0 ]; then
         [ -n "$submit_id" ] \
             || die "Apple did not accept the image, and the submit printed no submission id to ask for its log: $submit_out"
         notary_log="$kept/notarytool-log.json"

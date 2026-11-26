@@ -69,6 +69,8 @@ copying the app to $target|the app copy
 codesign --verify $target|codesign --verify
 staging the 10.11 AU|Intel pair staging
 staging the 10.11 VST3|Intel pair staging
+xcrun notarytool history|notarytool history
+notarytool submit "$dmg"|`xcrun notarytool submit --wait`
 intel-probe.log|Rosetta probe
 legacy-auval.log|Intel `auval`
 voxatl-legacy-host_test.log|Intel `host_test`
