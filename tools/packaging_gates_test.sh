@@ -2184,9 +2184,6 @@ case "$phase" in
     *)      budget="${VOXATL_GATES_BUDGET:-1500}" ;;
 esac
 
-printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
-[ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
-printf '\n'
 printf 'packaging gates (%s)  %dm %02ds of a %dm %02ds budget\n' "$phase" \
     $((elapsed / 60)) $((elapsed % 60)) $((budget / 60)) $((budget % 60))
 if [ "$elapsed" -gt "$budget" ]; then
@@ -2196,4 +2193,9 @@ fi
 printf 'stubbed codesign, spctl and xcrun in the image cases; the run cases read\n'
 printf 'build-dmg.sh'"'"'s calls, and one runs its plist step out of the file.\n'
 printf 'this proves the verifier'"'"'s decisions and the run'"'"'s calls, not Apple'"'"'s tools.\n'
+# Last, because tools/packaging_check.sh reads a suite'"'"'s last line as its
+# summary: the count has to be what a reader of the whole pass sees.
+printf '\npackaging gates test  %d cases, %d problem(s)' "$cases" "$problems"
+[ "$skipped" -eq 0 ] || printf ', %d case(s) skipped' "$skipped"
+printf '\n'
 [ "$problems" -eq 0 ]
