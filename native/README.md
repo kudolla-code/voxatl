@@ -2336,9 +2336,12 @@ The headless proof, and why this Mac cannot show it:
     that wrote no log with no directory at all. Beside those logs it writes
     `failure.txt`: the step it died in, the sentence the run printed, the status
     the shell was leaving with — read by the exit trap before the restore, which
-    answers 0 whoever it puts back — the commit the run started from and the
-    arguments it was given, one line each, because a download of `dist/logs` has
-    no job log beside it to say what it is a download of. Beside those logs go the
+    answers 0 whoever it puts back; where no sentence was recorded the status
+    decides the reason, 130 or 143 naming the signal that stopped the run and
+    anything else a command that failed without a word — the commit the run
+    started from and the arguments it was given, one line each, because a
+    download of `dist/logs` has no job log beside it to say what it is a
+    download of. Beside those logs go the
     two files the image's record is made of — the record itself, written at that
     moment with a value the run never reached named rather than left blank, and
     the tool list of every script it ran — because the trap deletes the work

@@ -448,8 +448,16 @@ write_failure_manifest() { # write_failure_manifest <status>
     # manifest on its own is not a folder of logs.
     [ -d "$kept" ] || return 0
     said="$(sed -n 1p "$workdir/died-with" 2>/dev/null)" || said=""
+    # No sentence: the run stopped at a command rather than at a die, and the
+    # status says which kind of stop it was. 130 and 143 are the shell's own
+    # arithmetic for SIGINT and SIGTERM — a cancellation, with nothing left to
+    # print. Anything else is a command that failed, most often under `set -e`,
+    # and calling that a signal is false in the one line a reader has.
     if [ -z "$said" ]; then
-        said="a signal stopped the run before it said why"
+        case "$1" in
+            130|143) said="a signal stopped the run before it said why" ;;
+            *)       said="a command failed without a word" ;;
+        esac
     fi
     # The record's own commit line without its label: the state the sources were
     # in when this run read them, which is what a reader has to check out.

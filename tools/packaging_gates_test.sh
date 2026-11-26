@@ -1964,7 +1964,8 @@ step_name="${5:-the check that failed}"; failure_status="${6:-1}"
 # What the run's own functions expect on the way in: the tool list step() reads,
 # the list of logs it begins with, the record line the manifest prints and the
 # arguments the run was given. The status is the trap's, which reads it before
-# the restore runs; a case that writes no sentence is a run a signal stopped.
+# the restore runs; a case that writes no sentence is a run that stopped without
+# one, and the status alone says whether a signal or a failed command did it.
 workdir="$tree/workdir"; logs_before="$workdir/logs-before"; tools_ran="$tree/tools-ran"
 record_file="$workdir/record"
 record_state="commit         0123456789ab"
@@ -2213,26 +2214,38 @@ else
         "$(sed -n '1,6p' "$manifest" 2>/dev/null | tr '\n' '|')"
     problems=$((problems + 1))
 fi
-# A cancelled run never reaches die(), so there is no sentence to print: the
-# status the trap read and the fact that nothing said why is the record.
-stopped="$logs_tree/stopped"
-make_run "$stopped"
+# A run that never reaches die() has no sentence to print, and the status the trap
+# read says which stop it was: 143 is a cancellation, with nothing left to say,
+# while 1 is a command that failed — usually under `set -e`, where an unchecked
+# command ends the run with no message of its own. Both are run, because a
+# manifest that called the second a signal would be false in the one line a
+# reader has.
 cat > "$logs_tree/between-stopped.sh" <<STOPPED
 printf 'half a line' > "\$workdir/host_test.log"
 STOPPED
-bash "$logs_tree/run.sh" "$stopped/fakeroot" "$stopped" 0 \
-    "$logs_tree/between-stopped.sh" "running the host test" 143 \
-    > "$stopped/out" 2>&1 || true
-stopped_manifest="$stopped/fakeroot/dist/logs/failure.txt"
-if grep -Fxq 'status     143' "$stopped_manifest" 2>/dev/null \
-    && grep -Fxq 'reason     a signal stopped the run before it said why' \
-        "$stopped_manifest" 2>/dev/null; then
-    printf '  ok    and a signal-stopped run says its status, not a sentence\n'
-else
-    printf 'FAIL  %s: a cancelled run wrote no status (%s)\n' "$name" \
-        "$(sed -n '1,6p' "$stopped_manifest" 2>/dev/null | tr '\n' '|')"
-    problems=$((problems + 1))
-fi
+for stop in 143 1; do
+    stopped="$logs_tree/stopped-$stop"
+    make_run "$stopped"
+    bash "$logs_tree/run.sh" "$stopped/fakeroot" "$stopped" 0 \
+        "$logs_tree/between-stopped.sh" "running the host test" "$stop" \
+        > "$stopped/out" 2>&1 || true
+    stopped_manifest="$stopped/fakeroot/dist/logs/failure.txt"
+    case "$stop" in
+        143) expected='a signal stopped the run before it said why'
+             claim='and a signal-stopped run says its status, not a sentence' ;;
+        1)   expected='a command failed without a word'
+             claim="and a command's failure is named as one, not as a signal" ;;
+    esac
+    if grep -Fxq "status     $stop" "$stopped_manifest" 2>/dev/null \
+        && grep -Fxq "reason     $expected" "$stopped_manifest" 2>/dev/null; then
+        printf '  ok    %s\n' "$claim"
+    else
+        printf 'FAIL  %s: a run stopped with %s wrote the wrong reason (%s)\n' \
+            "$name" "$stop" \
+            "$(sed -n '1,6p' "$stopped_manifest" 2>/dev/null | tr '\n' '|')"
+        problems=$((problems + 1))
+    fi
+done
 rm -f "$stale_log" "$fresh_log" "$parity_log" "$host_log" "$rewritten"
 
 fi
