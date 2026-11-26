@@ -200,7 +200,15 @@ has "it says it gave up rather than waiting" "$out" \
     "auval: did not answer in 1s, so it was stopped."
 has "and that the check is unchecked rather than failed" "$out" \
     "whether macOS can load the Audio Unit is unchecked"
-has "and how to ask for the verdict anyway" "$out" "VOXATL_AUVAL_CEILING=1800"
+# The way to wait longer has to be something a double-click cannot be: a line to
+# paste, carrying this image's own script path — quoted, because the name has a
+# space in it — so the person reruns the copy they just ran. The path is the one
+# the script resolves for itself (`cd … && pwd`), which is the physical path: the
+# fixture is under a TMPDIR that ends in a slash, so the invoked path would have
+# a double slash where the resolved one does not.
+image_real="$(cd "$image" && pwd)"
+has "and a line they can paste, with the script's path quoted" "$out" \
+    "VOXATL_AUVAL_CEILING=1800 bash \"$image_real/Install Plug-Ins.command\""
 has "and what the scan had written is printed" "$out" "scanning the Audio Unit list"
 report="$(kept_report)"
 if [ -n "$report" ] && grep -qF 'scanning the Audio Unit list' "$report" 2>/dev/null; then

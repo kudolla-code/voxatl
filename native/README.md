@@ -836,7 +836,11 @@ the image. The installer waits longer than the run on purpose: its scan is a
 report a person is watching, and a stop takes the verdict away rather than failing
 anything, where the run's step is fatal and has a job to finish. A refusal and
 a stop at the ceiling both keep the report and print its path, since a person who
-closes that window has nothing else to send. The packaging run's own ceiling is
+closes that window has nothing else to send. A stop at the ceiling also prints
+the command to run again with a longer wait — `VOXATL_AUVAL_CEILING=1800 bash
+"<the image's Install Plug-Ins.command>"`, the script's own path quoted — because
+a Finder double-click cannot carry a variable, and a line to paste can. The
+packaging run's own ceiling is
 `tools/auval-ceiling.sh`, and a run skips the installer's scan rather than paying
 for it twice. The run's other
 waits — `hdiutil` create, attach and detach, the `ditto` copies, `codesign
@@ -1618,7 +1622,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   with a 900s fallback of its own rather than the run's 120, because a person is
   watching and a stop is a report — and a case
   measures a stub that would sleep 20s against a one-second ceiling, reads its pid
-  to prove it was stopped, and runs a ceiling that is not a number as its control.
+  to prove it was stopped, asserts the pasteable line it prints against this
+  image's own quoted path, and runs a ceiling that is not a number as its control.
   Every answer leaves the install itself at exit 0 —
   the copy and the signature are what a refusal says nothing about — and a
   throwaway-HOME install asks for none of it: no registrar restart, no auval.

@@ -248,7 +248,12 @@ else
             # the report is whatever the scan had written by then.
             say "  auval: did not answer in ${auval_ceiling}s, so it was stopped."
             say "  whether macOS can load the Audio Unit is unchecked."
-            say "  VOXATL_AUVAL_CEILING=1800 asks again with a longer wait"
+            # A double-click is how this script is meant to be run, and Finder
+            # cannot carry a variable into one — so the way to wait longer is a
+            # line to paste, with the script's own path quoted: it has spaces in
+            # its name, and this is the copy that was just run.
+            say "  to wait longer, paste this in Terminal:"
+            say "    VOXATL_AUVAL_CEILING=1800 bash \"$HERE/$(basename "$0")\""
             [ ! -s "$auval_log" ] || tail -15 "$auval_log" | sed 's/^/    /'
             say "  the report is kept at $auval_log"
         else
