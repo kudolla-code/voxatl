@@ -13,7 +13,9 @@
 #
 # What it cannot reach is a packaging run against a built AU: the step is run
 # here with shims, from the block build-dmg.sh carries, so a dropped call, a
-# verdict nothing dies on, or an error that stops naming its log fails here.
+# verdict nothing dies on, or an error that stops naming its log fails here, and
+# the skipped runs — no auval on the machine, or no Audio Unit installed for it
+# to load, which is what every default run does — are executed rather than read.
 # Nothing here needs a Mac, an Audio Unit, or auval itself.
 set -u
 
@@ -150,7 +152,11 @@ fi
 # refusal and the ceiling, because a call that went somewhere else — or a verdict
 # nothing dies on — leaves a run that says it passed. The log the sentence names
 # cannot be read from any of that, because it lives in the work directory the exit
-# trap deletes, so it is asserted from the file the refusal run wrote.
+# trap deletes, so it is asserted from the file the refusal run wrote. The two
+# skips are run as themselves; the default run's has a refusing auval on PATH, so
+# a branch that fell through to the scan would die in that case rather than pass
+# it, and its reason is asserted separately from the missing-auval one because a
+# record that skipped the check for the wrong reason reads the same as a right one.
 caller="$root/tools/build-dmg.sh"
 # The call is only a call if the run has the function: a dropped source line
 # leaves auval_step undefined and the build dies on "command not found", which
@@ -169,7 +175,7 @@ set -u
 root="$1"; rundir="$2"
 . "$root/tools/auval-ceiling.sh"
 . "$root/tools/auval-step.sh"
-install=here
+install="${3:-here}"
 workdir="$rundir"
 step()    { printf '== %s\n' "$*"; }
 say()     { printf '%s\n' "$*"; }
@@ -178,10 +184,10 @@ die()     { printf 'error: %s\n' "$*" >&2; exit 1; }
 au_skip() { printf 'SKIP %s\n' "$*"; }
 . "$rundir/step.sh"
 RUN
-run_run() { # run_run <ceiling> <PATH to search auval in>
+run_run() { # run_run <ceiling> <PATH to search auval in> [install]
     out=""; rc=0
     out="$(VOXATL_AUVAL_CEILING="$1" PATH="$2" \
-        "$bash_bin" "$work/run-step.sh" "$root" "$work" 2>&1)" || rc=$?
+        "$bash_bin" "$work/run-step.sh" "$root" "$work" "${3:-here}" 2>&1)" || rc=$?
 }
 mkdir -p "$work/no-auval"
 run_run 5 "$work/ok:$PATH"
@@ -210,6 +216,19 @@ has "under the report of what it was waiting on" "$out" "still running after 1s,
 run_run 5 "$work/no-auval"             # no auval on it, and nothing else needed
 expect "a machine with no auval does not fail the run" 0 "$rc"
 has "it records the check as skipped instead" "$out" "SKIP auval auval is not installed"
+# The default run installs no Audio Unit, so there is nothing for auval to load:
+# the branch has to leave before the scan. The refusing stub on PATH is what says
+# it did — a run that fell through would die on it — and the reason is asserted
+# apart from the missing-auval one, because a record that skipped for the wrong
+# reason reads exactly like a record that skipped for the right one.
+run_run 5 "$work/bad:$PATH" no-install
+expect "a run that installed nothing does not scan" 0 "$rc"
+has "and says there was nothing to validate" "$out" \
+    "auval skipped: it validates the Audio Unit installed for this Mac, and this run installed none"
+has "and records the skip with its own reason" "$out" \
+    "SKIP auval no Audio Unit was installed for this Mac (--install-here installs one)"
+has_not "and does not reach the refusing auval beside it" "$out" "auval did not validate"
+has_not "with nothing ending it" "$out" "error:"
 
 # ---- the poll under the step, which the run's host test uses too ----------
 # build-dmg.sh puts five launches through this — the ranges dump, the host test,

@@ -1639,8 +1639,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   answers: it validates, it refuses and prints its last lines, and the first
   scan after the registrar restart is still running at the ceiling — which has to
   stop it in a second or two rather than after the scan, leave nothing of the
-  process it started, and name the command it was waiting on. What it cannot
-  reach is a packaging run against a built AU: the block `build-dmg.sh` carries
+  process it started, and name the command it was waiting on. Both skips run as
+  well — a machine without `auval`, and a run that installed no Audio Unit, which
+  is the default — the second with a refusing stub on `PATH`, so a branch that
+  fell through to the scan would die in its case instead of passing it. What it
+  cannot reach is a packaging run against a built AU: the block `build-dmg.sh`
+  carries
   is extracted and run here with `say`, `note`, `die` and `au_skip` shimmed, so a
   dropped call, a verdict nothing dies on, or an error that stops naming its log
   fails here; the extraction stops at the run's next `step` line and a case holds
