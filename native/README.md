@@ -2222,16 +2222,18 @@ The headless proof, and why this Mac cannot show it:
     allowance. Three run the run's own waits rather than their text — the range
     dump, the host test and the state round trip, which are functions in
     `tools/host-step.sh` — and a fourth the cleanup a
-    failed run ends through, which has to copy the logs its messages name — the
+    failed run ends through, which has to copy the failing step's logs — the
     run's own auval, the Intel scan's and the Rosetta probe's, all written in the
-    work directory the trap then deletes — out to `dist/logs`, name each file it
-    kept so a remote reader knows what to fetch, clear that directory when the
-    run starts so an older failure's logs are never handed over as this one's,
-    and leave a run that wrote no log with no directory at all; the cleanup is
-    still extracted out of `build-dmg.sh` and driven with shims, while the three
-    host steps are called as the functions the run calls, so a reworded comment
-    in the run is no longer a change to the test, and the one call site each
-    keeps in `build-dmg.sh` is what the suite pins. A stub
+    work directory the trap then deletes — out to `dist/logs` and leave a check
+    that passed where it wrote, name each file it kept so a remote reader knows
+    what to fetch, clear that directory when the run starts so an older failure's
+    logs are never handed over as this one's, and leave a run that wrote no log
+    with no directory at all; the cleanup and the step boundary it measures are
+    still extracted out of `build-dmg.sh` and driven with shims — a failure after
+    dev parity keeps the host test's log and not parity's — while the three host
+    steps are called as the functions the run calls, so a reworded comment in the
+    run is no longer a change to the test, and the one call site each keeps in
+    `build-dmg.sh` is what the suite pins. A stub
     that hangs for twenty seconds under a one-second ceiling gives, for each wait,
     the sentence a stalled run prints, the stop, and the death of the process it
     started. A second stub

@@ -65,6 +65,12 @@ step() {
     # one and write a record that looks complete and is wrong.
     [ -f "$tools_ran" ] || die "the tool log is missing ($tools_ran): the record would be wrong"
     tools_base=$(wc -l < "$tools_ran" | tr -d ' ')
+    # Where the logs a failure keeps begin, moved here as each step starts: the
+    # trap below hands over the logs of the step that failed, not of the run, and
+    # every check writes one whether it passes or not. Bash 3.2 — what runs this
+    # on a Mac — reads these times at a second's resolution, which is why the
+    # trap compares "not older" rather than "newer".
+    : > "$logs_from"
     printf '\n== %s\n' "$*"
 }
 say()  { printf '%s\n' "$*"; }
@@ -273,20 +279,34 @@ case "$build_slow_after" in ''|*[!0-9]*) build_slow_after=900 ;; esac
 # another place — and .github/workflows/clean-package.yml uploads that
 # directory when the job fails. A green run keeps nothing: its logs are in the
 # job log, and a local build does not grow a directory nobody asked for.
+#
+# The failing step's logs, though, not the run's. Every check here writes a log
+# whether it passes or not, so a build that stops at the host test has written a
+# dozen of them: handing those over beside the one that stopped the run is how a
+# reader opens twelve files that all say yes and misses the failure. So step()
+# moves logs_from to itself as each step starts, and this keeps what is not
+# older than that. A check that passed keeps its log where it wrote it, for the
+# steps that read them — the counts step holds the README to those.
 build_ok=0
-started="$workdir/started"
-: > "$started"
+# The floor keep_logs compares against: the start of the step now running, moved
+# by step(). A run that died before its first step wrote no log of its own, so
+# there is nothing after this stamp to keep.
+logs_from="$workdir/logs-from"
+: > "$logs_from"
 keep_logs() {
     local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log copied=0
     for log in "$workdir"/*.log /tmp/voxatl-*.log; do
         [ -f "$log" ] || continue
-        # Only this run's: a /tmp log older than the stamp belongs to a build
-        # whose failure has already been read, and uploading it says nothing
-        # true about this one.
-        [ "$log" -nt "$started" ] || continue
-        # The directory is made only once there is something in it, so a run
-        # that died before it wrote a log leaves no empty one behind; whatever an
-        # earlier failure left was cleared when this run started.
+        # Not older than the step's own start, rather than newer: a check that
+        # fails inside its step's first second ties with the stamp at this
+        # resolution, and -nt would drop the failing check's own log — the one
+        # file this function exists for. A tie can only carry the check just
+        # before the step, one log too many. Older than the floor is a check that
+        # said something else, or a build whose failure has already been read.
+        [ ! "$log" -ot "$logs_from" ] || continue
+        # The directory is made only once there is something in it, so a step
+        # that wrote no log leaves no empty one behind; whatever an earlier
+        # failure left was cleared when this run started.
         if [ "$copied" -eq 0 ]; then
             mkdir -p "$kept" || return 0
             copied=1

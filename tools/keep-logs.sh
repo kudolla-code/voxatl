@@ -18,9 +18,10 @@
 #
 # .github/workflows/gate-wiring.yml uploads that directory when a job fails, and
 # .github/workflows/clean-package.yml does the same for the packaging run, whose
-# own copy of this question lives in tools/build-dmg.sh: it filters by an age
-# stamp and names its files relative to the tree it builds in, neither of which a
-# suite needs, and it runs before this file could be sourced by it.
+# own copy of this question lives in tools/build-dmg.sh: it keeps the step that
+# failed's logs rather than every log in the run and names its files relative to
+# the tree it builds in, neither of which a suite needs, and it runs before this
+# file could be sourced by it.
 keep_logs_now() { # keep_logs_now <dir>...
     local kept="${VOXATL_LOG_DIR:-dist/logs}" dir log copied=0
     [ "$#" -gt 0 ] || return 0

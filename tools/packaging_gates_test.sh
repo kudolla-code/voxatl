@@ -1726,13 +1726,19 @@ awk '/^discard_old_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh > "$logs_tree/cleanup.sh"
 awk '/^keep_logs\(\) \{/ {on=1} on {print} on && /^\}$/ {if (++closed == 2) exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+# The boundary keep_logs compares against is the run's own step(), not a
+# fixture's idea of one, so the function that moves it is extracted too: a case
+# below writes a log, calls this, and writes the log that fails.
+awk '/^step\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
     && grep -q '^discard_old_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^keep_logs() {' "$logs_tree/cleanup.sh" \
-    && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh"; then
-    printf '  ok    the cleanup and the logs it keeps come out of build-dmg.sh\n'
+    && grep -q '^run_cleanup() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^step() {' "$logs_tree/cleanup.sh"; then
+    printf '  ok    the cleanup, the logs it keeps and the step it measures come out of build-dmg.sh\n'
 else
-    printf 'FAIL  %s: keep_logs and run_cleanup could not be extracted from build-dmg.sh\n' "$name"
+    printf 'FAIL  %s: keep_logs, run_cleanup or step could not be extracted from build-dmg.sh\n' "$name"
     problems=$((problems + 1))
 fi
 # The flag is only honest at the very end: set any earlier, a run that died after
@@ -1748,10 +1754,17 @@ else
 fi
 cat > "$logs_tree/run.sh" <<'RUN'
 set -u
-root="$1"; tree="$2"; build_ok="$3"
-workdir="$tree/workdir"; started="$workdir/started"
+root="$1"; tree="$2"; build_ok="$3"; between="${4:-}"
+# What the run's own functions expect on the way in: the tool list step() reads,
+# the log floor it moves, and a die() for the branch that would call it.
+workdir="$tree/workdir"; logs_from="$workdir/logs-from"; tools_ran="$tree/tools-ran"
+: > "$tools_ran"
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 . "$tree/cleanup.sh"
 discard_old_logs
+# A case that needs a check to pass before the step that fails names a script
+# here, run between the start of the run and its failure.
+[ -z "$between" ] || . "$between"
 run_cleanup
 RUN
 # d. a run that died before it wrote a log leaves no empty directory to upload,
@@ -1761,7 +1774,7 @@ RUN
 early="$logs_tree/early"
 mkdir -p "$early/workdir"
 cp "$logs_tree/cleanup.sh" "$early/"
-: > "$early/workdir/started"
+: > "$early/workdir/logs-from"
 mkdir -p "$early/fakeroot/dist/logs"
 printf 'an earlier failure\n' > "$early/fakeroot/dist/logs/earlier-failure.log"
 early_rc=0
@@ -1783,9 +1796,9 @@ make_run() { # make_run <dir>: a work directory holding two of the logs and the 
     rm -rf "$1"
     mkdir -p "$1/workdir"
     cp "$logs_tree/cleanup.sh" "$1/"
-    : > "$1/workdir/started"
-    # The stamp is the run's own first file and the logs come a second later, as
-    # they do in the run; -nt is read at a second's resolution, so the order has
+    : > "$1/workdir/logs-from"
+    # The floor comes first and the logs a second later, as step() and the check
+    # after it do; the times are read at a second's resolution, so the order has
     # to be a second apart to be the order.
     sleep 1
     printf 'auval said no\n'        > "$1/workdir/auval.log"
@@ -1860,7 +1873,55 @@ else
     printf 'FAIL  %s: VOXATL_LOG_DIR was not honoured (%s)\n' "$name" "$(tr '\n' '|' < "$here/out")"
     problems=$((problems + 1))
 fi
-rm -f "$stale_log" "$fresh_log"
+# e. a failure after a check that passed keeps the failing step's log, and only
+#    it. A build that stops at the host test has written a dozen logs by then,
+#    every one of them a check that said yes; handing those over beside the
+#    failure is how a reader opens eleven passes and misses the one that stopped
+#    the run. The boundary is the run's own step(), extracted above and called
+#    between the two writes, so what is tested is the line that moves the floor
+#    and not a fixture's idea of one — and the passing check's log is still where
+#    it wrote it, because the counts step reads those afterwards.
+after="$logs_tree/after"
+mkdir -p "$after/workdir"
+cp "$logs_tree/cleanup.sh" "$after/"
+parity_log="/tmp/voxatl-fixture.parity.log"
+host_log="/tmp/voxatl-fixture.host_test.log"
+cat > "$logs_tree/between.sh" <<BETWEEN
+set -u
+printf 'the launcher and the dev server answer alike\n' > "$parity_log"
+# A second apart: the floor is read at a second's resolution, and in a run the
+# steps between two checks give it far more than that.
+sleep 1
+step "running the host test"
+printf 'the host refused the bundles\n' > "$host_log"
+BETWEEN
+after_rc=0
+VOXATL_LOG_DIR="$after/kept" bash "$logs_tree/run.sh" "$after/fakeroot" "$after" 0 \
+    "$logs_tree/between.sh" > "$after/out" 2>&1 || after_rc=$?
+# if rather than $( … || true): a kept directory that does not exist is the
+# failure this case is looking for, and the suite runs under set -e
+# -o pipefail, where ls on a missing directory would end the run instead.
+after_kept=""
+if [ -d "$after/kept" ]; then after_kept="$(ls "$after/kept" | tr '\n' ' ')"; fi
+if [ "$after_rc" -eq 0 ] && [ -f "$after/kept/voxatl-fixture.host_test.log" ] \
+    && [ ! -e "$after/kept/voxatl-fixture.parity.log" ] \
+    && [ -f "$parity_log" ] \
+    && [ "$after_kept" = 'voxatl-fixture.host_test.log ' ]; then
+    printf '  ok    a failure after a check that passed keeps the failing step\047s log alone\n'
+else
+    printf 'FAIL  %s: what was kept is not the failing step\047s log (%s)\n' \
+        "$name" "${after_kept:-nothing}"
+    problems=$((problems + 1))
+fi
+if grep -Fq 'voxatl-fixture.host_test.log' "$after/out" \
+    && ! grep -Fq 'voxatl-fixture.parity.log' "$after/out"; then
+    printf '  ok    and names that one, not the log of the check that passed\n'
+else
+    printf 'FAIL  %s: the failure named the wrong logs (%s)\n' "$name" \
+        "$(tr '\n' '|' < "$after/out")"
+    problems=$((problems + 1))
+fi
+rm -f "$stale_log" "$fresh_log" "$parity_log" "$host_log"
 
 fi
 
