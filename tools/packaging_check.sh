@@ -2,6 +2,7 @@
 # Every suite the packaging run depends on, in one command — not sourced.
 #
 #   bash tools/packaging_check.sh            # the whole set, about a quarter hour
+#   bash tools/packaging_check.sh --fast     # without the two long suites
 #   bash tools/packaging_check.sh <name>...  # only the suites named
 #
 # What tools/build-dmg.sh is worth is held by a dozen suites rather than one: the
@@ -22,6 +23,13 @@
 # after packaging_gates_test.sh has spent its few minutes on mounted images. A
 # failure does not stop the pass: the last line says how many there were, and
 # each failing suite's log is named with its tail below.
+#
+# `--fast` leaves those two out — packaging_gates_test.sh mounts an image for
+# minutes and gate_wiring_test.sh walks the workflows for four — so a change
+# being worked on gets an answer in a minute or two rather than nine. It is not
+# the whole set, and its summary says which two it left out, so a green fast
+# pass is never read as a packaging run that was held. Names given with it still
+# win: `--fast legacy_swap` runs that one suite.
 #
 # Two lists follow, and the guard between them is what keeps this one honest: a
 # suite in tools/ that is in neither is a file nothing here runs, which a green
@@ -53,6 +61,31 @@ all=(legacy_swap auval_step legacy_block notarise_path waits_table bundle_rule
 excluded=(clean_install aax_validate sign_aax bundle_icon_build headless_proof
           juce_pin run_workflow)
 
+# The two that cost minutes, and what --fast leaves out. Parsed before a log
+# directory exists, so a bad flag answers with the usage and leaves nothing.
+long=(packaging_gates gate_wiring)
+fast=0
+named=0
+suites=()
+for arg in "$@"; do
+    case "$arg" in
+        --fast) fast=1 ;;
+        -*) printf 'usage: bash tools/packaging_check.sh [--fast] [suite...]\n' >&2
+            exit 2 ;;
+        *) suites+=("$arg"); named=$((named + 1)) ;;
+    esac
+done
+if [ "$named" -eq 0 ]; then
+    if [ "$fast" -eq 0 ]; then
+        suites=("${all[@]}")
+    else
+        for suite in "${all[@]}"; do
+            case " ${long[*]} " in *" $suite "*) continue ;; esac
+            suites+=("$suite")
+        done
+    fi
+fi
+
 logs="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-suites.XXXXXX")"
 failed=0
 
@@ -82,9 +115,6 @@ for script in tools/*_test.sh; do
     fi
 done
 
-suites=("$@")
-[ "$#" -gt 0 ] || suites=("${all[@]}")
-
 ran=0
 started=$SECONDS
 for suite in "${suites[@]}"; do
@@ -113,6 +143,11 @@ for suite in "${suites[@]}"; do
     fi
 done
 
+# A fast pass answers a different question from the whole set, so it says so
+# before the count rather than after it: a green one is not a held packaging run.
+if [ "$fast" -eq 1 ] && [ "$named" -eq 0 ]; then
+    printf '\nfast  packaging_gates and gate_wiring were not run\n'
+fi
 printf '\npackaging check  %d suite(s) run, %d failed, %ds\n' \
     "$ran" "$failed" "$((SECONDS - started))"
 [ "$failed" -eq 0 ]
