@@ -444,9 +444,9 @@ write_record() {
 # download of dist/logs. One line each, with the logs beside it as the detail.
 write_failure_manifest() { # write_failure_manifest <status>
     local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" said commit
-    # Only beside logs: a step that kept none leaves no directory at all, and a
-    # manifest on its own is not a folder of logs.
-    [ -d "$kept" ] || return 0
+    # Only beside logs, and keep_logs in the same trap is what makes the place:
+    # a step that kept none left no directory, and the redirect below fails into
+    # the silence a check for it would have returned in — one mechanism, not two.
     said="$(sed -n 1p "$workdir/died-with" 2>/dev/null)" || said=""
     # No sentence: the run stopped at a command rather than at a die, and the
     # status says which kind of stop it was. 130 and 143 are the shell's own
