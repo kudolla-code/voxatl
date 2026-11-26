@@ -105,6 +105,14 @@ jobs:
       - name: the bundle rule both scripts carry
         run: bash tools/bundle_rule_test.sh
 
+      # The image's volume root, the other rule the build and the verifier have to
+      # agree about: the list is tools/verify-image.sh's root_expected, and the
+      # stage build-dmg.sh makes is held to it before the image is written. This
+      # drives that check on fixture stages — both directions of a disagreement
+      # cost a second here rather than a refused image at the end of the build.
+      - name: the image's root list, from one place
+        run: bash tools/root_list_test.sh
+
       # The floor rule reads the same headers in two places with different
       # code — an awk one-liner in the verifier, a block parser in the AAX
       # validator — so the two are put to the same compiled binaries, the mixed

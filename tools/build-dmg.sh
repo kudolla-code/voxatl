@@ -238,6 +238,11 @@ printf '%s\n' tools/auval-ceiling.sh tools/auval-step.sh >> "$tools_ran"
 # instead of being cut out of this file between two markers
 . "$root/tools/host-step.sh"
 printf '%s\n' tools/host-step.sh >> "$tools_ran"
+# the image's volume root: the names tools/verify-image.sh allows and the stage
+# that has to match them, read out of that file so the list has one home rather
+# than a copy here and an edit in two places whenever one moves
+. "$root/tools/root-list.sh"
+printf '%s\n' tools/root-list.sh >> "$tools_ran"
 # the supervisor for the waits that must not be stopped: copies and Apple's own
 # tools, where finishing late is recoverable and half a copy is not
 . "$root/tools/slow-watch.sh"
@@ -1486,6 +1491,21 @@ done
 # The fixed rules CMakeLists.txt adds to every compile and archive, named here
 # because they are as much part of what produced the bytes as the cache values.
 record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
+
+# The verifier's root rule and the tree this run stages are one list, and the
+# list lives in tools/verify-image.sh: it refuses an entry it does not hold and
+# can only refuse what it holds, so a name added here would be an image refused at
+# this run's own verification, and a name dropped here would leave an entry the
+# verifier still allows and nothing stages. It is asked before the record is
+# written, so the answer is one of the checks the image carries rather than a line
+# only this terminal saw, and the same function is what tools/root_list_test.sh
+# drives on fixture stages.
+step "checking the volume root against the verifier's list"
+if ! root_out="$(stage_root_check dist/stage "$stamp_name" tools/verify-image.sh)"; then
+    printf '%s\n' "$root_out" | sed 's/^/  /'
+    die "dist/stage and tools/verify-image.sh's root_expected disagree: a name in one and not the other is an image the verifier refuses, or an entry nothing stages (bash tools/root_list_test.sh says which)"
+fi
+note "volume root     dist/stage holds exactly what tools/verify-image.sh allows"
 {
     printf 'VoxAtl — build record\n\n'
     printf 'built           %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"

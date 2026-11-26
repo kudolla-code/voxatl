@@ -1380,6 +1380,17 @@ anchored to their logs by `Tools/readme_counts.py`.
   compare equal and fail where it is called. The packaging run executes it before
   it reads the payload, so a divergence fails the run that would have carried it
   into an image.
+- `tools/root_list_test.sh`: the image's volume root, held to one list. The list
+  is `tools/verify-image.sh`'s `root_expected`, and `tools/root-list.sh` is the
+  parser the packaging run and `tools/clean_install_test.sh` both read it through;
+  this suite drives the stage check on fixture stages built from that array, so
+  it moves with the list and fails only when the check is wrong. Its cases are
+  the two directions nothing else sees: a name the build stages and the list
+  lacks — an image refused at the verifier's root check, twenty minutes in — and
+  a name the list keeps that the build has stopped staging, an entry a stray
+  could ride in under. It also holds the `--no-checks` record name, the
+  conditional `Plug-Ins-10.11`, and that `tools/build-dmg.sh` calls the check
+  once, before `hdiutil create`, with the module sourced.
 - `tools/gate_wiring_test.sh`: every `tools/*_test.sh` is run by a step and
   named in one of these bullets. A suite nothing runs is a file, not a gate —
   `tools/legacy_swap_test.sh` sat in the tree unwired until this test existed —

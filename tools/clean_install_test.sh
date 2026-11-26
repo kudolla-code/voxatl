@@ -40,6 +40,7 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/root-list.sh"
 image="${1:-$root/dist/VoxAtl.dmg}"
 host_test="${HOST_TEST:-$root/native/build/host_test_artefacts/Release/host_test}"
 # host_test holds dyld's real path for the bundle it loaded against the path it was
@@ -150,17 +151,15 @@ fi
 # The image's root is the verifier's list, not a second copy of it: a name added
 # to tools/verify-image.sh's allowlist is required here too, and one removed stops
 # being required, so the two cannot contradict each other after a change to what
-# the image carries. Plug-Ins-10.11 is the one entry not required of every image —
+# the image carries. The parser is tools/root-list.sh's, which the packaging run
+# reads the same array through, so there is one list and one way of reading it. Plug-Ins-10.11 is the one entry not required of every image —
 # only a run that could load it stages it, and the verifier appends it only when
 # the volume has it — so nothing outside the verifier's list may ride in the root,
 # and that entry is required only of an image that carries it.
-verifier_list() { # verifier_list <array>: the quoted names that array holds
-    sed -n "/^$1=(/,/)/p" "$root/tools/verify-image.sh" | grep -o '"[^"]*"' | tr -d '"'
-}
 verifier_root=()
 while IFS= read -r name; do
     verifier_root+=("$name")
-done < <(verifier_list root_expected)
+done < <(root_allowlist "$root/tools/verify-image.sh" root_expected)
 if [ "${#verifier_root[@]}" -ge 5 ]; then
     ok "the verifier's root list could be read (${#verifier_root[@]} names)"
 else
