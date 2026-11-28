@@ -40,7 +40,11 @@
 # The ticket is stapled to the disk image, not to the app: the app's executable is
 # the launcher script, and Gatekeeper checks the ticket on the image the app
 # arrived in.
-set -euo pipefail
+#
+# `E` is errtrace, and it is part of the error handling below rather than an extra:
+# bash does not pass a trap into a function without it, and every command a step
+# takes is inside one.
+set -eEuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -87,6 +91,54 @@ die()  {
     fi
     printf 'error: %s\n' "$*" >&2
     exit 1
+}
+
+# Which command stopped the run, written beside die()'s sentence and read by the
+# same manifest the exit trap writes: `set -e` ends the shell at the first command
+# that fails and says nothing of its own, so without this the one line a reader has
+# could only say that a command had.
+#
+# The line is the shell's own answer, and it is printed only where it is the
+# command's line: given a failure inside a function, bash 3.2 — this Mac's
+# /bin/bash, and the floor these scripts run on — answers with the line the
+# function's body began on, which would send a reader to `host_check() {`. Inside a
+# function the function is named in the line's place; the command is printed either
+# way.
+#
+# Only from the run's own shell. A command substitution whose status was read is
+# not what stopped anything, and the trap fires in its subshell too; the command
+# that does stop the run fails in the shell that exits, and fires it there.
+failed_at() { # failed_at <file> <line> <function> <command>
+    local file="$1" line="$2" where="$3" command="$4"
+    # The exit trap is closing down, so a failure here is the report going
+    # unwritten rather than the reason the run stopped.
+    [ -z "${shutting_down:-}" ] || return 0
+    [ "${BASH_SUBSHELL:-0}" -eq 0 ] || return 0
+    [ -n "${workdir:-}" ] && [ -d "$workdir" ] || return 0
+    file="${file#"$root"/}"
+    # One line per field in the manifest, so a compound's newlines are folded: the
+    # shell reports the text it was about to run, which can be several lines long.
+    command="${command//$'\n'/ }"
+    # `|| true`: a write that fails must not fail a second time through the trap
+    # that sent it here.
+    if [ -n "$where" ]; then
+        printf '%s (in %s): %s\n' "$file" "$where" "$command" \
+            > "$workdir/failed-at" || true
+    else
+        printf '%s:%s: %s\n' "$file" "$line" "$command" \
+            > "$workdir/failed-at" || true
+    fi
+    return 0
+}
+
+# The trap itself, installed beside the exit trap below. A function rather than the
+# `trap` line in place, so the test that drives failed_at arms the trap the run
+# arms instead of one it wrote for the fixture.
+watch_failures() {
+    # `$BASH_SOURCE`, `$LINENO` and `$FUNCNAME` are element 0 of their arrays, and
+    # they are expanded here, in the trap, which is what makes them the failure's:
+    # inside failed_at they are that function's own line and file.
+    trap 'failed_at "$BASH_SOURCE" "$LINENO" "${FUNCNAME:-}" "$BASH_COMMAND"' ERR
 }
 
 # This file's own syntax, before a run is trusted to it: an unbalanced quote leaves
@@ -389,6 +441,10 @@ keep_logs() {
     return 0
 }
 run_cleanup() { # the exit trap: a failed run's logs, then the work directory
+    # Anything that fails from here is the report being written, not the run, so
+    # the ERR trap stops recording: one of those would replace the command that
+    # actually stopped it with a copy of the record that could not be written.
+    shutting_down=1
     if [ "$build_ok" -ne 1 ]; then
         # The record first, so keep_logs has one to copy: a value the run never
         # reached is written as such, and this directory is about to go.
@@ -443,7 +499,7 @@ write_record() {
 # were in or what the run was asked to do — and the job log that does is not in a
 # download of dist/logs. One line each, with the logs beside it as the detail.
 write_failure_manifest() { # write_failure_manifest <status>
-    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" said commit
+    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" said commit at
     # Only beside logs, and keep_logs in the same trap is what makes the place:
     # a step that kept none left no directory, and the redirect below fails into
     # the silence a check for it would have returned in — one mechanism, not two.
@@ -458,6 +514,9 @@ write_failure_manifest() { # write_failure_manifest <status>
             130|143) said="a signal stopped the run before it said why" ;;
             *)       said="a command failed without a word" ;;
         esac
+        # Where that command was, from the ERR trap: only this stop has a command
+        # to name — a signal runs no ERR trap, and a die wrote its sentence above.
+        at="$(sed -n 1p "$workdir/failed-at" 2>/dev/null)" || at=""
     fi
     # The record's own commit line without its label: the state the sources were
     # in when this run read them, which is what a reader has to check out.
@@ -468,12 +527,15 @@ write_failure_manifest() { # write_failure_manifest <status>
         printf 'step       %s\n' "${current_step:-before the first step}"
         printf 'status     %s\n' "$1"
         printf 'reason     %s\n' "$said"
+        [ -z "$at" ] || printf 'at         %s\n' "$at"
         printf 'commit     %s\n' "$commit"
         printf 'arguments  %s\n' "${run_arguments:-none}"
     } > "$kept/failure.txt" 2>/dev/null || return 0
     printf '  %s\n' "${kept#"$root"/}/failure.txt"
 }
 legacy_swap_traps 'run_cleanup' failure_status
+# And which command the shell stopped at, for that trap's manifest.
+watch_failures
 tools_base=0
 fingerprint() { shasum -a 256 "$1" | cut -c1-12; }
 python3() {  # remember the script a step is running, then run it for real

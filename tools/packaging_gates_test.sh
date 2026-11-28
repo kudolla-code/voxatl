@@ -1932,6 +1932,12 @@ awk '/^write_record\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 awk '/^die\(\)/ {on=1} on {print} on && /^\}$/ {exit}' \
     tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+# The ERR trap's pair comes out with them: the trap is what records the command a
+# stop happened at, and the manifest reads what it wrote.
+awk '/^failed_at\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
+awk '/^watch_failures\(\) \{/ {on=1} on {print} on && /^\}$/ {exit}' \
+    tools/build-dmg.sh >> "$logs_tree/cleanup.sh"
 if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
     && grep -q '^discard_old_logs() {' "$logs_tree/cleanup.sh" \
     && grep -q '^keep_logs() {' "$logs_tree/cleanup.sh" \
@@ -1939,9 +1945,11 @@ if [ "$(tail -1 "$logs_tree/cleanup.sh")" = '}' ] \
     && grep -q '^step() {' "$logs_tree/cleanup.sh" \
     && grep -q '^write_failure_manifest() {' "$logs_tree/cleanup.sh" \
     && grep -q '^write_record() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^failed_at() {' "$logs_tree/cleanup.sh" \
+    && grep -q '^watch_failures() {' "$logs_tree/cleanup.sh" \
     && grep -q '^die()' "$logs_tree/cleanup.sh"; then
-    printf '  ok    the cleanup, its manifest, the step and the die come out of %s\n' \
-        build-dmg.sh
+    printf '  ok    the cleanup, its manifest, the step, the die and the trap\n'
+    printf '        come out of %s\n' build-dmg.sh
 else
     printf 'FAIL  %s: a function the trap runs did not come out of build-dmg.sh\n' "$name"
     problems=$((problems + 1))
@@ -1961,6 +1969,8 @@ cat > "$logs_tree/run.sh" <<'RUN'
 set -u
 root="$1"; tree="$2"; build_ok="$3"; between="${4:-}"
 step_name="${5:-the check that failed}"; failure_status="${6:-1}"
+# The seventh argument is the word errexit: the cases that stop at a command run
+# under the run's own `set -e`.
 # What the run's own functions expect on the way in: the tool list step() reads,
 # the list of logs it begins with, the record line the manifest prints and the
 # arguments the run was given. The status is the trap's, which reads it before
@@ -1976,6 +1986,15 @@ fingerprint() { printf '000000000000'; }
 : > "$tools_ran"
 . "$tree/cleanup.sh"
 discard_old_logs
+# The run's own errexit, for the cases that stop at a command: `set -e` is what
+# ends the shell there, and the ERR trap the run arms is what records the command
+# it ended at. The exit trap hands run_cleanup the status the shell was leaving
+# with, the way legacy_swap_traps does for the real run.
+if [ "${7:-}" = errexit ]; then
+    set -eE
+    watch_failures
+    trap 'failure_status=$?; run_cleanup' EXIT
+fi
 # The step begins here, so the logs already there are the ones it may not hand
 # over. A case that needs a check to pass before the step that fails — or a step
 # boundary of its own — sources a script here and writes the logs itself.
@@ -2246,6 +2265,90 @@ for stop in 143 1; do
         problems=$((problems + 1))
     fi
 done
+# h. a command that printed nothing. `set -e` ends the run at the first command
+#    that fails, and the shell says nothing of its own, so the ERR trap records
+#    what it was and where: the manifest prints both beside the reason. The line
+#    the case expects is counted out of the shim rather than written here, since
+#    the shell's answer is the one that has to be right.
+cat > "$logs_tree/between-errtrap.sh" <<ERTRAP
+printf 'the host test said nothing\n' > "\$workdir/host_test.log"
+false
+ERTRAP
+errtrap="$(grep -n '^false$' "$logs_tree/between-errtrap.sh" | cut -d: -f1)"
+errtrap_run="$logs_tree/errtrap"
+make_run "$errtrap_run"
+errtrap_rc=0
+bash "$logs_tree/run.sh" "$errtrap_run/fakeroot" "$errtrap_run" 0 \
+    "$logs_tree/between-errtrap.sh" "running the host test" 1 errexit \
+    > "$errtrap_run/out" 2>&1 || errtrap_rc=$?
+errtrap_manifest="$errtrap_run/fakeroot/dist/logs/failure.txt"
+if [ "$errtrap_rc" -eq 1 ] \
+    && grep -Fxq 'reason     a command failed without a word' \
+        "$errtrap_manifest" 2>/dev/null \
+    && grep -Fxq "at         $logs_tree/between-errtrap.sh:$errtrap: false" \
+        "$errtrap_manifest" 2>/dev/null; then
+    printf '  ok    and a command that failed without a word is named with its line\n'
+else
+    printf 'FAIL  %s: a bare false was not named and placed (%s)\n' "$name" \
+        "$(sed -n '1,7p' "$errtrap_manifest" 2>/dev/null | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# i. the same inside a function. bash 3.2 answers the ERR trap with the line the
+#    function's body began on, not the command's, so a line printed there would
+#    send a reader to `inner() {` a few lines above the failure. The function is
+#    named in its place, and the case holds the line out by matching all of it.
+cat > "$logs_tree/between-errtrap-fn.sh" <<ERTRAPFN
+inner() {
+    printf 'the host test said nothing\n' > "\$workdir/host_test.log"
+    false
+}
+inner
+ERTRAPFN
+errtrap_fn="$logs_tree/errtrap-fn"
+make_run "$errtrap_fn"
+errtrap_fn_rc=0
+bash "$logs_tree/run.sh" "$errtrap_fn/fakeroot" "$errtrap_fn" 0 \
+    "$logs_tree/between-errtrap-fn.sh" "running the host test" 1 errexit \
+    > "$errtrap_fn/out" 2>&1 || errtrap_fn_rc=$?
+errtrap_fn_manifest="$errtrap_fn/fakeroot/dist/logs/failure.txt"
+if [ "$errtrap_fn_rc" -eq 1 ] \
+    && grep -Fxq "at         $logs_tree/between-errtrap-fn.sh (in inner): false" \
+        "$errtrap_fn_manifest" 2>/dev/null; then
+    printf '  ok    and one inside a function names the function, not the line it began on\n'
+else
+    printf 'FAIL  %s: a false inside a function was given a line it does not own (%s)\n' \
+        "$name" "$(sed -n '1,7p' "$errtrap_fn_manifest" 2>/dev/null | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# j. a command that failed where its status was read is not what stopped the run.
+#    The trap fires in that substitution's subshell too, so the note it wrote must
+#    not outlive the handling of it: a run that leaves through an exit of its own —
+#    a step that stops itself rather than failing a command — runs no ERR trap at
+#    all, and would otherwise inherit that note and print it as where it stopped.
+#    A manifest that cannot say where is right; one naming a command the run
+#    carried on past is worse than nothing.
+cat > "$logs_tree/between-errtrap-stale.sh" <<ERTRAPSTALE
+printf 'the host test said nothing\n' > "\$workdir/host_test.log"
+x="\$(false)" || true
+exit 1
+ERTRAPSTALE
+errtrap_stale="$logs_tree/errtrap-stale"
+make_run "$errtrap_stale"
+errtrap_stale_rc=0
+bash "$logs_tree/run.sh" "$errtrap_stale/fakeroot" "$errtrap_stale" 0 \
+    "$logs_tree/between-errtrap-stale.sh" "running the host test" 1 errexit \
+    > "$errtrap_stale/out" 2>&1 || errtrap_stale_rc=$?
+stale_manifest="$errtrap_stale/fakeroot/dist/logs/failure.txt"
+if [ "$errtrap_stale_rc" -eq 1 ] \
+    && grep -Fxq 'reason     a command failed without a word' \
+        "$stale_manifest" 2>/dev/null \
+    && ! grep -Fq 'at         ' "$stale_manifest" 2>/dev/null; then
+    printf '  ok    and a stop with no failed command of its own names no place\n'
+else
+    printf 'FAIL  %s: a handled failure was reported as the stop (%s)\n' "$name" \
+        "$(sed -n '1,7p' "$stale_manifest" 2>/dev/null | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
 rm -f "$stale_log" "$fresh_log" "$parity_log" "$host_log" "$rewritten"
 
 fi

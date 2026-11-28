@@ -2338,7 +2338,15 @@ The headless proof, and why this Mac cannot show it:
     the shell was leaving with — read by the exit trap before the restore, which
     answers 0 whoever it puts back; where no sentence was recorded the status
     decides the reason, 130 or 143 naming the signal that stopped the run and
-    anything else a command that failed without a word — the commit the run
+    anything else a command that failed without a word, with the command and where
+    the shell was when it ran: an ERR trap records the text the shell was about to
+    run and the file it came from, adding the line where the shell's answer is
+    that command's own and naming the function in the line's place where it is
+    not — bash 3.2 answers a failure inside a function with the line the
+    function's body began on, and a line a reader would follow to `host_check() {`
+    is worse than none; the trap records nothing from a command substitution's
+    subshell, so a failure whose status was read leaves no note to be mistaken
+    for the stop — the commit the run
     started from and the arguments it was given, one line each, because a
     download of `dist/logs` has no job log beside it to say what it is a
     download of. Beside those logs go the
@@ -2354,14 +2362,19 @@ The headless proof, and why this Mac cannot show it:
     the same instant, which is how a passing dev-parity log rode into `dist/logs`
     beside the failure. Names alone fail the other way: a path an earlier build
     left would drop a log the failing check has just rewritten. That cleanup, its
-    manifest and record writer, the step that records the checksums and the die
-    whose sentence the manifest prints are still extracted out of `build-dmg.sh`
-    and driven with
+    manifest and record writer, the step that records the checksums, the die whose
+    sentence the manifest prints and the ERR trap that records the command are
+    still extracted out of `build-dmg.sh` and driven with
     shims — a failure after dev parity keeps the host test's log and not parity's
     with their times made identical, a log an earlier build left at the failing
     check's own path is kept once it is rewritten, and the manifest names the step,
     the sentence, the status, the commit and the arguments, or says that a signal
-    left no sentence — while the
+    left no sentence; a shim that runs a bare `false` proves the line recorded for
+    it, counted out of the shim itself, one that runs `false` inside a
+    function proves the function is named where a line would send a reader to the
+    body's first line, and one that leaves through an `exit` of its own after
+    handling a failure proves that handled failure is not passed off as the stop
+    that ended the run — while the
     three host steps are called as the functions the run calls, so a reworded
     comment in the run is no longer a change to the test, and the one call site
     each keeps in `build-dmg.sh` is what the suite pins. A stub
