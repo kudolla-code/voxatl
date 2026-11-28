@@ -78,6 +78,20 @@ step() {
     # The step a failure belongs to, for the manifest the trap writes beside the
     # logs: nobody reading a download of dist/logs has the job log that said it.
     current_step="$*"
+    # And the one stop that leaves no manifest at all: a SIGKILL, or a step
+    # timeout that reaches for the process group, ends the shell before any trap
+    # runs, so no log is copied and nothing is written up. This marker is then
+    # the whole of what the run says — which step was in flight — and it is in the
+    # directory the job uploads, because the work directory is not. Every stop
+    # that does reach the trap removes it: failure.txt names the step itself.
+    mkdir -p "$kept_dir" 2>/dev/null || true
+    {
+        printf 'voxatl build in flight\n'
+        printf 'step       %s\n' "$*"
+        printf 'started    %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+        printf 'pid        %s\n' "$$"
+        printf 'arguments  %s\n' "${run_arguments:-none}"
+    } > "$kept_dir/in-flight" 2>/dev/null || true
     printf '\n== %s\n' "$*"
 }
 say()  { printf '%s\n' "$*"; }
@@ -178,14 +192,18 @@ while [ $# -gt 0 ]; do
 done
 
 # ---- what a failed run leaves behind --------------------------------------
+# Where that is: the directory a job uploads, named once so the clear below, the
+# marker step() leaves in it and the trap that reads them all mean one place.
+kept_dir="${VOXATL_LOG_DIR:-$root/dist/logs}"
 # Cleared here, before anything is checked or built, and not when a later run
 # fails: the directory is where a failure's logs go, so an older failure's logs
 # left in it would be read as this run's, and a directory nobody has opened since
-# would outlive the tree that produced it. Nothing recreates it unless this run
-# writes a log it has to keep, so a run that dies before its first one — a missing
-# source below, a compiler that will not configure — leaves none behind either.
+# would outlive the tree that produced it — the marker of a run killed outright
+# included. Nothing recreates it unless this run reaches a step or writes a log it
+# has to keep, so a run that dies before either — a missing source below, a
+# compiler that will not configure — leaves none behind either.
 discard_old_logs() {
-    rm -rf "${VOXATL_LOG_DIR:-$root/dist/logs}"
+    rm -rf "$kept_dir"
 }
 discard_old_logs
 
@@ -398,7 +416,7 @@ build_ok=0
 failure_status=0
 logs_before="$workdir/logs-before"
 keep_logs() {
-    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" log log_line extra copied=0
+    local kept="$kept_dir" log log_line extra copied=0
     # No step was reached, so this run wrote nothing to hand over.
     [ -f "$logs_before" ] || return 0
     for log in "$workdir"/*.log /tmp/voxatl-*.log; do
@@ -410,9 +428,9 @@ keep_logs() {
         log_line="$(cksum "$log" 2>/dev/null)"
         [ -n "$log_line" ] || continue
         grep -qxF -- "$log_line" "$logs_before" && continue
-        # The directory is made only once there is something in it, so a step
-        # that wrote no log leaves no empty one behind; whatever an earlier
-        # failure left was cleared when this run started.
+        # step() made this directory for the marker it leaves there, and the run
+        # cleared what an earlier failure left when it started; the mkdir below is
+        # only the fallback for a directory that went away under it.
         if [ "$copied" -eq 0 ]; then
             mkdir -p "$kept" || return 0
             copied=1
@@ -445,6 +463,11 @@ run_cleanup() { # the exit trap: a failed run's logs, then the work directory
     # the ERR trap stops recording: one of those would replace the command that
     # actually stopped it with a copy of the record that could not be written.
     shutting_down=1
+    # The step in flight is over as soon as a trap runs: what happened is written
+    # up below, and the manifest names the step itself. What the marker is for is
+    # the stop that never gets here — a kill, a timeout — so it goes first, before
+    # the listing that says what this failure kept.
+    rm -f "$kept_dir/in-flight"
     if [ "$build_ok" -ne 1 ]; then
         # The record first, so keep_logs has one to copy: a value the run never
         # reached is written as such, and this directory is about to go.
@@ -452,6 +475,11 @@ run_cleanup() { # the exit trap: a failed run's logs, then the work directory
         keep_logs
         write_failure_manifest "$failure_status"
     fi
+    # A green run leaves none of it: the directory step() made for its marker goes
+    # with the marker, so a checkout that built cleanly grows no dist/logs. A
+    # failed one keeps it — its failure.txt is the account of a stop that wrote
+    # nothing else — and rmdir refuses, quietly, because it is not empty.
+    rmdir "$kept_dir" 2>/dev/null || true
     rm -rf "$workdir"
 }
 # The record the image carries, written where a failed run can reach it too:
@@ -499,10 +527,13 @@ write_record() {
 # were in or what the run was asked to do — and the job log that does is not in a
 # download of dist/logs. One line each, with the logs beside it as the detail.
 write_failure_manifest() { # write_failure_manifest <status>
-    local kept="${VOXATL_LOG_DIR:-$root/dist/logs}" said commit at
-    # Only beside logs, and keep_logs in the same trap is what makes the place:
-    # a step that kept none left no directory, and the redirect below fails into
-    # the silence a check for it would have returned in — one mechanism, not two.
+    local kept="$kept_dir" said commit at
+    # The place is step()'s: it made this directory for its marker, so a failed
+    # run that kept no log still leaves this one file, and a reader of a download
+    # has the step, the reason and the commit even when there is nothing else to
+    # read. The redirect answers for the stop that never reached a step — no
+    # directory, no step to name, and nothing a manifest could say that the job
+    # log does not.
     said="$(sed -n 1p "$workdir/died-with" 2>/dev/null)" || said=""
     # No sentence: the run stopped at a command rather than at a die, and the
     # status says which kind of stop it was. 130 and 143 are the shell's own

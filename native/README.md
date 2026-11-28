@@ -2339,7 +2339,14 @@ The headless proof, and why this Mac cannot show it:
     leave a check that passed where it wrote, name each file it kept so a remote
     reader knows what to fetch, clear that directory when the run starts so an
     older failure's logs are never handed over as this one's, and leave a run
-    that wrote no log with no directory at all. Beside those logs it writes
+    that wrote no log with the manifest rather than an empty directory. The
+    directory is `step()`'s: made at the first step and given an `in-flight`
+    marker naming the step, when it began, its pid and the arguments, because a
+    SIGKILL or a step timeout ends the shell before any trap runs, and that
+    marker — in the directory a job uploads, not the work directory the trap
+    owns — is the whole of what such a run says. Every stop that reaches the trap
+    removes it, `failure.txt` naming the step itself, and a green run leaves
+    neither. Beside the logs — alone when the run kept none — it writes
     `failure.txt`: the step it died in, the sentence the run printed, the status
     the shell was leaving with — read by the exit trap before the restore, which
     answers 0 whoever it puts back; where no sentence was recorded the status
@@ -2380,7 +2387,8 @@ The headless proof, and why this Mac cannot show it:
     function proves the function is named where a line would send a reader to the
     body's first line, and one that leaves through an `exit` of its own after
     handling a failure proves that handled failure is not passed off as the stop
-    that ended the run — while the
+    that ended the run, and one that signals its own shell to SIGKILL proves the
+    marker is what a run no trap reaches leaves — while the
     three host steps are called as the functions the run calls, so a reworded
     comment in the run is no longer a change to the test, and the one call site
     each keeps in `build-dmg.sh` is what the suite pins. A stub

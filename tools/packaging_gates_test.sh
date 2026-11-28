@@ -1977,6 +1977,9 @@ step_name="${5:-the check that failed}"; failure_status="${6:-1}"
 # the restore runs; a case that writes no sentence is a run that stopped without
 # one, and the status alone says whether a signal or a failed command did it.
 workdir="$tree/workdir"; logs_before="$workdir/logs-before"; tools_ran="$tree/tools-ran"
+# The directory the run keeps a failure in: step() makes it and leaves the marker
+# there, so the fixture hands the functions the same path the run computes.
+kept_dir="${VOXATL_LOG_DIR:-$root/dist/logs}"
 record_file="$workdir/record"
 record_state="commit         0123456789ab"
 run_arguments="--install-here --no-checks"
@@ -2002,10 +2005,11 @@ step "$step_name"
 [ -z "$between" ] || . "$between"
 run_cleanup
 RUN
-# d. a run that died before it wrote a log leaves no empty directory to upload,
-#    and the one an earlier failure left is gone rather than renamed to this run.
-#    Before the /tmp fixture below exists, so this step begins with whatever old
-#    logs are there and writes none of its own.
+# d. a run that died before it wrote a log. The directory exists anyway — step()
+#    made it for the marker — so what this leaves is the manifest alone: the
+#    marker goes with the trap that runs, and the file an earlier failure left is
+#    gone rather than renamed to this run. Before the /tmp fixture below exists,
+#    so this step begins with whatever old logs are there and writes none.
 early="$logs_tree/early"
 mkdir -p "$early/workdir"
 cp "$logs_tree/cleanup.sh" "$early/"
@@ -2013,11 +2017,16 @@ mkdir -p "$early/fakeroot/dist/logs"
 printf 'an earlier failure\n' > "$early/fakeroot/dist/logs/earlier-failure.log"
 early_rc=0
 bash "$logs_tree/run.sh" "$early/fakeroot" "$early" 0 > "$early/out" 2>&1 || early_rc=$?
-if [ "$early_rc" -eq 0 ] && [ ! -e "$early/fakeroot/dist/logs" ] \
+early_kept=""
+if [ -d "$early/fakeroot/dist/logs" ]; then
+    early_kept="$(ls "$early/fakeroot/dist/logs" | tr '\n' ' ')"
+fi
+if [ "$early_rc" -eq 0 ] && [ "$early_kept" = 'failure.txt ' ] \
     && ! grep -Fq 'logs kept in' "$early/out"; then
-    printf '  ok    and a failure with no log at all leaves nothing to upload\n'
+    printf '  ok    and a failure with no log leaves the manifest, with no marker beside it\n'
 else
-    printf 'FAIL  %s: a run with no logs made a directory or named one (%s)\n' "$name" "$(tr '\n' '|' < "$early/out")"
+    printf 'FAIL  %s: a run with no logs kept %s (%s)\n' "$name" \
+        "${early_kept:-nothing}" "$(tr '\n' '|' < "$early/out")"
     problems=$((problems + 1))
 fi
 # Leftovers from an earlier run of this suite go first: each case rewrites its
@@ -2347,6 +2356,34 @@ if [ "$errtrap_stale_rc" -eq 1 ] \
 else
     printf 'FAIL  %s: a handled failure was reported as the stop (%s)\n' "$name" \
         "$(sed -n '1,7p' "$stale_manifest" 2>/dev/null | tr '\n' '|')"
+    problems=$((problems + 1))
+fi
+# k. a run killed outright. A SIGKILL runs no trap at all: no log is copied, no
+#    failure.txt is written and the work directory is left behind on the machine
+#    that goes with the job. The marker step() wrote before the step began is the
+#    whole of it, which is why it lives in the directory a job uploads rather than
+#    in the work directory the trap owns. The kill is the fixture signalling its
+#    own shell, because the claim is about what survives a shell that never
+#    reaches a trap.
+cat > "$logs_tree/between-killed.sh" <<KILLED
+printf 'half a line' > "\$workdir/host_test.log"
+kill -9 \$\$
+KILLED
+killed="$logs_tree/killed"
+make_run "$killed"
+killed_rc=0
+bash "$logs_tree/run.sh" "$killed/fakeroot" "$killed" 0 \
+    "$logs_tree/between-killed.sh" "running the host test" \
+    > "$killed/out" 2>&1 || killed_rc=$?
+killed_marker="$killed/fakeroot/dist/logs/in-flight"
+if [ "$killed_rc" -eq 137 ] && [ -f "$killed_marker" ] \
+    && grep -Fxq 'step       running the host test' "$killed_marker" \
+    && [ ! -e "$killed/fakeroot/dist/logs/failure.txt" ] \
+    && [ ! -e "$killed/fakeroot/dist/logs/host_test.log" ]; then
+    printf '  ok    and a killed run leaves the step it was in, where the job uploads it\n'
+else
+    printf 'FAIL  %s: a killed run left %s (rc %s)\n' "$name" \
+        "$(ls "$killed/fakeroot/dist/logs" 2>/dev/null | tr '\n' ' ')" "$killed_rc"
     problems=$((problems + 1))
 fi
 rm -f "$stale_log" "$fresh_log" "$parity_log" "$host_log" "$rewritten"
