@@ -456,14 +456,16 @@ jobs:
       # step. That last one matters most when it is the step that failed: its
       # FAIL line and the log the script printed are the only account of what the
       # image's installer did, and scrollback is gone once the job ends. Uploaded
-      # only on failure, so a good run ships only the image.
+      # only on failure or cancellation, so a good run ships only the image: a
+      # cancelled proof is the one whose snapshots say what it had already changed
+      # on this Mac, and the keychain step below still has to put that back.
       #
       # They live outside the workspace — Application Support, and the runner's
       # temp directory — neither of which upload-artifact can name (no `~`, no
       # $HOME and no $RUNNER_TEMP in a `path`), so they are copied into the
       # workspace first.
       - name: keep the proof's record
-        if: failure()
+        if: failure() || cancelled()
         run: |
           set -eu
           record="$HOME/Library/Application Support/VoxAtl/headless-proof"
@@ -479,7 +481,7 @@ jobs:
           fi
 
       - name: the snapshots and the restore script
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: headless-diagnostics

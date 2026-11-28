@@ -1106,8 +1106,13 @@ for suite in auval_step_test step_bodies_test release_check_test gate_wiring_tes
     fi
 done
 
-# And every job that runs them uploads that directory when it failed — the gate's
-# two, and the packaging job, whose own keeper runs for its own reasons.
+# And every job that runs them uploads that directory when it failed or was
+# cancelled — the gate's two, and the packaging job, whose own keeper runs for its
+# own reasons. Cancellation counts: cancelling signals the shell, whose exit trap
+# keeps the logs it had, and the job log that would otherwise explain them goes
+# with the machine — it is the 143 stop build-dmg.sh's manifest describes, and the
+# run nobody can ask afterwards.
+logs_if="failure() || cancelled()"
 for want in "gate-wiring.yml wiring" "gate-wiring.yml bash32" "clean-package.yml package"; do
     wf="${want% *}"; job="${want#* }"
     got="$(ruby -ryaml -e '
@@ -1115,18 +1120,48 @@ for want in "gate-wiring.yml wiring" "gate-wiring.yml bash32" "clean-package.yml
         job = (w["jobs"] || {})[ARGV[1]]
         found = job.is_a?(Hash) && Array(job["steps"]).any? do |s|
             next false unless s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/upload-artifact")
-            next false unless s["if"].to_s.strip == "failure()"
+            next false unless s["if"].to_s.strip == ARGV[2]
             path = s["with"].is_a?(Hash) ? s["with"]["path"].to_s : ""
             path.split("\n").map(&:strip).include?("dist/logs")
         end
         puts(found ? "yes" : "no")
-    ' "$root/.github/workflows/$wf" "$job" 2>&1)"
+    ' "$root/.github/workflows/$wf" "$job" "$logs_if" 2>&1)"
     if [ "$got" = yes ]; then
-        ok "$wf's $job job uploads dist/logs when it fails"
+        ok "$wf's $job job uploads dist/logs when it fails or is cancelled"
     else
-        fail "$wf's $job job does not upload dist/logs on failure, so its suites' logs die with the runner ($got)"
+        fail "$wf's $job job does not upload dist/logs on failure and cancellation"
+        fail "  so a cancelled run's logs die with the machine ($got)"
     fi
 done
+
+# The proof's diagnostics are the same evidence in another shape: the snapshots
+# say what a run had already changed on this Mac and the restore script is how it
+# is put back, which is what a cancelled proof owes as much as a failed one. Both
+# steps are held to the same condition, because the copy is what makes the
+# directory the upload names.
+hp_got="$(ruby -ryaml -e '
+    w = YAML.load_file(ARGV[0])
+    job = (w["jobs"] || {})[ARGV[1]]
+    steps = job.is_a?(Hash) ? Array(job["steps"]) : []
+    cond = ARGV[2]
+    copy = steps.any? do |s|
+        s.is_a?(Hash) && s["if"].to_s.strip == cond &&
+            s["run"].to_s.include?("dist/headless-record")
+    end
+    up = steps.any? do |s|
+        next false unless s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/upload-artifact")
+        next false unless s["if"].to_s.strip == cond
+        path = s["with"].is_a?(Hash) ? s["with"]["path"].to_s : ""
+        path.split("\n").map(&:strip).include?("dist/headless-record")
+    end
+    puts(copy && up ? "yes" : "no")
+' "$root/.github/workflows/headless-proof.yml" proof "$logs_if" 2>&1)"
+if [ "$hp_got" = yes ]; then
+    ok "the proof's diagnostics upload on failure and cancellation too"
+else
+    fail "headless-proof.yml drops the proof's diagnostics on cancellation:"
+    fail "  a cancelled run's snapshots would die with the machine ($hp_got)"
+fi
 
 # The installed Audio Unit's record is that job's whole product — the file that
 # says auval, the AU's ranges and the AU half of host_test were taken rather than

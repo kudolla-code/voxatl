@@ -272,15 +272,21 @@ jobs:
         timeout-minutes: 30
         run: bash tools/packaging_gates_test.sh --phase images
 
-      # The record, and the run's own words, when it failed. The package step
-      # tees its output to $RUNNER_TEMP/package.log, so the verifier's FAIL lines
-      # and the checks around them exist as a file; the runner keeps nothing
-      # afterwards, and a failed run is the one nobody kept a copy of — which is
-      # also the run whose verifier lines someone needs first. A green run
-      # uploads nothing here: its lines are in the job log, and this artifact is
-      # the record.
-      - name: the record and the run's log, when it failed
-        if: failure()
+      # The record, and the run's own words, when it failed or was cancelled. The
+      # package step tees its output to $RUNNER_TEMP/package.log, so the
+      # verifier's FAIL lines and the checks around them exist as a file; the
+      # runner keeps nothing afterwards, and a failed run is the one nobody kept a
+      # copy of — which is also the run whose verifier lines someone needs first. A
+      # green run uploads nothing here: its lines are in the job log, and this
+      # artifact is the record.
+      #
+      # cancelled() as well as failure(): build-dmg.sh turns SIGTERM into an exit
+      # at 143, keeps its logs and writes failure.txt saying a signal stopped it.
+      # A cancelled job is the one whose job log nobody can go back to — the
+      # machine goes before a reader arrives — so under failure() alone that
+      # manifest is thrown away with it.
+      - name: the record and the run's log, when it failed or was cancelled
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: clean-package-record
@@ -297,9 +303,10 @@ jobs:
       # throws away with the machine. The run copies them out to dist/logs before
       # it removes the work directory, so this is a copy of a copy: on a runner
       # it is the only one, and it is what a failure is read from. A green run
-      # keeps none of it.
-      - name: the logs the run's messages point at, when it failed
-        if: failure()
+      # keeps none of it, and a cancelled one keeps them and uploads them for the
+      # reason above: the 143 stop is the manifest nobody else has a copy of.
+      - name: the logs the run's messages point at, when it failed or was cancelled
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: clean-package-logs

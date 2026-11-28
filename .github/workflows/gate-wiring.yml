@@ -131,8 +131,12 @@ jobs:
       # tools/keep-logs.sh copies them to dist/logs before the trap runs, and this
       # is what makes them readable afterwards. A green job uploads nothing: its
       # lines are in the job log, and this artifact is for the failure.
-      - name: the logs a failing suite named
-        if: failure()
+      #
+      # A cancelled job uploads them too, for the same reason: cancelling signals
+      # the shell, whose exit trap keeps the logs it had, and the cancellation is
+      # the one case where the job log is not there to be read afterwards.
+      - name: the logs a failing or cancelled suite left
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: gate-wiring-logs
@@ -189,9 +193,11 @@ jobs:
 
       # The same logs, from the job that runs the same suites on the shell a Mac's
       # steps really have: a suite that passes on 5.1 and fails there is the one
-      # whose failure nobody can read without this.
-      - name: the logs a failing suite named
-        if: failure()
+      # whose failure nobody can read without this. Cancelled as well as failed:
+      # a cancelled suite keeps what it wrote on the way out, and there is no job
+      # log left to read it from.
+      - name: the logs a failing or cancelled suite left
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: gate-wiring-logs-bash32

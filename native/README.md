@@ -1164,8 +1164,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   `build-dmg.sh`, and only an install-capable run stages it into the image, so
   a `--no-install` run validates its `BUILD.txt` and plists and leaves it out.
 - **No failed run has uploaded anything.** The `dist/logs` uploads are read by
-  `tools/gate_wiring_test.sh` — `if: failure()`, the path, in both gate jobs and
-  in the packaging one — and what they would carry is driven at both exits, by
+  `tools/gate_wiring_test.sh` — `if: failure() || cancelled()`, the path, in both
+  gate jobs and in the packaging one — and what they would carry is driven at
+  both exits, by
   `tools/keep-logs.sh` for the suites and by `build-dmg.sh`'s own copy for the
   packaging run. What no run here has done is upload one: an artifact reaches the
   runner's store through a step no walk executes, so `clean-package-record` is
@@ -1526,16 +1527,21 @@ anchored to their logs by `Tools/readme_counts.py`.
   suite list on `macos-14`, because all of it is bash and the steps it guards
   run where `bash` is 3.2: `mapfile`, `${x,,}` or `declare -A` passes on ubuntu
   and fails the step it was written for, and a suite that only ever ran on 5.1
-  would call that green. Both jobs upload `dist/logs` when they fail, and so
-  does the packaging job: a suite writes its scans into a work directory its own
+  would call that green. Both jobs upload `dist/logs` when they fail or are
+  cancelled, and so does the packaging job: a suite writes its scans into a work
+  directory its own
   exit trap removes, and the sentences a failing case prints name files in it,
   so `tools/keep-logs.sh` copies the `.log` files out before the trap runs and
   prints each one by name. The suite drives that keeper — a failing directory
   kept and an earlier failure's file dropped, a passing suite leaving nothing —
   reads the four gate suites for the call in their traps, and reads all three
-  jobs for a `uses: actions/upload-artifact` step under `if: failure()` whose
-  path is `dist/logs`, because either half missing leaves a remote failure
-  unreadable while the other looks right.
+  jobs for a `uses: actions/upload-artifact` step under
+  `if: failure() || cancelled()` whose path is `dist/logs`, because either half
+  missing leaves a remote failure unreadable while the other looks right — and a
+  cancelled one unreadable altogether, since the job log that would stand in for
+  it goes with the machine. It holds the proof's two diagnostic steps to the same
+  condition: a cancelled proof is the one whose snapshots of what it had already
+  changed, and the script that puts them back, are the only account left.
 - `tools/run_workflow.sh`: the workflows' `run:` bodies, executed here in file
   order. This repository has no remote, so no workflow has ever run; `--list`
   prints the plan, `--only <pattern>` walks one step, `--allow-conditional` runs
