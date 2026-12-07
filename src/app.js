@@ -144,7 +144,7 @@ if (view.scale !== null) roll.setMaskVisible(view.scale);
 toggleIn($("maskToggle"), "SCALE", () => roll.showMask, (v) => {
   roll.setMaskVisible(v);
   saveView();
-}).el.title = "scale highlight — gold on the in-key keys and lanes; off gives a plain keyboard, and the tuner still snaps to the scale";
+}).el.title = "scale highlight — gold on the in-key keys and lanes; off gives a plain keyboard, and the key still only breaks exact tuner ties";
 roll.start();
 
 let autoKey = null;

@@ -822,24 +822,24 @@ void checkFormantSpectrum(double rate, int block) {
 
 /* The stage's other job, and the one the run above cannot ask: the shifter moves
    the harmonics, so it also drags the envelope with them, and KEEP has to put
-   the envelope back where the voice put it. The comb is 122 Hz, and in C penta
-   major the next note is C3, 121 cents up, so the tuner really moves the note by
-   a semitone and the shifter would carry the 1.5 kHz resonance up by the same
-   1.072x if nothing cancelled it. So the envelope's displacement is measured
-   twice, on the same pitched render with KEEP on and with it off, against the
-   source's envelope; the output's own f0 is detected from the render, so "the
-   pitch moved" is a measurement and not an assumption. The resonance is 600 Hz
-   half-wide here rather than the vowel's 900: a 7 % move of a broader hump is
-   hard to read on a comb that only samples it every 130 Hz. */
+   the envelope back where the voice put it. The comb is 127.2 Hz, 49 cents below
+   C3, so the nearest note is C3 and the tuner moves the voice by that 49 cents;
+   the shifter would carry the 1.5 kHz resonance up by the same 1.029x if nothing
+   cancelled it. So the envelope's displacement is measured twice, on the same
+   pitched render with KEEP on and with it off, against the source's envelope; the
+   output's own f0 is detected from the render, so "the pitch moved" is a
+   measurement and not an assumption. The resonance is 600 Hz half-wide here
+   rather than the vowel's 900: a 3 % move of a broader hump is hard to read on a
+   comb that only samples it every 127 Hz. */
 void checkFormantPreservation(double rate, int block) {
     const std::string hz = std::to_string(int(rate)) + " Hz";
-    const double source = 122.0;
-    const double target = 130.81; // C3, the penta-major note the tuner picks
+    const double source = 127.2;
+    const double target = 130.81; // C3, the nearest note to 127.2 Hz
 
     voxatl::ChainParams p = baseParams();
     p.pitchOn = true;
     p.key = 0; // C
-    p.scale = voxatl::Scale::pentaMajor;
+    p.scale = voxatl::Scale::major;
     p.strength = 1.0f;
     p.retuneMs = 12.0f;
     p.deessOn = false;
@@ -879,16 +879,16 @@ void checkFormantPreservation(double rate, int block) {
                 "envelope scale keep %.3f, off %.3f\n",
                 hz.c_str(), inF0, outF0[0], movedCents, scale[0], scale[1]);
     check(finite, hz + ": the pitched formant runs stay finite and audible");
-    check(movedCents > 80.0,
+    check(movedCents > 40.0,
           hz + ": the shifter really moves the note (" + std::to_string(int(movedCents))
               + " cents, " + std::to_string(int(inF0)) + " -> " + std::to_string(int(outF0[0]))
               + " Hz)");
     check(std::fabs(outF0[0] - target) / target < 0.02,
-          hz + ": and lands on the scale's C3 (" + std::to_string(outF0[0]) + " Hz)");
+          hz + ": and lands on the nearest note C3 (" + std::to_string(outF0[0]) + " Hz)");
     check(std::fabs(scale[0] - 1.0) < 0.03,
           hz + ": KEEP leaves the formants where the voice put them (envelope scale "
               + std::to_string(scale[0]) + ")");
-    check(scale[1] > 1.04 && scale[1] > scale[0] + 0.03,
+    check(scale[1] > 1.015 && scale[1] > scale[0] + 0.01,
           hz + ": without KEEP the shifter carries them with the pitch ("
               + std::to_string(scale[0]) + " -> " + std::to_string(scale[1])
               + ", the pitch moves by " + std::to_string(outF0[0] / inF0) + "x)");
@@ -939,7 +939,27 @@ int main() {
     for (double rate : {44100.0, 48000.0, 88200.0, 96000.0, 192000.0})
         checkRate(rate, block);
 
-    // ---- auto-tune pulls a sharp note onto the scale -------------------------
+    // ---- nearest note, with the key only breaking an exact tie --------------
+    {
+        voxatl::Tuner tuner;
+        const auto major = voxatl::scaleMask(0, voxatl::Scale::major);
+        const auto dSharpMajor = voxatl::scaleMask(3, voxatl::Scale::major);
+        const auto at = [](double cents) { return 440.0 * std::pow(2.0, cents / 1200.0); };
+        const auto targetFor = [&](double cents, const std::array<int, 12>& mask) {
+            tuner.snap(at(cents), mask, 1.0, 12.0, 0.0106);
+            return int(std::lround(tuner.target));
+        };
+        check(targetFor(0.0, major) == 69, "nearest note: A4 stays A4");
+        check(targetFor(40.0, major) == 69, "a sharp A4 follows A4, not the key");
+        check(targetFor(-40.0, major) == 69, "a flat A4 follows A4, not the key");
+        check(targetFor(60.0, major) == 70, "A#4 outside C major is still followed");
+        check(targetFor(50.0, major) == 69, "an exact A4/A#4 tie goes to the key's A4");
+        check(targetFor(50.0, dSharpMajor) == 70, "the same tie goes to A#4 in D# major");
+        check(targetFor(49.9, major) == 69, "just below the midpoint is A4");
+        check(targetFor(50.1, major) == 70, "just above the midpoint is A#4");
+    }
+
+    // ---- auto-tune follows the nearest note, not the key ----------------------
     {
         voxatl::VoiceChain chain;
         voxatl::ChainParams p = baseParams();
@@ -952,7 +972,7 @@ int main() {
         chain.prepare(sr, block);
         chain.setParams(p);
 
-        Signal s = sine(sr, 3.0, 455.0, 0.25); // ~0.58 semitones sharp of A4
+        Signal s = sine(sr, 3.0, 455.0, 0.25); // 58.7 cents sharp of A4, nearest A#4
         run(chain, s, block);
 
         // measure the tail with a second detector, away from the attack
@@ -962,10 +982,13 @@ int main() {
             probe.push(s.l[(size_t) i]);
             res = probe.analyse();
         }
-        const double dIn = std::fabs(1200.0 * std::log2(455.0 / 440.0));
-        const double dOut = std::fabs(1200.0 * std::log2(double(res.f0 > 0 ? res.f0 : 455.0f) / 440.0));
-        check(dOut < dIn * 0.5, "455 Hz is pulled towards A4 (" + std::to_string(dIn) + " -> "
-                                   + std::to_string(dOut) + " cents)");
+        const double aSharp4 = 440.0 * std::pow(2.0, 1.0 / 12.0);
+        const double f0 = double(res.f0 > 0 ? res.f0 : 455.0f);
+        const double dOut = std::fabs(1200.0 * std::log2(f0 / aSharp4));
+        check(dOut < 10.0, "455 Hz is pulled to A#4, its nearest note ("
+                               + std::to_string(dOut) + " cents off)");
+        check(std::fabs(f0 - 440.0) / 440.0 > 0.02,
+              "455 Hz is not pulled down to A4 by the key (" + std::to_string(f0) + " Hz)");
         check(allFinite(s.l), "tuned run stays finite");
     }
 

@@ -7,10 +7,10 @@ Windows or Linux loads. Windows and Linux build from this tree with their own
 toolchain — nothing here is macOS-specific except the CMake output location.
 
 The audio is the same chain the panel runs, stage for stage: input trim, dry
-delay, NSDF pitch detection, scale-snapping tuner, granular shifter, split-band
-de-esser, STFT formant warp, four static bells, oversampled 4-band compressor
-with two floating bands, safety reset, bypass/mix, output trim, limiter, and a
-K-weighted LUFS readout.
+delay, NSDF pitch detection, nearest-note tuner (the key breaks exact ties),
+granular shifter, split-band de-esser, STFT formant warp, four static bells,
+oversampled 4-band compressor with two floating bands, safety reset,
+bypass/mix, output trim, limiter, and a K-weighted LUFS readout.
 
 ## Build
 
@@ -575,11 +575,12 @@ The two live captures in `dist/editor-snapshots/` (`au-editor-live.png`,
 each other, so the two formats really do paint the same editor.
 
 `chain_test` drives the chain with generated signals and reads its telemetry
-back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto A4 by the
-tuner, bypass equal to the input delayed by the reported latency (sample for
-sample), de-esser gain reduction and its sibilance readout, the limiter ceiling,
-low-band and top-band compression, all three oversampling settings, silence,
-a silent right channel, a swept control's block-rate image, the alias floor of
+back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto its nearest
+note A#4 by the tuner, bypass equal to the input delayed by the reported
+latency (sample for sample), de-esser gain reduction and its sibilance readout,
+the limiter ceiling, low-band and top-band compression, all three oversampling
+settings, silence, a silent right channel, a swept control's block-rate image,
+the alias floor of
 each oversampling factor and the formant stage's moved spectral envelope. The
 stage checks run at 44.1 through 192 kHz, not only at 48.
 
@@ -808,7 +809,7 @@ rebuilds it as the guard's dependency.
 - **Coefficient stamps** also record the filter *type*, not just f / sr / q, so
   one object can be reused for a different section without stale coefficients.
 - Everything else — window lengths, envelope times, the 0.45 confidence gate,
-  the 7-hop unvoiced hold, the 0.12-semitone hysteresis, the 0.891 limiter
+  the 7-hop unvoiced hold, the key's tie-only role in the tuner, the 0.891 limiter
   ceiling, the 0.85 decays on inactive bands, the mean-of-two-spectra envelope
   — is carried over unchanged.
 
@@ -1196,8 +1197,8 @@ anchored to their logs by `Tools/readme_counts.py`.
   reference is `proc` (it shadowed `AudioProcessorEditor::processor`), and two
   dead captures / a deprecated `Font` constructor are gone.
 
-- `build/chain_test`: **268 checks, 0 failures**. Pitch detection on a 440 Hz
-  tone, a 455 Hz tone pulled 58 cents onto A4 by the tuner (residual 0.35 cents),
+- `build/chain_test`: **277 checks, 0 failures**. Pitch detection on a 440 Hz
+  tone, a 455 Hz tone pulled 41 cents onto A#4 by the tuner (residual 1.6 cents),
   bypass equal to the input delayed by the reported latency with zero error,
   de-esser reduction at 7.5 kHz with the sibilance readout inside the bite
   band, the limiter ceiling under +12 dB input, low-band and top-band
@@ -1257,13 +1258,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   same proportion at every rate, including 88.2 kHz and above where the frame
   doubles to 2048 points. The fourth puts the shifter in the path, since a
   semitone control the shifter is stopped for says nothing about preservation:
-  a 122 Hz comb in C penta major is pulled 103–121 cents up to C3 by the
+  a 127.2 Hz comb, 49 cents below C3, is pulled 43–50 cents up to C3 by the
   tuner, and the envelope the shifter carried is fitted as a frequency scale
   against the source's, sampled at the render's own harmonics. With KEEP on
-  that scale is 0.995–1.017 at the six rates (0.995 at 48 kHz); with KEEP off
-  it is 1.060–1.076 (1.076 at 48 kHz), the pitch's own 1.07x, so the formants
-  stay where the voice put them only when the stage is on. The pitch figure
-  is detected from the render itself, so the shift the test is about is
+  that scale is 0.998–1.006 at the six rates (1.001 at 48 kHz); with KEEP off
+  it is 1.021–1.034 (1.034 at 48 kHz), the pitch's own 1.025–1.03x, so the
+  formants stay where the voice put them only when the stage is on. The pitch
+  figure is detected from the render itself, so the shift the test is about is
   measured too.
 - `build/preset_test_artefacts/Release/preset_test`: **0 failures**. A preset in
   the panel's saved shape loads with all 80 parameters applied (`mask` skipped as

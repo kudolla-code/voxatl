@@ -4,6 +4,7 @@
 const SR = 48000;
 const WORKLET = new URL("./dsp/chain-worklet.js", import.meta.url).href;
 const CHROMATIC = new Array(12).fill(1);
+const C_MAJOR = [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1];
 
 const flatBand = () => ({ freq: 1000, q: 1, gain: 0, thr: 0, ratio: 1, atk: 10, rel: 100, makeup: 0, on: true });
 
@@ -182,6 +183,23 @@ export async function runDSPChecks() {
     "auto-pitch snaps 452 Hz → A4 440 Hz",
     Math.abs(fSnap - 440) / 440 < 0.02,
     `output f0 ${fSnap.toFixed(1)} Hz`,
+  );
+
+  /* 1b — outside the key, the tuner follows the nearest note rather than the
+     scale: 455 Hz is nearest A#4, and C major has no A#, so scale snapping used
+     to pull it down to A4 */
+  const rNearest = await render(
+    baseParams({ pitchOn: true, mask: C_MAJOR.slice() }),
+    tone(455, 0.35),
+    1.6,
+    true,
+  );
+  track(rNearest.buf);
+  const fNearest = f0At(rNearest.buf, from, to, 420, 500);
+  add(
+    "auto-pitch follows 455 Hz to its nearest note A#4, not the key's A4",
+    Math.abs(fNearest - 466.16) / 466.16 < 0.02,
+    `output f0 ${fNearest.toFixed(1)} Hz`,
   );
 
   /* 2 — with the module off the tone passes untouched */

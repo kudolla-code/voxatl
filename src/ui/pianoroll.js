@@ -195,8 +195,8 @@ export class PianoRoll {
     });
   }
 
-  /** scale highlight on/off: the mask still snaps the tuner, this only hides
-      the gold that marks the in-key notes */
+  /** scale highlight on/off: the mask still breaks exact tuner ties, this only
+      hides the gold that marks the in-key notes */
   setMaskVisible(v) {
     this.showMask = !!v;
   }
@@ -907,8 +907,8 @@ export class PianoRoll {
       const tk = markFor(targetNote);
       if (tk) {
         const span = Math.abs(targetNote - liveNote);
-        // cents are always the detune from the key the voice is nearest, so the
-        // number stays inside ±50 cents even when the target is another note
+        // cents are always the detune from the note the voice is nearest, so
+        // the number stays inside ±50 cents even when the target is another note
         const cents = Math.round((liveMidi - liveNote) * 100);
         // type size follows what the tag is telling you: on a real interval that
         // is the span, on the same key it is the size of the correction — so a

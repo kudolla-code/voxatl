@@ -513,7 +513,6 @@ class PitchDetector {
 class Tuner {
   constructor() {
     this.corrCents = 0;
-    this.lastTarget = null;
     this.ratio = 1;
     this.ratioSmooth = 1;
     this.noteFloat = 0;
@@ -525,26 +524,21 @@ class Tuner {
     if (!(f0 > 0)) { this.active = false; return; }
     const nf = 69 + 12 * Math.log2(f0 / 440);
     this.noteFloat = nf;
-    const base = Math.round(nf);
-    let target = base;
-    // Walk outwards in semitones and take the first pitch class the scale allows.
-    for (let off = 0; off <= 6; off++) {
-      let found = null;
-      for (const s of off === 0 ? [0] : [-off, off]) {
-        const pc = ((base + s) % 12 + 12) % 12;
-        if (mask[pc] > 0.5) { found = base + s; break; }
-      }
-      if (found !== null) { target = found; break; }
+    // The target is the nearest actual semitone; the key only decides an exact
+    // tie. A note the singer lands on outside the scale is followed there, not
+    // pulled to the nearest scale degree.
+    const lower = Math.floor(nf);
+    const upper = lower + 1;
+    const below = nf - lower;
+    const above = upper - nf;
+    let target = below < above ? lower : upper;
+    // 0.001 semitone = a tenth of a cent, so only an exact midpoint lets the
+    // key choose between the two notes the voice sits between.
+    if (Math.abs(below - above) <= 0.001) {
+      const lowerIn = mask[((lower % 12) + 12) % 12] > 0.5;
+      const upperIn = mask[((upper % 12) + 12) % 12] > 0.5;
+      if (lowerIn !== upperIn) target = lowerIn ? lower : upper;
     }
-    // Hysteresis: keep the note we are on unless the new one is clearly closer
-    // (0.12 semitone), and never past the midpoint: the half-semitone gate is
-    // what sets the switch, so the target follows the nearer note.
-    if (this.lastTarget !== null && target !== this.lastTarget) {
-      const dNew = Math.abs(target - nf);
-      const dOld = Math.abs(this.lastTarget - nf);
-      if (dNew > dOld - 0.12 && dOld <= 0.5) target = this.lastTarget;
-    }
-    this.lastTarget = target;
     this.target = target;
     const cents = (nf - target) * 100;
     this.cents = cents;
@@ -558,7 +552,6 @@ class Tuner {
     const k = 1 - Math.exp(-hopSec / 0.12);
     this.corrCents += (0 - this.corrCents) * k;
     this.active = false;
-    this.lastTarget = null;
   }
   currentRatio() { return Math.pow(2, this.corrCents / 1200); }
 }

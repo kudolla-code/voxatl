@@ -1,5 +1,5 @@
-/* Scale snapping with hysteresis and a retune time constant — the worklet's
-   Tuner, unchanged in behaviour. */
+/* Nearest-note snapping with a retune time constant — the worklet's Tuner,
+   unchanged in behaviour. The key/scale breaks an exact tie and nothing more. */
 #pragma once
 
 #include "Biquad.h"
@@ -56,7 +56,6 @@ class Tuner {
 public:
     void reset() {
         corrCents = 0.0;
-        lastTarget = 999.0;
         ratio = 1.0;
         noteFloat = 0.0;
         target = 0.0;
@@ -68,28 +67,20 @@ public:
         if (!(f0 > 0.0)) { active = false; return; }
         const double nf = 69.0 + 12.0 * std::log2(f0 / 440.0);
         noteFloat = nf;
-        const int base = int(std::lround(nf));
-        int targetNote = base;
-        // walk outwards in semitones, take the first pitch class the scale allows
-        for (int off = 0; off <= 6; ++off) {
-            bool found = false;
-            int foundNote = base;
-            for (int pass = 0; pass < (off == 0 ? 1 : 2); ++pass) {
-                const int s = (off == 0) ? 0 : (pass == 0 ? -off : off);
-                const int pc = (((base + s) % 12) + 12) % 12;
-                if (mask[(size_t) pc] > 0) { foundNote = base + s; found = true; break; }
-            }
-            if (found) { targetNote = foundNote; break; }
+        // The target is the nearest actual semitone; the key only decides an
+        // exact tie. A note outside the scale is followed where it was sung.
+        const int lower = int(std::floor(nf));
+        const int upper = lower + 1;
+        const double below = nf - lower;
+        const double above = upper - nf;
+        int targetNote = below < above ? lower : upper;
+        // 0.001 semitone = a tenth of a cent, so only an exact midpoint lets
+        // the key choose between the two notes the voice sits between.
+        if (std::fabs(below - above) <= 0.001) {
+            const bool lowerIn = mask[(size_t) (((lower % 12) + 12) % 12)] > 0;
+            const bool upperIn = mask[(size_t) (((upper % 12) + 12) % 12)] > 0;
+            if (lowerIn != upperIn) targetNote = lowerIn ? lower : upper;
         }
-        // hysteresis: keep the note unless the new one is clearly closer, and
-        // never past the midpoint — the half-semitone gate is what sets the
-        // switch, so the target follows the nearer note
-        if (lastTarget < 999.0 && targetNote != int(lastTarget)) {
-            const double dNew = std::fabs(targetNote - nf);
-            const double dOld = std::fabs(lastTarget - nf);
-            if (dNew > dOld - 0.12 && dOld <= 0.5) targetNote = int(lastTarget);
-        }
-        lastTarget = targetNote;
         target = targetNote;
         const double c = (nf - targetNote) * 100.0;
         cents = c;
@@ -104,13 +95,11 @@ public:
         const double k = 1.0 - std::exp(-hopSec / 0.12);
         corrCents += (0.0 - corrCents) * k;
         active = false;
-        lastTarget = 999.0;
     }
 
     double currentRatio() const { return std::pow(2.0, corrCents / 1200.0); }
 
     double corrCents {0.0};
-    double lastTarget {999.0};
     double ratio {1.0};
     double noteFloat {0.0};
     double target {0.0};
