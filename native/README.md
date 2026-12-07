@@ -2693,9 +2693,9 @@ Logic itself prints for latency is unobserved.
 What the editor draws was checked without a host at all:
 `native/build/editor_snapshot` renders it offscreen, reports 0 layout problems at
 1145x767, and its labels match the 80 published names — KEY, RETUNE, STRENGTH,
-FORMANT, KEEP, SCALE, LATENCY, DE-ESSER FREQ/THRESH/RANGE, ENGINE SOLO/MIX/IN/OUT,
-DYNAMIC EQ FREQ/Q/GAIN/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL. So the
-names are right and the drawing is right; only a host window would prove the
+FORMANT, KEEP, SCALE, LATENCY, DE-ESSER FREQ/THRESH/RANGE, ENGINE MIX/IN/OUT,
+DYNAMIC EQ MB/SOLO/FREQ/Q/GAIN/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL.
+So the names are right and the drawing is right; only a host window would prove the
 editor opens *in a host*.
 
 The LATENCY menu used to disagree with the header: it read `NORMAL (21.3 ms)`

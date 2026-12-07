@@ -29,7 +29,9 @@ public:
         // the worklet does this arithmetic in doubles; keeping it in float lost
         // about 1.5e-4 against the browser render over two seconds
         grain += (grainTarget - grain) * 0.0006;
-        ratio += (ratioTarget - ratio) * 0.0012;
+        // ~3.5 ms at 48 kHz: the retune setting lands instead of being slowed
+        // by the shifter's own 17 ms glide
+        ratio += (ratioTarget - ratio) * 0.006;
 
         const double D = grain;
         const double p = phase;

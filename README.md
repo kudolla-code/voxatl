@@ -448,7 +448,8 @@ network access.
   complementary sin²/cos² windows; grain length sets the latency mode
   (512/1024/2048 frames ≈ 10.7 / 21.3 / 42.7 ms at 48 kHz). Retune speed is a
   one-pole glide on the correction in cents, so 0.35 ms reads as hard-tuned and
-  200 ms as a natural glide.
+  200 ms as a natural glide; the shifter's own ratio follows it with a ~3.5 ms
+  constant, fast enough that the setting is not buried under the old ~17 ms.
 - **Parametric EQ** — four RBJ peaking biquads ahead of the compressor, one per
   band, ±18 dB with Q 0.3–6. At 0 dB gain the coefficients reduce to b == a, so
   a flat band is exactly unity and the chain stays transparent. The curve in the
@@ -477,8 +478,9 @@ network access.
   and two, and the de-esser's eight bandpass filters per sample are replaced by
   a few hundred tapered bins per hop.
 - **Tuning stability** — note hysteresis (a new pitch must win by 0.12
-  semitone before the target moves) stops notes flickering halfway between two
-  pitches, and a ~70 ms unvoiced hold keeps the correction through consonants
+  semitone before the target moves, and never past the midpoint) stops a
+  vibrato dithering on a boundary without holding the previous note through a
+  slide; a ~70 ms unvoiced hold keeps the correction through consonants
   instead of releasing and gliding back in.
 - **Oversampling** — 31-tap windowed-sinc halfband FIR (Blackman), polyphase
   interpolation up and FIR + decimate down, wrapping the multiband stage.

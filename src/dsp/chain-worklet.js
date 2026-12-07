@@ -537,7 +537,8 @@ class Tuner {
       if (found !== null) { target = found; break; }
     }
     // Hysteresis: keep the note we are on unless the new one is clearly closer
-    // (0.12 semitone), which stops notes flickering mid-way between two pitches.
+    // (0.12 semitone), and never past the midpoint: the half-semitone gate is
+    // what sets the switch, so the target follows the nearer note.
     if (this.lastTarget !== null && target !== this.lastTarget) {
       const dNew = Math.abs(target - nf);
       const dOld = Math.abs(this.lastTarget - nf);
@@ -594,7 +595,11 @@ class PitchShifter {
     this.bufR[this.w & mask] = r;
 
     this.grain += (this.grainTarget - this.grain) * 0.0006;
-    this.ratio += (this.ratioTarget - this.ratio) * 0.0012;
+    // 0.006 per sample is a ~3.5 ms constant at 48 kHz: short enough that the
+    // retune setting itself is what you hear, long enough to smooth the hop's
+    // step. The old 0.0012 added ~17 ms to every setting, so 0.35 ms read as
+    // a slow glide instead of a snap.
+    this.ratio += (this.ratioTarget - this.ratio) * 0.006;
 
     const D = this.grain;
     const p = this.phase;

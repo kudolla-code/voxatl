@@ -81,7 +81,9 @@ public:
             }
             if (found) { targetNote = foundNote; break; }
         }
-        // hysteresis: keep the note unless the new one is clearly closer
+        // hysteresis: keep the note unless the new one is clearly closer, and
+        // never past the midpoint — the half-semitone gate is what sets the
+        // switch, so the target follows the nearer note
         if (lastTarget < 999.0 && targetNote != int(lastTarget)) {
             const double dNew = std::fabs(targetNote - nf);
             const double dOld = std::fabs(lastTarget - nf);

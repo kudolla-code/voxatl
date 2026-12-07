@@ -1912,15 +1912,39 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
     faceSelect.setComponentID("faceSelect");
     addAndMakeVisible(autoKeyButton);
 
+    // the multiband's on/off and solo sit with the EQ band face: the compressor
+    // is one section with the equaliser, not a second panel beside it
+    mbOn = std::make_unique<juce::ToggleButton>("MB");
+    mbOn->setComponentID("mbOn");
+    addAndMakeVisible(*mbOn);
+    mbOnAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        proc.state(), "mbOn", *mbOn);
+
+    soloButton.setComponentID("solo");
+    soloButton.setClickingTogglesState(true);
+    soloButton.onClick = [this] {
+        if (auto* param = proc.state().getParameter("solo")) {
+            const int band = juce::jlimit(0, 5, eqSelection());
+            const int now = int(std::lround(value("solo")));
+            const int want = now == band ? -1 : band;
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(param->convertTo0to1(float(want)));
+            param->endChangeGesture();
+            syncSoloButton();
+        }
+    };
+    addAndMakeVisible(soloButton);
+
     for (int i = 0; i < 6; ++i)
         faceSelect.addItem("BAND " + juce::String(i + 1), i + 1);
     faceSelect.setSelectedId(1, juce::dontSendNotification);
-    faceSelect.onChange = [this] { rebuildFace(); };
+    faceSelect.onChange = [this] { rebuildFace(); syncSoloButton(); };
     // the EQ window's nodes select what they drag, so the face follows the hand
     // rather than being a step that has to be taken first
     curve.onPick = [this](int selection) {
         faceSelect.setSelectedId(selection + 1, juce::dontSendNotification);
         rebuildFace();
+        syncSoloButton();
     };
 
     loadButton.onClick = [this] { loadBrowserPreset(); };
@@ -2002,17 +2026,16 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
         }
     }
 
-    // ---- ENGINE (the multiband panel's own controls)
+    // ---- ENGINE (latency, oversampling and the output trims)
     {
         const auto inner = panelInner(panelAt(3).area);
-        addToggle("mbOn", "ON", { inner.getRight() - 96, inner.getY() + 2, 34, kRowH });
         addChoice("oversample", "", { inner.getRight() - 58, inner.getY() + 2, 58, kRowH });
 
-        const int widths[4] = { 50, 60, 52, 52 };
+        const int widths[3] = { 60, 60, 60 };
         int x = inner.getX();
-        const char* ids[4] = { "solo", "mix", "inGain", "outGain" };
-        const char* labels[4] = { "SOLO", "MIX", "IN", "OUT" };
-        for (int i = 0; i < 4; ++i) {
+        const char* ids[3] = { "mix", "inGain", "outGain" };
+        const char* labels[3] = { "MIX", "IN", "OUT" };
+        for (int i = 0; i < 3; ++i) {
             addKnob(ids[i], labels[i], { x, inner.getY() + 44, widths[i], 52 });
             x += widths[i];
         }
@@ -2055,6 +2078,12 @@ void VoxAtlAudioProcessorEditor::setBool(const char* id, bool on) {
         param->setValueNotifyingHost(on ? 1.0f : 0.0f);
         param->endChangeGesture();
     }
+}
+
+void VoxAtlAudioProcessorEditor::syncSoloButton() {
+    const int band = juce::jlimit(0, 5, eqSelection());
+    soloButton.setToggleState(int(std::lround(value("solo"))) == band,
+                              juce::dontSendNotification);
 }
 
 void VoxAtlAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& label,
@@ -2658,6 +2687,10 @@ void VoxAtlAudioProcessorEditor::resized() {
     faceToggleButton.setBounds(eqInner.getRight() - 60, eqInner.getY() + 2, 64, kRowH - 2);
     if (faceOn != nullptr)
         faceOn->setBounds(eqInner.getRight() - 122, eqInner.getY() + 2, 38, kRowH);
+    // the compressor's switches sit in the same head as the band face
+    soloButton.setBounds(eqInner.getRight() - 268, eqInner.getY() + 2, 56, kRowH - 2);
+    if (mbOn != nullptr)
+        mbOn->setBounds(eqInner.getRight() - 200, eqInner.getY() + 2, 54, kRowH);
 
     const int curveHeight = faceOpen ? eqInner.getHeight() - 100 : eqInner.getHeight() - 34;
     curve.setBounds(eqInner.getX(), eqInner.getY() + 30, eqInner.getWidth(), curveHeight);
@@ -2779,6 +2812,7 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     if (t.note > 0.5f && std::abs(t.note - lastNote) > 0.01f) logLock(t);
 
     engageButton.setToggleState(!boolValue("bypass"), juce::dontSendNotification);
+    syncSoloButton();
 
     curve.repaint();
     scope.repaint();

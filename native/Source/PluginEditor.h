@@ -303,6 +303,7 @@ private:
     bool boolValue(const char* id) const;
     void setBool(const char* id, bool on);
     float value(const char* id) const;
+    void syncSoloButton();
 
     class Look;
 
@@ -332,6 +333,11 @@ private:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> faceAttachments;
     std::unique_ptr<juce::ToggleButton> faceOn;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> faceOnAttachment;
+    /* the compressor's own switches live in the EQ header with the band face,
+       not in ENGINE: the multiband is part of the EQ section */
+    std::unique_ptr<juce::ToggleButton> mbOn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mbOnAttachment;
+    juce::TextButton soloButton {"SOLO"};
 
     juce::TextButton loadButton {"LOAD"}, saveButton {"SAVE"}, resetButton {"RESET"};
     juce::TextButton engageButton {"ENGAGE"}, stopButton {"STOP"};
