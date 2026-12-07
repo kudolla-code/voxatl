@@ -7,6 +7,10 @@
 
 const BLACK = new Set([1, 3, 6, 8, 10]);
 const NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+// the keyboard is a real 88-key piano, not the current lane range stretched
+// across the strip: a narrow take would otherwise make every white key huge
+const KEY_LOW = 21;   // A0
+const KEY_HIGH = 108; // C8
 
 const pcOf = (m) => ((m % 12) + 12) % 12;
 
@@ -16,7 +20,6 @@ const pcOf = (m) => ((m % 12) + 12) % 12;
    twelve are distinct — so the keyboard (and the legend, which paints from
    these same stops) shows the key you are in. */
 const GOLD_NATURAL = [[47.5, 88, 55], [46, 100, 62], [48.5, 99, 77]];
-const GOLD_BLACK = [[47.3, 87, 55], [43.9, 90, 41], [42.1, 94, 28]];
 const GOLD_STEP = 1.6; // hue degrees per fifth, so gold stays gold
 const hslToRgb = (h, s, l) => {
   const c = (1 - Math.abs((2 * l) / 100 - 1)) * (s / 100);
@@ -49,7 +52,6 @@ const goldStops = (root) => {
   const emberHue = Math.min(EMBER[0] - shift, goldHue - EMBER_MIN_GAP);
   return {
     nat: mk(GOLD_NATURAL),
-    blk: mk(GOLD_BLACK),
     tint: hslToRgb(goldHue, mid[1], mid[2]),
     ember: hslToRgb(emberHue, EMBER[1], EMBER[2]),
   };
@@ -547,7 +549,7 @@ export class PianoRoll {
     ctx.fillStyle = fade;
     ctx.fillRect(0, 0, gut + 10, rollH);
 
-    ctx.font = "7px ui-monospace, Menlo, monospace";
+    ctx.font = "8px ui-monospace, Menlo, monospace";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (let m = this.low; m <= this.high; m++) {
@@ -556,7 +558,7 @@ export class PianoRoll {
       ctx.fillStyle = isC ? "rgba(150, 200, 225, 0.8)" : "rgba(92, 143, 172, 0.45)";
       ctx.fillRect(gut - (isC ? 9 : 4), y - 0.5, isC ? 9 : 4, 1);
       if (isC) {
-        ctx.fillStyle = "rgba(176, 218, 238, 0.92)";
+        ctx.fillStyle = "rgba(190, 228, 245, 0.98)";
         ctx.fillText(`${NOTE[0]}${Math.floor(m / 12) - 1}`, gut - 12, y);
       }
     }
@@ -594,11 +596,11 @@ export class PianoRoll {
 
     // horizontal keyboard -------------------------------------------------
     let naturals = 0;
-    for (let m = this.low; m <= this.high; m++) if (!BLACK.has(pcOf(m))) naturals++;
+    for (let m = KEY_LOW; m <= KEY_HIGH; m++) if (!BLACK.has(pcOf(m))) naturals++;
     const natW = w / naturals;
     const natX = new Map();
     let ax = 0;
-    for (let m = this.low; m <= this.high; m++) {
+    for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
       if (BLACK.has(pcOf(m))) continue;
       natX.set(m, ax);
       ax += natW;
@@ -608,67 +610,125 @@ export class PianoRoll {
     // below paints from the same stops instead of its own hard-coded gold
     const keyGrad = (gold, black, y0 = keysTop, y1 = h) => {
       const g = ctx.createLinearGradient(0, y0, 0, y1);
-      if (gold) {
-        const st = black ? this.gold.blk : this.gold.nat;
+      if (black) {
+        // accidentals are near-black with the key/scale colour only on the rim;
+        // painting their whole face blue was what made the keyboard read as a
+        // row of blocks instead of a piano
+        g.addColorStop(0, gold ? "#3a2d0f" : "#132433");
+        g.addColorStop(0.55, gold ? "#1b1407" : "#09141e");
+        g.addColorStop(1, gold ? "#080502" : "#02070c");
+      } else if (gold) {
+        const st = this.gold.nat;
         g.addColorStop(0, st[0]);
         g.addColorStop(0.55, st[1]);
         g.addColorStop(1, st[2]);
       } else {
-        g.addColorStop(0, black ? "#4f86d8" : "#24549b");
-        g.addColorStop(0.55, black ? "#2a5cab" : "#2c62b8");
-        g.addColorStop(1, black ? "#13376b" : "#5b93ea");
+        g.addColorStop(0, "#24549b");
+        g.addColorStop(0.55, "#2c62b8");
+        g.addColorStop(1, "#5b93ea");
       }
       return g;
+    };
+
+    // top-rounded, square-fronted natural; a real white key is not a capsule
+    const naturalKey = (x, y, w, h) => {
+      const r = Math.min(2.2, w / 3);
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    };
+
+    // the accidental is slightly narrower at the front and rounded at the back
+    const accidentalKey = (x, y, w, h) => {
+      const r = Math.min(2.2, w / 3);
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w * 0.92, y + h);
+      ctx.lineTo(x + w * 0.08, y + h);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
     };
 
     // naturals first
     for (const [m, x0] of natX) {
       const pc = pcOf(m);
       const gold = this.showMask && this.mask[pc] > 0.5;
-      const isLive = m === liveNote;
       const isRoot = pc === this.root;
+      const inRange = m >= this.low && m <= this.high;
+      ctx.save();
+      ctx.globalAlpha = inRange ? 1 : 0.48;
       ctx.fillStyle = keyGrad(gold, false);
-      roundRect(ctx, x0 + 0.7, keysTop, Math.max(1, natW - 1.4), keysH - 1, 2);
+      naturalKey(x0 + 0.7, keysTop, Math.max(1, natW - 1.4), keysH - 1);
+      ctx.fill();
+      // ivory rather than a solid paint chip: the key/scale colour still reads,
+      // but the natural looks like a key you could play
+      ctx.fillStyle = gold ? "rgba(255, 248, 228, 0.28)" : "rgba(225, 240, 255, 0.28)";
+      naturalKey(x0 + 0.7, keysTop, Math.max(1, natW - 1.4), keysH - 1);
       ctx.fill();
 
       ctx.strokeStyle = "rgba(4, 18, 28, 0.55)";
       ctx.lineWidth = 1;
       ctx.stroke();
 
+      // the lit back edge and the darker front lip give the key depth
+      ctx.fillStyle = gold ? "rgba(255, 250, 232, 0.34)" : "rgba(228, 243, 255, 0.25)";
+      ctx.fillRect(x0 + 1.7, keysTop + 1, Math.max(1, natW - 3.4), 1);
+      ctx.fillStyle = "rgba(3, 12, 19, 0.24)";
+      ctx.fillRect(x0 + 1.2, keysTop + keysH - 3, Math.max(1, natW - 2.4), 1);
+
       if (isRoot) {
         ctx.fillStyle = goldCss(em);
         ctx.fillRect(x0 + 2, h - 3, Math.max(2, natW - 4), 2.5);
       }
-      if (pc === 0 && natW > 26) {
-        ctx.font = "7px ui-monospace, Menlo, monospace";
+      if (pc === 0 && natW > 10) {
+        ctx.font = `${natW > 18 ? 7.5 : 6.5}px ui-monospace, Menlo, monospace`;
         ctx.textAlign = "center";
         ctx.fillStyle = gold ? "rgba(6, 20, 28, 0.72)" : "rgba(215, 238, 250, 0.8)";
-        ctx.fillText(`${NOTE[0]}${Math.floor(m / 12) - 1}`, x0 + natW / 2, h - 7);
+        ctx.fillText(`${NOTE[0]}${Math.floor(m / 12) - 1}`, x0 + natW / 2, h - 8);
         ctx.textAlign = "left";
       }
+      ctx.restore();
     }
 
     // accidentals on top
-    for (let m = this.low; m <= this.high; m++) {
+    for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
       const pc = pcOf(m);
       if (!BLACK.has(pc)) continue;
       const base = natX.get(m - 1);
       if (base === undefined) continue;
-      const bw = natW * 0.62;
+      const bw = natW * 0.58;
       const bx = base + natW - bw / 2;
       const gold = this.showMask && this.mask[pc] > 0.5;
-      const isLive = m === liveNote;
-      const bh = keysH * 0.62;
-      ctx.fillStyle = keyGrad(gold, true);
-      roundRect(ctx, bx, keysTop, bw, bh, 2);
+      const inRange = m >= this.low && m <= this.high;
+      const bh = keysH * 0.64;
+      ctx.save();
+      ctx.globalAlpha = inRange ? 1 : 0.48;
+      // a little shadow on the neighbouring naturals sells the raised accidental
+      ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+      roundRect(ctx, bx + 1, keysTop + 1.5, bw, bh, 2.5);
       ctx.fill();
-      ctx.strokeStyle = "rgba(3, 12, 20, 0.9)";
-      ctx.lineWidth = 1;
+      ctx.fillStyle = keyGrad(gold, true);
+      accidentalKey(bx, keysTop, bw, bh);
+      ctx.fill();
+      ctx.strokeStyle = gold ? "rgba(230, 194, 90, 0.8)" : "rgba(104, 155, 214, 0.78)";
+      ctx.lineWidth = 0.8;
       ctx.stroke();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.fillRect(bx + 2, keysTop + 1, Math.max(1, bw - 4), 1);
       if (pc === this.root) {
         ctx.fillStyle = goldCss(em);
         ctx.fillRect(bx + 2, keysTop + bh - 2.5, Math.max(2, bw - 4), 2);
       }
+      ctx.restore();
     }
 
     // input / target / lock overlays, drawn last so an accidental key cannot
@@ -679,8 +739,8 @@ export class PianoRoll {
       if (black) {
         const base = natX.get(m - 1);
         if (base === undefined) return null;
-        const bw = natW * 0.62;
-        return { x0: base + natW - bw / 2, w0: bw, h0: keysH * 0.62, black };
+        const bw = natW * 0.58;
+        return { x0: base + natW - bw / 2, w0: bw, h0: keysH * 0.64, black };
       }
       if (!natX.has(m)) return null;
       return { x0: natX.get(m), w0: Math.max(1, natW - 1.4), h0: keysH - 1, black };

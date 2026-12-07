@@ -2877,8 +2877,11 @@ published once audio has run through it — an editor opened on a stopped
 transport used to read `0.0 ms`.
 
 The PITCH ROLL keeps the panel's keyboard under the lanes: keys left to right
-as a real piano, gold for the notes in the chosen key and blue for the rest,
-with the tonic's ember underline and C labels on the naturals.
+as a real piano, the full 88 keys A0–C8 rather than the take's range stretched
+across the width, gold for the notes in the chosen key and blue for the rest.
+The accidentals are near-black with that colour on their rim, the naturals have
+a lit back edge and front lip, and larger C labels sit on the ruler and keys, so
+a narrow take keeps piano-sized keys and the notes stay readable.
 
 The editor resizes: the whole rack is laid out on one 1240x831 grid and drawn
 through a single scale, so dragging the grip in the bottom-right corner (or a

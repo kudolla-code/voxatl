@@ -1360,10 +1360,10 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
     g.setGradientFill(bg);
     g.fillPath(frame);
 
-    auto plot = area.reduced(1.5f).withTrimmedLeft(26.0f);
+    auto plot = area.reduced(1.5f).withTrimmedLeft(34.0f);
     // the panel keeps a keyboard under the lanes: the strip is a piano roll, not
     // a bare grid, and the keys say which notes are in the chosen key
-    auto keys = plot.withTop(plot.getBottom() - juce::jlimit(18.0f, 30.0f, plot.getHeight() * 0.32f));
+    auto keys = plot.withTop(plot.getBottom() - juce::jlimit(20.0f, 34.0f, plot.getHeight() * 0.34f));
     plot = plot.withBottom(keys.getY() - 3.0f);
 
     // the lane range follows the take, with a floor of two octaves
@@ -1393,9 +1393,9 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
         g.setColour(pc == 0 ? juce::Colour(0x332ea0c8) : juce::Colour(0x141b4f6d));
         g.fillRect(plot.getX(), y, plot.getWidth(), 1.0f);
         if (pc == 0) {
-            g.setColour(juce::Colour(0xcc96c8e1));
-            g.setFont(monoFont(7.5f));
-            g.drawText(noteName(double(m)), int(area.getX()) + 2, int(y) - 6, 22, 11,
+            g.setColour(juce::Colour(0xee9ed1e8));
+            g.setFont(monoFont(8.5f));
+            g.drawText(noteName(double(m)), int(area.getX()) + 2, int(y) - 6, 30, 12,
                        juce::Justification::centredLeft, false);
         }
     }
@@ -1449,34 +1449,65 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
             const int pc = ((m % 12) + 12) % 12;
             return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
         };
-        const int lowNote = int(lo), highNote = int(hi);
+        // the keyboard is the full 88-key piano, not the take's lane range
+        // stretched across the panel: a two-octave take used to make every
+        // white key more than a hundred pixels wide
+        const int lowNote = 21, highNote = 108; // A0–C8
         int naturals = 0;
         for (int m = lowNote; m <= highNote; ++m) if (! isBlack(m)) ++naturals;
         if (naturals == 0 || keys.getWidth() <= 1.0f) return;
         const float natW = keys.getWidth() / float(naturals);
         auto inKey = [&](int m) { return mask[(size_t) (((m % 12) + 12) % 12)] != 0; };
 
+        auto keyPath = [](juce::Path& p, float x, float y, float w, float h, float r,
+                          bool tapered) {
+            p.startNewSubPath(x + r, y);
+            p.lineTo(x + w - r, y);
+            p.quadraticTo(x + w, y, x + w, y + r);
+            if (tapered) {
+                p.lineTo(x + w * 0.92f, y + h);
+                p.lineTo(x + w * 0.08f, y + h);
+            } else {
+                p.lineTo(x + w, y + h);
+                p.lineTo(x, y + h);
+            }
+            p.lineTo(x, y + r);
+            p.quadraticTo(x, y, x + r, y);
+            p.closeSubPath();
+        };
+
         int index = 0;
         for (int m = lowNote; m <= highNote; ++m) {
             if (isBlack(m)) { continue; }
             const float x = keys.getX() + float(index) * natW;
+            const float kw = juce::jmax(1.0f, natW - 1.4f);
             const juce::Colour top = inKey(m) ? juce::Colour(0xfff7de84) : juce::Colour(0xff2c62b8);
             const juce::Colour bottom = inKey(m) ? juce::Colour(0xffc08d24) : juce::Colour(0xff3a74cf);
             juce::ColourGradient fill(top, x, keys.getY(), bottom, x, keys.getBottom(), false);
             g.setGradientFill(fill);
-            g.fillRoundedRectangle(x + 0.7f, keys.getY(), juce::jmax(1.0f, natW - 1.4f),
-                                   keys.getHeight() - 1.0f, 2.0f);
+            juce::Path white;
+            keyPath(white, x + 0.7f, keys.getY(), kw, keys.getHeight() - 1.0f, 2.0f, false);
+            g.fillPath(white);
+            // ivory rather than a solid paint chip: the key/scale colour still
+            // reads, but the natural looks like a key you could play
+            g.setColour(inKey(m) ? juce::Colour(0x48fff8e4) : juce::Colour(0x48e1f0ff));
+            g.fillPath(white);
             g.setColour(juce::Colour(0x8c04121c));
-            g.drawRoundedRectangle(x + 0.7f, keys.getY(), juce::jmax(1.0f, natW - 1.4f),
-                                   keys.getHeight() - 1.0f, 2.0f, 1.0f);
+            g.strokePath(white, juce::PathStrokeType(1.0f));
+            // lit back edge and darker front lip: the key has depth instead of
+            // reading as a flat rectangle
+            g.setColour(inKey(m) ? juce::Colour(0x55fff4d6) : juce::Colour(0x40eaf6ff));
+            g.fillRect(x + 1.7f, keys.getY() + 1.0f, juce::jmax(1.0f, natW - 3.4f), 1.0f);
+            g.setColour(juce::Colour(0x3d030c13));
+            g.fillRect(x + 1.2f, keys.getBottom() - 3.0f, juce::jmax(1.0f, natW - 2.4f), 1.0f);
             if (((m % 12) + 12) % 12 == key) {
                 g.setColour(kEmber);
                 g.fillRect(x + 3.0f, keys.getBottom() - 3.0f, juce::jmax(2.0f, natW - 6.0f), 1.5f);
             }
-            if (((m % 12) + 12) % 12 == 0 && natW > 22.0f) {
+            if (((m % 12) + 12) % 12 == 0 && natW > 10.0f) {
                 g.setColour(inKey(m) ? juce::Colour(0xdd06141c) : juce::Colour(0xffd7eefa));
-                g.setFont(monoFont(7.5f));
-                g.drawText(noteName(double(m)), int(x), int(keys.getCentreY()) - 6, int(natW), 11,
+                g.setFont(monoFont(natW > 18.0f ? 8.0f : 7.0f));
+                g.drawText(noteName(double(m)), int(x), int(keys.getBottom()) - 14, int(natW), 10,
                            juce::Justification::centred, false);
             }
             ++index;
@@ -1487,15 +1518,21 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
         for (int m = lowNote; m <= highNote; ++m) {
             if (! isBlack(m)) { ++index; continue; }
             const float bw = natW * 0.58f;
-            const float bh = keys.getHeight() * 0.58f;
+            const float bh = keys.getHeight() * 0.64f;
             const float x = keys.getX() + float(index) * natW - bw * 0.5f;
-            const juce::Colour top = inKey(m) ? juce::Colour(0xffe6c25a) : juce::Colour(0xff4f86d8);
-            const juce::Colour bottom = inKey(m) ? juce::Colour(0xff9a6a14) : juce::Colour(0xff1b4c92);
+            g.setColour(juce::Colour(0x48000000));
+            g.fillRoundedRectangle(x + 1.0f, keys.getY() + 1.5f, bw, bh, 2.5f);
+            const juce::Colour top = inKey(m) ? juce::Colour(0xff3a2d0f) : juce::Colour(0xff132433);
+            const juce::Colour bottom = inKey(m) ? juce::Colour(0xff080502) : juce::Colour(0xff02070c);
             juce::ColourGradient fill(top, x, keys.getY(), bottom, x, keys.getY() + bh, false);
             g.setGradientFill(fill);
-            g.fillRoundedRectangle(x, keys.getY(), bw, bh, 2.0f);
-            g.setColour(juce::Colour(0xe6030c14));
-            g.drawRoundedRectangle(x, keys.getY(), bw, bh, 2.0f, 1.0f);
+            juce::Path black;
+            keyPath(black, x, keys.getY(), bw, bh, 2.0f, true);
+            g.fillPath(black);
+            g.setColour(inKey(m) ? juce::Colour(0xcce6c25a) : juce::Colour(0xcc689bd6));
+            g.strokePath(black, juce::PathStrokeType(0.8f));
+            g.setColour(juce::Colour(0x24ffffff));
+            g.fillRect(x + 2.0f, keys.getY() + 1.0f, juce::jmax(1.0f, bw - 4.0f), 1.0f);
             if (((m % 12) + 12) % 12 == key) {
                 g.setColour(kEmber);
                 g.fillRect(x + 2.0f, keys.getY() + bh - 3.0f, juce::jmax(2.0f, bw - 4.0f), 2.0f);
