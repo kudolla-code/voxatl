@@ -108,18 +108,18 @@ if [ -f "$root/tools/tree_hash.sh" ]; then
     . "$root/tools/tree_hash.sh"
     have_tree_hash=1
 fi
-# The supervisor for the mount: a stuck attach is worth saying out loud, and it is
-# not worth stopping — the image under it is being read, and half a mount is worse
-# than a slow one. A copy of this checker beside an older tools directory has no
-# supervisor, and a missing one must not turn a mount into an error, so the plain
-# call stands in for it.
-watch_slow() { shift 2; "$@"; }
-watch_slow_quiet() { shift 2; "$@" >/dev/null 2>&1; }
-if [ -f "$root/tools/slow-watch.sh" ]; then
-    . "$root/tools/slow-watch.sh"
+# The mount is bounded: hdiutil has no ceiling of its own, and a stuck attach once
+# held tools/stamp_name_test.sh open for more than ten minutes. A mount that never
+# produced a volume has produced nothing worth keeping, so it is stopped at
+# VOXATL_HDIUTIL_CEILING and the half-mount is force-detached before the run says
+# it timed out (tools/hdiutil-step.sh). A copy of this checker beside an older
+# tools directory has no helper, and a missing one must not turn a mount into an
+# error, so plain calls stand in for it.
+mount_image() { hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$2" "$1"; }
+detach_image() { hdiutil detach "$1" -force; }
+if [ -f "$root/tools/hdiutil-step.sh" ]; then
+    . "$root/tools/hdiutil-step.sh"
 fi
-slow_after="${VOXATL_SLOW_AFTER:-120}"
-case "$slow_after" in ''|*[!0-9]*) slow_after=120 ;; esac
 
 # Gatekeeper's own switch, asked once. A Mac with assessments off still answers
 # spctl --assess — usually with "accepted" — so a verdict by itself says nothing
@@ -169,13 +169,11 @@ fi
 # refused attach — rather than tracking whether it succeeded. A signal does not
 # run the EXIT trap by itself, so INT and TERM are turned into an exit.
 vol="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-verify.XXXXXX")"
-trap 'watch_slow_quiet "$slow_after" "hdiutil detach $vol" hdiutil detach "$vol" -force || true; rmdir "$vol" 2>/dev/null || true' EXIT
+trap 'detach_image "$vol" >/dev/null 2>&1 || true; rmdir "$vol" 2>/dev/null || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-watch_slow_quiet "$slow_after" "hdiutil attach $image" \
-    hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$vol" "$image" \
-    || { printf 'error: could not mount %s\n' "$image" >&2; exit 1; }
+mount_image "$image" "$vol" || exit 1
 
 present() { # present <path> <what>
     if [ -e "$1" ] && [ -r "$1" ]; then

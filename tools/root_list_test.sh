@@ -54,9 +54,9 @@ stage_names() {
 }
 # run_check <dir> <record>: runs the check on that stage, leaving its status in
 # $rc and its words in $said — silence being the half a disagreement would hide in.
-run_check() { # run_check <dir> <record> -> status in $rc, output in $said
+run_check() { # run_check <dir> <record> [pending] -> status in $rc, output in $said
     rc=0
-    said="$(stage_root_check "$1" "$2" "$verifier")" || rc=$?
+    said="$(stage_root_check "$1" "$2" "$verifier" "${3:-}")" || rc=$?
 }
 
 names="$(root_allowlist "$verifier" root_expected)"
@@ -127,6 +127,18 @@ if [ "$rc" -ne 0 ]; then
     ok "and the same stage under the list's record name is refused, both ways round"
 else
     fail "a stage without CHECKS.txt passed while the caller named CHECKS.txt"
+fi
+
+# The step before the record is written: the stage is complete but for the name
+# the run is about to write into it, so the call that says pending is the one
+# state in which that name's absence is the answer rather than a hole — and it
+# still holds every other name, which the cases above read the same way.
+printf '%s\n' "$names" | grep -vx CHECKS.txt | stage_names "$work/pending"
+run_check "$work/pending" CHECKS.txt pending
+if [ "$rc" -eq 0 ] && [ -z "$said" ]; then
+    ok "a stage waiting on its record passes when the call says pending"
+else
+    fail "a pending stage was refused ($rc): $(printf '%s' "$said" | tr '\n' '|')"
 fi
 
 # The 10.11 pair: allowed where the stage holds it, as the verifier appends it

@@ -5,6 +5,7 @@
 #   root_allowlist tools/verify-image.sh root_expected   # the names, or a refusal
 #   root_allowed_for tools/verify-image.sh dist/stage    # …and what a tree may hold
 #   stage_root_check dist/stage CHECKS.txt tools/verify-image.sh
+#   stage_root_check dist/stage CHECKS.txt tools/verify-image.sh pending
 #
 # tools/verify-image.sh refuses an entry in the volume's root that its
 # root_expected list does not hold, and it can only refuse what that list holds:
@@ -56,11 +57,18 @@ root_allowed_for() { # root_allowed_for <verify-image.sh> <dir>
     fi
 }
 
-stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh>
+stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh> [pending]
     # Prints one line per name the two disagree about and returns 1; prints nothing
     # and returns 0 when the stage holds exactly what the verifier allows. The
     # stage's own path is in each sentence, so a fixture reads as itself.
-    local stage="$1" record="$2" verifier="$3" allowed name found want rc=0
+    #
+    # `pending` says the record is the one name the run has not written yet: the
+    # build asks this question before it writes the record, so that its answer is
+    # one of the checks the image carries rather than a line only the terminal
+    # saw. Every other name is required exactly as the verifier lists it; the
+    # record is required only of a stage that is finished, which is what every
+    # caller that names no pending state is asking about.
+    local stage="$1" record="$2" verifier="$3" pending="${4:-}" allowed name found want rc=0
     [ -d "$stage" ] || { printf 'the stage %s is not there\n' "$stage"; return 1; }
     allowed="$(root_allowed_for "$verifier" "$stage")" || return 1
     want=""
@@ -69,7 +77,7 @@ stage_root_check() { # stage_root_check <stage> <record name> <verify-image.sh>
         [ "$name" = CHECKS.txt ] && continue
         want="$want$name"$'\n'
     done <<< "$allowed"
-    want="${want}${record}"$'\n'
+    [ "$pending" = pending ] || want="${want}${record}"$'\n'
     found="$(ls -A "$stage" 2>/dev/null | LC_ALL=C sort)"
     while IFS= read -r name; do
         [ -n "$name" ] || continue

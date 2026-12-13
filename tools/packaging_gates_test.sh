@@ -1701,6 +1701,90 @@ else
     problems=$((problems + 1))
 fi
 
+# 39b. a command that ignores the TERM. The stop is a TERM to the group, and a
+#      suite whose trap caught it — or scans that keep coming back — would hold
+#      the pass that gave up on it for as long as it chose to run.
+#      RUN_KILL_AFTER gives the group that many seconds to leave and then kills
+#      it: tools/packaging_check.sh sets five, and the run leaves it at 0 so
+#      nothing changes for build-dmg.sh. Two controls: the clock, because a
+#      TERM-only poll waits out the stub's own 30s; and the pid, because a
+#      ceiling that fires before the stub starts would stop something that never
+#      ran — the same race case 39 answers by retrying, and here it is retried
+#      rather than noted, since a note left the case passing on nothing.
+name=ceiling-kills-a-stubborn-group
+cases=$((cases + 1))
+printf '\n== %s\n' "$name"
+stubborn_tree="$work/ceiling-stubborn"
+mkdir -p "$stubborn_tree"
+cat > "$stubborn_tree/stubborn.sh" <<'STUB'
+#!/bin/sh
+trap '' TERM
+printf '%s\n' "$$" > "$CHILD_PID"
+sleep 30
+STUB
+chmod +x "$stubborn_tree/stubborn.sh"
+cat > "$stubborn_tree/run.sh" <<'RUN'
+set -u
+root="$1"; tree="$2"; ceiling="$3"
+. "$root/tools/auval-ceiling.sh"
+RUN_KILL_AFTER=2
+run_within_ceiling "$ceiling" "$tree/log" "$tree/stubborn.sh"
+printf 'ceiling %s\n' "$?"
+RUN
+stubborn_ceiling=2
+stubborn_try=1
+stubborn_windows=""
+while :; do
+    stubborn_windows="$stubborn_windows ${stubborn_ceiling}s"
+    rm -f "$stubborn_tree/child.pid"
+    stubborn_status=0
+    stubborn_start=$SECONDS
+    ( cd "$stubborn_tree" && CHILD_PID="$stubborn_tree/child.pid" \
+        bash "$stubborn_tree/run.sh" "$root" "$stubborn_tree" "$stubborn_ceiling" ) \
+        > "$stubborn_tree/out" 2>&1 || stubborn_status=$?
+    stubborn_wait=$((SECONDS - stubborn_start))
+    [ -s "$stubborn_tree/child.pid" ] && break
+    [ "$stubborn_try" -ge 3 ] && break
+    printf '  note:  the stub had not spoken at a %ss ceiling; launched again\n' \
+        "$stubborn_ceiling"
+    stubborn_try=$((stubborn_try + 1))
+    stubborn_ceiling=$((stubborn_ceiling * 2))
+done
+if grep -qx 'ceiling 2' "$stubborn_tree/out"; then
+    printf '  ok    a command that ignores TERM is still stopped\n'
+else
+    printf 'FAIL  %s: the ceiling branch did not fire: the run answered %d (%s)\n' \
+        "$name" "$stubborn_status" "$(tr '\n' '|' < "$stubborn_tree/out")"
+    problems=$((problems + 1))
+fi
+# The ceiling plus the 2s kill come to two seconds more than the ceiling; the
+# bound leaves a further four for the poll's own sleep and a loaded launch, and
+# what it separates is that from a TERM-only poll still waiting out the 30s stub.
+if [ "$stubborn_wait" -le $((stubborn_ceiling + 6)) ]; then
+    printf '  ok    it killed the group rather than waiting it out (%ss for a 30s stub)\n' \
+        "$stubborn_wait"
+else
+    printf 'FAIL  %s: a TERM-ignoring group was waited out (%ss for a 30s stub\n' \
+        "$name" "$stubborn_wait"
+    printf '      with a %ss ceiling and a 2s kill)\n' "$stubborn_ceiling"
+    problems=$((problems + 1))
+fi
+stubborn_pid="$(cat "$stubborn_tree/child.pid" 2>/dev/null || true)"
+if [ -z "$stubborn_pid" ]; then
+    # Not a note: without the pid the case never ran the stub, so nothing about
+    # ignoring TERM was proved and a green line here would be a lie.
+    printf 'FAIL  %s: the stub never spoke, so nothing was killed: after %d\n' \
+        "$name" "$stubborn_try"
+    printf '      launch(es) at%s\n' "$stubborn_windows"
+    problems=$((problems + 1))
+elif gone "$stubborn_pid"; then
+    printf '  ok    and the process that ignored the signal is gone\n'
+else
+    printf 'FAIL  %s: the TERM-ignoring pid outlived the kill (%s)\n' \
+        "$name" "$stubborn_pid"
+    problems=$((problems + 1))
+fi
+
 # 32b. a command that finishes while something it started is still running. The
 #      ceiling is never reached, so the poll answers 0 — and before this case that
 #      pass stood over a grandchild still holding whatever the step had touched.
@@ -2119,7 +2203,11 @@ bash "$logs_tree/run.sh" "$clean/fakeroot" "$clean" 1 \
     "$logs_tree/between-logs.sh" > "$clean/out" 2>&1 || clean_rc=$?
 if [ "$clean_rc" -eq 0 ] && [ ! -e "$clean/workdir" ] \
     && [ ! -e "$clean/fakeroot/dist/logs" ] \
-    && ! grep -Fq 'logs kept in' "$clean/out"; then
+    && ! grep -Fq 'logs kept in' "$clean/out" \
+    && grep -Fq '::group::the check that failed' "$clean/out" \
+    && grep -Fq '::notice::step=the check that failed' "$clean/out" \
+    && grep -Fq '::endgroup::' "$clean/out" \
+    && ! grep -Fq '::error::' "$clean/out"; then
     printf '  ok    a run that finished removes the work directory and keeps no log\n'
 else
     printf 'FAIL  %s: a clean finish kept something (%s)\n' "$name" "$(tr '\n' '|' < "$clean/out")"
@@ -2235,8 +2323,14 @@ if [ "$manifest_rc" -eq 0 ] && [ -f "$manifest" ] \
     && grep -Fxq 'reason     auval did not validate the Audio Unit' "$manifest" \
     && grep -Fxq 'commit     0123456789ab' "$manifest" \
     && grep -Fxq 'arguments  --install-here --no-checks' "$manifest" \
-    && grep -Fq 'dist/logs/failure.txt' "$manifests/out"; then
+    && grep -Fq 'dist/logs/failure.txt' "$manifests/out" \
+    && grep -Fq '::group::running auval' "$manifests/out" \
+    && grep -Eq '^::notice::step=running auval start=.+ pid=[0-9]+ deadline=.+ UTC$' "$manifests/out" \
+    && grep -Fq '::error::step=running auval status=1 reason=auval did not validate the Audio Unit' "$manifests/out" \
+    && [ "$(grep -c '^::error::' "$manifests/out")" -eq 1 ] \
+    && grep -Fq '::endgroup::' "$manifests/out"; then
     printf '  ok    a failed run writes what the folder is a record of, beside them\n'
+    printf '        and emits one group, flight line and error summary\n'
 else
     printf 'FAIL  %s: the manifest is not what the run was (%s)\n' "$name" \
         "$(sed -n '1,6p' "$manifest" 2>/dev/null | tr '\n' '|')"
@@ -2379,7 +2473,8 @@ killed_marker="$killed/fakeroot/dist/logs/in-flight"
 if [ "$killed_rc" -eq 137 ] && [ -f "$killed_marker" ] \
     && grep -Fxq 'step       running the host test' "$killed_marker" \
     && [ ! -e "$killed/fakeroot/dist/logs/failure.txt" ] \
-    && [ ! -e "$killed/fakeroot/dist/logs/host_test.log" ]; then
+    && [ ! -e "$killed/fakeroot/dist/logs/host_test.log" ] \
+    && ! grep -Fq '::error::' "$killed/out"; then
     printf '  ok    and a killed run leaves the step it was in, where the job uploads it\n'
 else
     printf 'FAIL  %s: a killed run left %s (rc %s)\n' "$name" \

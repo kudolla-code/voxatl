@@ -53,9 +53,19 @@ stop_group() {
     printf '%s\n' "$found"
 }
 
+# How long a stopped group is given to leave after the TERM before it is killed,
+# and 0 for never killing. A command that traps TERM — or scans that keep coming
+# back — would otherwise leave the caller waiting for however long it runs, which
+# is the pass stopped by the thing it stopped: tools/packaging_check.sh sets five
+# seconds around its suites. The run itself leaves this at 0, because a stopped
+# ditto or hdiutil leaves half a bundle or a mounted volume behind, and waiting
+# there is recoverable where a kill mid-copy is not (see tools/slow-watch.sh).
+RUN_KILL_AFTER="${VOXATL_RUN_KILL_AFTER:-0}"
+case "$RUN_KILL_AFTER" in ''|*[!0-9]*) RUN_KILL_AFTER=0 ;; esac
+
 RUN_STATUS=0
 run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
-    local ceiling="$1" log="$2" waited=0 pid monitor=0 survivors
+    local ceiling="$1" log="$2" waited=0 pid monitor=0 survivors kill_waited=0
     shift 2
     RUN_STATUS=0
     # The command is given a process group of its own, so the ceiling stops what
@@ -83,6 +93,19 @@ run_within_ceiling() { # run_within_ceiling <seconds> <log> <command...>
         # shell without job control, a command that left it — falls back to the
         # pid, which is what this always did.
         stop_group "$pid" >/dev/null
+        # The group gets RUN_KILL_AFTER seconds to leave after that TERM, then it
+        # is killed, group first. The default of 0 leaves the stop exactly as it
+        # was — one TERM and a wait. The sweep after a normal exit is not covered:
+        # nothing waits on that, so its survivors are only reported.
+        if [ "$RUN_KILL_AFTER" -gt 0 ]; then
+            while [ "$kill_waited" -lt "$RUN_KILL_AFTER" ] && kill -0 "$pid" 2>/dev/null; do
+                sleep 1
+                kill_waited=$((kill_waited + 1))
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+                kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+            fi
+        fi
         wait "$pid" 2>/dev/null
         RUN_STATUS=143
         return 2

@@ -53,6 +53,15 @@ cd "$root"
 # the record names them with everything else that could have produced the image.
 run_arguments="${*:-none}"
 
+# The wall-clock deadline every step's flight line names. The clean-package job
+# gives the packaging command 90 minutes; a caller with a different bound passes
+# epoch seconds in VOXATL_PACKAGING_DEADLINE. Reporting only: a bad or missing
+# value falls back to 90 minutes from this script starting, never fails the run.
+packaging_deadline_epoch="${VOXATL_PACKAGING_DEADLINE:-}"
+case "$packaging_deadline_epoch" in
+    ''|*[!0-9]*) packaging_deadline_epoch=$(( $(date +%s) + 5400 )) ;;
+esac
+
 # The user's installed Audio Unit. An AU is reached through the Audio Component
 # registrar, which loads the installed copy and not a path a caller names, so this
 # is the path every AU check has to be given: host_test compares the image it
@@ -78,6 +87,18 @@ step() {
     # The step a failure belongs to, for the manifest the trap writes beside the
     # logs: nobody reading a download of dist/logs has the job log that said it.
     current_step="$*"
+    # The job log's own account of the step: a group a reader can fold, and a
+    # notice that says what is in flight while it runs. The deadline is the one
+    # the packaging job allows, so a reader can tell a slow step from a stopped
+    # one without opening the marker the job only uploads on failure.
+    local started deadline step_text
+    started="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    deadline="$(date -u -r "${packaging_deadline_epoch:-$(( $(date +%s) + 5400 ))}" \
+        '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null)" || deadline="unavailable"
+    step_text="$*"
+    step_text="${step_text//'%'/%25}"
+    step_text="${step_text//$'\r'/%0D}"
+    step_text="${step_text//$'\n'/%0A}"
     # And the one stop that leaves no manifest at all: a SIGKILL, or a step
     # timeout that reaches for the process group, ends the shell before any trap
     # runs, so no log is copied and nothing is written up. This marker is then
@@ -88,10 +109,20 @@ step() {
     {
         printf 'voxatl build in flight\n'
         printf 'step       %s\n' "$*"
-        printf 'started    %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+        printf 'started    %s\n' "$started"
         printf 'pid        %s\n' "$$"
         printf 'arguments  %s\n' "${run_arguments:-none}"
     } > "$kept_dir/in-flight" 2>/dev/null || true
+    # Close the previous step's group before opening this one. The trap closes
+    # the last group at exit; a killed run has no trap, and its unfinished group
+    # is then the visible line the marker is uploaded too.
+    if [ "${flight_group_open:-0}" -eq 1 ]; then
+        printf '::endgroup::\n'
+    fi
+    printf '::group::%s\n' "$step_text"
+    printf '::notice::step=%s start=%s pid=%s deadline=%s\n' \
+        "$step_text" "$started" "$$" "$deadline"
+    flight_group_open=1
     printf '\n== %s\n' "$*"
 }
 say()  { printf '%s\n' "$*"; }
@@ -327,6 +358,11 @@ printf '%s\n' tools/root-list.sh >> "$tools_ran"
 # tools, where finishing late is recoverable and half a copy is not
 . "$root/tools/slow-watch.sh"
 printf '%s\n' tools/slow-watch.sh >> "$tools_ran"
+# hdiutil's own ceiling: a mount or a detach that stops answering is stopped, and
+# a stopped mount takes its half-mount down with it, so a wedged volume cannot
+# hold the run open the way one once held a suite open for ten minutes
+. "$root/tools/hdiutil-step.sh"
+printf '%s\n' tools/hdiutil-step.sh >> "$tools_ran"
 . "$root/tools/legacy-step.sh"
 printf '%s\n' tools/legacy-step.sh >> "$tools_ran"
 # The host test is this tree's own binary, so a hang in it is a hang in the code
@@ -463,6 +499,12 @@ run_cleanup() { # the exit trap: a failed run's logs, then the work directory
     # the ERR trap stops recording: one of those would replace the command that
     # actually stopped it with a copy of the record that could not be written.
     shutting_down=1
+    # The last step's group is closed here, on a green run too: the job log folds
+    # every step, and a failure's summary is printed outside the group it ends.
+    if [ "${flight_group_open:-0}" -eq 1 ]; then
+        printf '::endgroup::\n'
+        flight_group_open=0
+    fi
     # The step in flight is over as soon as a trap runs: what happened is written
     # up below, and the manifest names the step itself. What the marker is for is
     # the stop that never gets here — a kill, a timeout — so it goes first, before
@@ -474,6 +516,23 @@ run_cleanup() { # the exit trap: a failed run's logs, then the work directory
         write_record || true
         keep_logs
         write_failure_manifest "$failure_status"
+        # One summary, after the manifest has decided the reason: the job log
+        # carries the same step, status and sentence a download of dist/logs has
+        # in failure.txt, so a reader does not have to open the artifact to see
+        # that the run failed and where. `failure_said` is set by the manifest
+        # writer, which is also what folds a signal or a silent command into a
+        # sentence; a report that cannot be written must not hide the run.
+        local summary_step summary_reason
+        summary_step="${current_step:-before the first step}"
+        summary_reason="${failure_said:-a command failed without a word}"
+        summary_step="${summary_step//'%'/%25}"
+        summary_step="${summary_step//$'\r'/%0D}"
+        summary_step="${summary_step//$'\n'/%0A}"
+        summary_reason="${summary_reason//'%'/%25}"
+        summary_reason="${summary_reason//$'\r'/%0D}"
+        summary_reason="${summary_reason//$'\n'/%0A}"
+        printf '::error::step=%s status=%s reason=%s\n' \
+            "$summary_step" "$failure_status" "$summary_reason"
     fi
     # A green run leaves none of it: the directory step() made for its marker goes
     # with the marker, so a checkout that built cleanly grows no dist/logs. A
@@ -553,6 +612,9 @@ write_failure_manifest() { # write_failure_manifest <status>
     # in when this run read them, which is what a reader has to check out.
     commit="$(printf '%s' "${record_state:-}" | sed -n 's/^commit[[:space:]]*//p')"
     [ -n "$commit" ] || commit="unknown: the sources had not been read yet"
+    # The exit trap prints this same sentence in its GitHub error summary. Set it
+    # before the redirect: a report that cannot be written is still the reason.
+    failure_said="$said"
     {
         printf 'voxatl failure\n'
         printf 'step       %s\n' "${current_step:-before the first step}"
@@ -749,7 +811,7 @@ fi
 # bundles that name the icon the gate reads.
 watch_slow "$build_slow_after" "the cmake build" \
     python3 -m cmake --build native/build --target VoxAtl_All \
-    host_test preset_test chain_test editor_snapshot rt_safety_test \
+    host_test preset_test chain_test editor_snapshot plugin_editor_capture rt_safety_test \
     golden_audio_test render_compare -j "$jobs"
 
 # the minimum the bundles must report, kept here so the check above is a check
@@ -760,6 +822,23 @@ vst="native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3"
 for bundle in "$au" "$vst"; do
     [ -d "$bundle" ] || die "the build produced no $bundle"
 done
+
+# The build can leave one format behind. The icon dressing re-signs a bundle
+# before the link is decided, so a bundle linked before the shared code moved can
+# look newer than its objects, and CMake then skips that format's link while the
+# other relinks — exactly how a VST3 with last week's chain was once installed
+# beside a fresh AU. Both bundles now carry the hash of every file under
+# native/Source, so they are held to this tree here, before either is copied,
+# signed or staged: the image never gets the chance to carry the one that is old.
+step "checking both formats carry the hash of this tree's sources"
+code_sha="$(python3 native/Tools/code_stamp.py print)" \
+    || die "native/Tools/code_stamp.py could not read native/Source"
+stamp_out="$(python3 native/Tools/code_stamp.py check "$au" "$vst" 2>&1)" || {
+    printf '%s\n' "$stamp_out" | sed 's/^/  /'
+    die "a bundle in native/build was linked before this tree's sources changed: rebuild both formats (python3 -m cmake --build native/build --target VoxAtl_All)"
+}
+printf '%s\n' "$stamp_out" | sed 's/^/  /'
+note "code stamp     both bundles carry ${code_sha:0:12}…, the hash of native/Source"
 
 step "copying and signing the plug-ins"
 # dist/plugins is where every later step reads the bundles from, and nothing else
@@ -1630,44 +1709,20 @@ fi
 step "building the disk image"
 # a stale mount makes hdiutil fail with a permission error rather than say why
 if [ -d /Volumes/VoxAtl ]; then
-    watch_slow_quiet "$slow_after" "hdiutil detach the stale mount" \
-        hdiutil detach /Volumes/VoxAtl -force || true
+    # bounded, so a wedged detach cannot hold the run open; if the volume is still
+    # there afterwards, hdiutil create below is what says so
+    detach_image /Volumes/VoxAtl || true
 fi
 # The image has to say what it met, not just this run's scrollback: the filename
 # answers "were the checks run?" before anything is opened, the body says what
 # each one found. Only one of the two names ever exists — the previous run's
 # pair was removed at the top of this script — so a stale stamp cannot sit
-# beside this run's.
+# beside this run's. The body is built after the volume-root check below, which is
+# one more note the record has to count.
 if [ "$checks" -eq 1 ]; then
     stamp_name=CHECKS.txt
-    # The first line has to say what this image actually met. A run that installs
-    # nothing for this Mac — --no-install, or the sandbox HOME this defaults to —
-    # skips auval, the AU's ranges and the AU half of the host test;
-    # the record said "skipped" for each of them, but the line a person reads
-    # first said "ran", which is the image over-claiming in the one place it is
-    # quoted from. Count the notes, and name the ones that say they were skipped —
-    # the record below carries each reason. One note is one line is one check: the
-    # count needs no parse.
-    stamp_total=$(printf '%s' "$record" | grep -c . || true)
-    if [ "$skip_count" -gt 0 ]; then
-        stamp_note="$skip_count of $stamp_total checks skipped ($skip_names); $stamp_name says what each found"
-        stamp_body="checks          ran, on this tree, for this image: $((stamp_total - skip_count)) checks, $skip_count skipped
-                  $skip_names
-${record}"
-    else
-        stamp_note="every check ran; $stamp_name says which and what each found"
-        stamp_body="checks          ran, on this tree, for this image: ${stamp_total} checks, none skipped
-${record}"
-    fi
 else
     stamp_name=CHECKS-NOT-RUN.txt
-    stamp_note="the checks were NOT run; $stamp_name says so"
-    stamp_body="checks          NOT RUN: built with --no-checks --allow-unchecked
-  the literal guards, the decoder crosscheck, the parameter ranges, the typed-text
-  test, the panel layout check, the DSP chain test, the real-time safety test, the
-  README's test counts, auval and the host test were all skipped. Nothing in this
-  image is known to be what it claims to be; rebuild without those flags before
-  trusting it."
 fi
 if [ "$identity" = "-" ]; then
     signature="ad-hoc: runs on this Mac only"
@@ -1757,13 +1812,47 @@ record_flags="$record_flags; -ffile-prefix-map on both roots, ZERO_AR_DATE=1"
 # verifier still allows and nothing stages. It is asked before the record is
 # written, so the answer is one of the checks the image carries rather than a line
 # only this terminal saw, and the same function is what tools/root_list_test.sh
-# drives on fixture stages.
+# drives on fixture stages. The record is named pending because this is the step
+# before write_record: the stage is complete but for the file this run is about to
+# write, and asking for it here would name the one entry no stage can hold yet.
 step "checking the volume root against the verifier's list"
-if ! root_out="$(stage_root_check dist/stage "$stamp_name" tools/verify-image.sh)"; then
+if ! root_out="$(stage_root_check dist/stage "$stamp_name" tools/verify-image.sh pending)"; then
     printf '%s\n' "$root_out" | sed 's/^/  /'
     die "dist/stage and tools/verify-image.sh's root_expected disagree: a name in one and not the other is an image the verifier refuses, or an entry nothing stages (bash tools/root_list_test.sh says which)"
 fi
 note "volume root     dist/stage holds exactly what tools/verify-image.sh allows"
+# The record's first lines, built here rather than before the volume-root check:
+# that check's note is a check like every other, and the count this states has to
+# include it.
+if [ "$checks" -eq 1 ]; then
+    # The first line has to say what this image actually met. A run that installs
+    # nothing for this Mac — --no-install, or the sandbox HOME this defaults to —
+    # skips auval, the AU's ranges and the AU half of the host test;
+    # the record said "skipped" for each of them, but the line a person reads
+    # first said "ran", which is the image over-claiming in the one place it is
+    # quoted from. Count the notes, and name the ones that say they were skipped —
+    # the record below carries each reason. One note is one line is one check: the
+    # count needs no parse.
+    stamp_total=$(printf '%s' "$record" | grep -c . || true)
+    if [ "$skip_count" -gt 0 ]; then
+        stamp_note="$skip_count of $stamp_total checks skipped ($skip_names); $stamp_name says what each found"
+        stamp_body="checks          ran, on this tree, for this image: $((stamp_total - skip_count)) checks, $skip_count skipped
+                  $skip_names
+${record}"
+    else
+        stamp_note="every check ran; $stamp_name says which and what each found"
+        stamp_body="checks          ran, on this tree, for this image: ${stamp_total} checks, none skipped
+${record}"
+    fi
+else
+    stamp_note="the checks were NOT run; $stamp_name says so"
+    stamp_body="checks          NOT RUN: built with --no-checks --allow-unchecked
+  the literal guards, the decoder crosscheck, the parameter ranges, the typed-text
+  test, the panel layout check, the DSP chain test, the real-time safety test, the
+  README's test counts, auval and the host test were all skipped. Nothing in this
+  image is known to be what it claims to be; rebuild without those flags before
+  trusting it."
+fi
 write_record
 cp "$record_file" "dist/stage/$stamp_name"
 

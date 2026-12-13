@@ -204,9 +204,11 @@ rm -f "$report"
 # ---- it is stopped at the ceiling, and keeps the report -------------------
 # The one scan nobody else will stop: a packaging run skips it, and the run's own
 # step has its own ceiling. A stub that prints a line and then sleeps is what a
-# cold Audio Unit list looks like from here, and the ceiling is a second of its
-# own — passed as the case's last argument — so this case is not a wait of its own
-# however long the default above becomes.
+# cold Audio Unit list looks like from here, and the ceiling is three seconds of
+# its own — passed as the case's last argument — so this case is not a wait of its
+# own however long the default above becomes. Three rather than one: a loaded
+# machine can spend a second starting the stub, and the whole packaging pass then
+# came back red on an empty report, which said nothing about the installer.
 mkdir -p "$work/auval-slow"
 cat > "$work/auval-slow/auval" <<'STUB'
 #!/bin/sh
@@ -218,11 +220,11 @@ STUB
 chmod +x "$work/auval-slow/auval"
 
 start=$SECONDS
-install slow auval-slow 0 0 1
+install slow auval-slow 0 0 3
 elapsed=$((SECONDS - start))
 expect "a scan still running at the ceiling does not fail the install" 0 "$rc"
 has "it says it gave up rather than waiting" "$out" \
-    "auval: did not answer in 1s, so it was stopped."
+    "auval: did not answer in 3s, so it was stopped."
 has "and that the check is unchecked rather than failed" "$out" \
     "whether macOS can load the Audio Unit is unchecked"
 # The way to wait longer has to be something a double-click cannot be: a line to
