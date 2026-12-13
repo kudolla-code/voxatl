@@ -448,8 +448,9 @@ network access.
   complementary sin²/cos² windows; grain length sets the latency mode
   (512/1024/2048 frames ≈ 10.7 / 21.3 / 42.7 ms at 48 kHz). Retune speed is a
   one-pole glide on the correction in cents, so 0.35 ms reads as hard-tuned and
-  200 ms as a natural glide; the shifter's own ratio follows it with a ~3.5 ms
-  constant, fast enough that the setting is not buried under the old ~17 ms.
+  200 ms as a natural glide; the shifter's own ratio adds a ~3.5 ms constant at
+  48 kHz, small enough that the setting is not buried under the old ~17 ms, but
+  the analysis hop is still the floor at the fast end.
 - **Parametric EQ** — four RBJ peaking biquads ahead of the compressor, one per
   band, ±18 dB with Q 0.3–6. At 0 dB gain the coefficients reduce to b == a, so
   a flat band is exactly unity and the chain stays transparent. The curve in the

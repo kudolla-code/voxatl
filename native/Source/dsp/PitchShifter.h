@@ -29,8 +29,8 @@ public:
         // the worklet does this arithmetic in doubles; keeping it in float lost
         // about 1.5e-4 against the browser render over two seconds
         grain += (grainTarget - grain) * 0.0006;
-        // ~3.5 ms at 48 kHz: the retune setting lands instead of being slowed
-        // by the shifter's own 17 ms glide
+        // ~3.5 ms at 48 kHz: this removes most of the old 17 ms smear, but it
+        // is still an extra fixed lag; the analysis hop sets the fast floor
         ratio += (ratioTarget - ratio) * 0.006;
 
         const double D = grain;

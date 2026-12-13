@@ -586,10 +586,9 @@ class PitchShifter {
     this.bufR[this.w & mask] = r;
 
     this.grain += (this.grainTarget - this.grain) * 0.0006;
-    // 0.006 per sample is a ~3.5 ms constant at 48 kHz: short enough that the
-    // retune setting itself is what you hear, long enough to smooth the hop's
-    // step. The old 0.0012 added ~17 ms to every setting, so 0.35 ms read as
-    // a slow glide instead of a snap.
+    // 0.006 per sample is a ~3.5 ms constant at 48 kHz: it removes most of the
+    // old 17 ms smear and still softens the hop's step, but it is an extra
+    // fixed lag, and the analysis hop sets how fast the fast end can land.
     this.ratio += (this.ratioTarget - this.ratio) * 0.006;
 
     const D = this.grain;
