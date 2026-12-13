@@ -204,8 +204,23 @@ constexpr int kKnobW = 68;
 constexpr int kKnobStep = 72;
 constexpr int kFaderW = 52;     // an 18px track inside the panel's 50px column
 constexpr int kFaderH = 76;     // 61px track + 15px value box
-constexpr int kBandKnobW = 74;
-constexpr int kBandKnobH = 44;
+/* The EQ face's strip, taken from the panel's `.eq-face`: a 58px row of cells —
+   STATE, the eight band values, GAIN REDUCTION — each a plate of its own with the
+   caption inside it and the rack's fader under the caption. The two fixed widths
+   are `.face-cell.is-state` and `.face-cell.is-gr`; the eight band cells share
+   what is left. */
+constexpr int kFaceH = 60;
+constexpr int kFaceGap = 6;
+constexpr int kFaceStateW = 74;
+constexpr int kFaceGrW = 118;
+constexpr int kChipH = 18;
+constexpr int kChipGap = 5;
+/* the panel's band names, in its order: the chips and the readout use them */
+const char* const kBandNames[6] = { "LOW", "LO-MID", "HI-MID", "HIGH", "TOP", "AIR" };
+/* `.eq-face`'s order — FREQ, GAIN, Q, THRESH, RATIO, ATTACK, RELEASE, MAKEUP — as
+   indices into kBandFaces, which stays in the registration order the specs are
+   built from */
+constexpr int kFaceOrder[8] = { 0, 2, 1, 3, 4, 5, 6, 7 };
 
 struct PanelSpec {
     const char* title;
@@ -226,6 +241,30 @@ const PanelSpec& panelAt(size_t index) { return kPanels[index]; }
 
 juce::Rectangle<int> panelInner(juce::Rectangle<int> area) {
     return area.reduced(11, 9).withTrimmedBottom(1);
+}
+
+/* `.eq-face`'s row: STATE, eight value cells, GAIN REDUCTION, on the same 6px
+   gaps the web strip uses. One function so the cell plates, the faders and the
+   live gain-reduction readout cannot disagree about where a cell is. */
+struct EqFaceRow {
+    juce::Rectangle<int> state;
+    std::array<juce::Rectangle<int>, 8> cells {};
+    juce::Rectangle<int> gr;
+};
+
+EqFaceRow eqFaceRow(juce::Rectangle<int> inner) {
+    EqFaceRow row;
+    const int width = (inner.getWidth() - kFaceStateW - kFaceGrW - 9 * kFaceGap) / 8;
+    const int top = inner.getBottom() - kFaceH;
+    row.state = { inner.getX(), top, kFaceStateW, kFaceH };
+    int x = row.state.getRight() + kFaceGap;
+    for (auto& cell : row.cells) {
+        cell = { x, top, width, kFaceH };
+        x += width + kFaceGap;
+    }
+    // the last cell shares the rounding, so the GR plate meets the inner edge
+    row.gr = { inner.getRight() - kFaceGrW, top, kFaceGrW, kFaceH };
+    return row;
 }
 
 /* A panel's head: the title in the hand face beside the panel's accent bar,
@@ -848,6 +887,72 @@ void VoxAtlAudioProcessorEditor::Scope::paint(juce::Graphics& g) {
 
 /* ---- DYNAMIC EQ ----------------------------------------------------------- */
 
+/* ---- the band chips -------------------------------------------------------- */
+
+VoxAtlAudioProcessorEditor::BandChips::BandChips() {
+    // the audit's handle on the band selection, as the BAND menu's was
+    setComponentID("faceSelect");
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+juce::Rectangle<int> VoxAtlAudioProcessorEditor::BandChips::chipAt(int index) const {
+    const juce::Font font = monoFont(7.5f);
+    int x = 0;
+    for (int i = 0; i < 6; ++i) {
+        const int width = int(std::ceil(textWidth(font, kBandNames[i]))) + 27;
+        if (i == index) return { x, 0, width, kChipH };
+        x += width + kChipGap;
+    }
+    return {};
+}
+
+int VoxAtlAudioProcessorEditor::BandChips::rowWidth() const {
+    const juce::Font font = monoFont(7.5f);
+    int width = 0;
+    for (int i = 0; i < 6; ++i)
+        width += int(std::ceil(textWidth(font, kBandNames[i]))) + 27 + (i > 0 ? kChipGap : 0);
+    return width;
+}
+
+void VoxAtlAudioProcessorEditor::BandChips::setSelection(int index) {
+    selected = juce::jlimit(0, 5, index);
+    repaint();
+}
+
+void VoxAtlAudioProcessorEditor::BandChips::paint(juce::Graphics& g) {
+    const juce::Font font = monoFont(7.5f);
+    for (int i = 0; i < 6; ++i) {
+        const auto chip = chipAt(i).toFloat();
+        const bool lit = i == selected;
+        if (lit) {
+            // `.eq-chip.is-sel`'s box-shadow: 0 0 10px -2px var(--c)
+            juce::Path shape;
+            shape.addRoundedRectangle(chip, 4.0f);
+            juce::DropShadow(kBand[(size_t) i].withAlpha(0.55f), 8, { 0, 0 }).drawForPath(g, shape);
+        }
+        g.setColour(juce::Colour(0xff04141f));
+        g.fillRoundedRectangle(chip, 4.0f);
+        g.setColour(lit ? kBand[(size_t) i] : juce::Colour(0xff123b52));
+        g.drawRoundedRectangle(chip.reduced(0.5f), 4.0f, 1.0f);
+        g.setColour(kBand[(size_t) i]);
+        g.fillEllipse(chip.getX() + 7.0f, chip.getCentreY() - 2.5f, 5.0f, 5.0f);
+        g.setColour(lit ? juce::Colour(0xffeaf6fd) : juce::Colour(0xff7d9fb3));
+        g.setFont(font);
+        g.drawText(kBandNames[i], int(chip.getX()) + 16, int(chip.getY()),
+                   int(chip.getWidth()) - 20, int(chip.getHeight()),
+                   juce::Justification::centredLeft, false);
+    }
+}
+
+void VoxAtlAudioProcessorEditor::BandChips::mouseDown(const juce::MouseEvent& e) {
+    for (int i = 0; i < 6; ++i)
+        if (chipAt(i).contains(e.getPosition())) {
+            setSelection(i);
+            if (onPick) onPick(i);
+            return;
+        }
+}
+
 VoxAtlAudioProcessorEditor::EqCurve::EqCurve(VoxAtlAudioProcessor& p, Scope& s)
     : proc(p), scope(s) {
     setComponentID("eqCurve");
@@ -1331,6 +1436,40 @@ void VoxAtlAudioProcessorEditor::EqCurve::paint(juce::Graphics& g) {
         g.setColour(juce::Colour(0xff04121c));
         g.fillEllipse(x - r * 0.45f, y - r * 0.45f, r * 0.9f, r * 0.9f);
     }
+
+    // the selected band, read out at its node in the panel's own words:
+    // "BAND 1 · 55 Hz · +0.0 dB · Q 0.70", in the band's colour
+    {
+        const int s = juce::jlimit(0, 5, selected);
+        const auto& p = band[(size_t) s];
+        if (p.freq != nullptr && p.gain != nullptr && p.q != nullptr) {
+            const double hz = double(p.freq->load());
+            const double gain = double(p.gain->load());
+            const juce::String dot = juce::String::fromUTF8("\xc2\xb7");
+            const juce::String freqText = hz >= 1000.0 ? juce::String(hz / 1000.0, 2) + " kHz"
+                                                       : juce::String(juce::roundToInt(hz)) + " Hz";
+            const juce::String gainText = juce::String(gain >= 0.0 ? "+" : "") + juce::String(gain, 1) + " dB";
+            const juce::String text = juce::String("BAND") + " " + juce::String(s + 1)
+                                    + " " + dot + " " + freqText
+                                    + " " + dot + " " + gainText
+                                    + " " + dot + " Q " + juce::String(double(p.q->load()), 2);
+            const juce::Font font = monoFont(9.0f);
+            const int width = juce::roundToInt(textWidth(font, text)) + 12;
+            // above the node, but never off the window's own edges
+            const int x = juce::jlimit(int(plot.getX()) + 2, int(plot.getRight()) - width - 2,
+                                       int(logX(hz, plot)) - width / 2);
+            const int y = juce::jlimit(int(plot.getY()) + 2, int(plot.getBottom()) - 22,
+                                       int(yAt(gain)) - 28);
+            const juce::Rectangle<int> box(x, y, width, 17);
+            g.setColour(juce::Colour(0xe0031018));
+            g.fillRect(box);
+            g.setColour(kBand[(size_t) s]);
+            g.drawRect(box, 1);
+            g.setColour(juce::Colour(0xffe8f4fb));
+            g.setFont(font);
+            g.drawText(text, box.reduced(6, 0), juce::Justification::centredLeft, false);
+        }
+    }
 }
 
 /* ---- PITCH ROLL ----------------------------------------------------------- */
@@ -1772,6 +1911,15 @@ void VoxAtlAudioProcessorEditor::eqEndDrag() {
 
 int VoxAtlAudioProcessorEditor::eqSelection() const { return curve.selected; }
 
+void VoxAtlAudioProcessorEditor::selectEqBand(int index) {
+    const int selection = juce::jlimit(0, 5, index);
+    curve.selected = selection;
+    curve.repaint();
+    chips.setSelection(selection);
+    rebuildFace();
+    syncSoloButton();
+}
+
 juce::Rectangle<int> VoxAtlAudioProcessorEditor::headerSuiteBox() {
     const juce::Rectangle<int> top(kPad, kTopY, kEditorW - 2 * kPad, kTopH);
     const float brandX = float(top.getX()) + 56.0f;
@@ -1945,8 +2093,7 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
     };
     zoomOutButton.onClick = [this] { zoomBy(0.8f); };
     zoomInButton.onClick = [this] { zoomBy(1.25f); };
-    addAndMakeVisible(faceSelect);
-    faceSelect.setComponentID("faceSelect");
+    addAndMakeVisible(chips);
     addAndMakeVisible(autoKeyButton);
 
     // the multiband's on/off and solo sit with the EQ band face: the compressor
@@ -1958,7 +2105,6 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
         proc.state(), "mbOn", *mbOn);
 
     soloButton.setComponentID("solo");
-    soloButton.setClickingTogglesState(true);
     soloButton.onClick = [this] {
         if (auto* param = proc.state().getParameter("solo")) {
             const int band = juce::jlimit(0, 5, eqSelection());
@@ -1972,17 +2118,10 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
     };
     addAndMakeVisible(soloButton);
 
-    for (int i = 0; i < 6; ++i)
-        faceSelect.addItem("BAND " + juce::String(i + 1), i + 1);
-    faceSelect.setSelectedId(1, juce::dontSendNotification);
-    faceSelect.onChange = [this] { rebuildFace(); syncSoloButton(); };
+    chips.onPick = [this](int index) { selectEqBand(index); };
     // the EQ window's nodes select what they drag, so the face follows the hand
     // rather than being a step that has to be taken first
-    curve.onPick = [this](int selection) {
-        faceSelect.setSelectedId(selection + 1, juce::dontSendNotification);
-        rebuildFace();
-        syncSoloButton();
-    };
+    curve.onPick = [this](int selection) { selectEqBand(selection); };
 
     loadButton.onClick = [this] { loadBrowserPreset(); };
     saveButton.onClick = [this] { saveBrowserPreset(); };
@@ -2079,6 +2218,7 @@ VoxAtlAudioProcessorEditor::VoxAtlAudioProcessorEditor(VoxAtlAudioProcessor& p)
     }
 
     rebuildFace();
+    syncSoloButton();
     // the footer's limiter and reset are placed from the layout, and a host may
     // create the editor at the size it was given rather than resizing it
     resized();
@@ -2165,7 +2305,8 @@ void VoxAtlAudioProcessorEditor::addKnob(const juce::String& id, const juce::Str
    value under it. The caption and the value box are the knob's, so the two
    control types sit on the same baselines. */
 void VoxAtlAudioProcessorEditor::addFader(const juce::String& id, const juce::String& label,
-                                          juce::Rectangle<int> area, juce::Colour colour) {
+                                          juce::Rectangle<int> area, juce::Colour colour,
+                                          bool face) {
     const auto* spec = specFor(id);
     auto caption = std::make_unique<Caption>();
     caption->setText(label, juce::dontSendNotification);
@@ -2191,9 +2332,20 @@ void VoxAtlAudioProcessorEditor::addFader(const juce::String& id, const juce::St
     sliders.push_back(std::move(slider));
     sliderLabels.push_back(std::move(caption));
     sliderAttachments.push_back(std::move(attachment));
+    // the band face's faders are thrown away and rebuilt per band, so they are
+    // owned by the face's vectors rather than the rack's
+    juce::Slider* placed = sliders.back().get();
+    if (face) {
+        faceSliders.push_back(std::move(sliders.back()));
+        sliders.pop_back();
+        faceLabels.push_back(std::move(sliderLabels.back()));
+        sliderLabels.pop_back();
+        faceAttachments.push_back(std::move(sliderAttachments.back()));
+        sliderAttachments.pop_back();
+    }
     if (spec != nullptr) {
         const auto s = *spec;
-        auto& sliderRef = *sliders.back();
+        auto& sliderRef = *placed;
         sliderRef.textFromValueFunction = [s](double v) { return compactValue(s, v); };
         sliderRef.updateText();
     }
@@ -2291,60 +2443,37 @@ void VoxAtlAudioProcessorEditor::rebuildFace() {
     faceLabels.clear();
     faceOn.reset();
 
-    const int selection = juce::jlimit(1, 6, faceSelect.getSelectedId()) - 1;
+    const int selection = juce::jlimit(0, 5, curve.selected);
     const juce::String prefix = "bands." + juce::String(selection) + ".";
     curve.selected = selection;
+    chips.setSelection(selection);
     curve.repaint();
 
     const auto inner = panelInner(panelAt(4).area);
+    const auto row = eqFaceRow(inner);
+
+    // STATE: the band's own on/off, in the strip's first cell
     auto onToggle = std::make_unique<juce::ToggleButton>("ON");
     onToggle->setName(prefix + "on");
-    onToggle->setBounds(inner.getRight() - 122, inner.getY() + 2, 38, kRowH);
+    onToggle->setBounds(row.state.getX() + 7, row.state.getY() + 22,
+                        row.state.getWidth() - 14, 20);
     addAndMakeVisible(*onToggle);
     faceOnAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         proc.state(), prefix + "on", *onToggle);
     faceOn = std::move(onToggle);
 
-    const int count = int(std::size(voxatl::kBandFaces));
-    int x = inner.getX();
+    // the eight band values in the panel's own order, each a fader in its cell
+    // and all of them in the selected band's colour
+    const juce::Colour ink = kBand[(size_t) selection];
+    const int count = juce::jmin(int(std::size(kFaceOrder)), int(row.cells.size()));
     for (int i = 0; i < count; ++i) {
-        const auto& face = voxatl::kBandFaces[i];
-        const juce::String id = prefix + face.id;
-        const juce::String label = face.name;
-
-        auto caption = std::make_unique<Caption>();
-        caption->setText(label, juce::dontSendNotification);
-        caption->setFont(knobCaptionFont());
-        caption->setColour(juce::Label::textColourId, kDim);
-        caption->setJustificationType(juce::Justification::centred);
-        caption->setBounds(x, inner.getBottom() - 44 - 15, kBandKnobW, 14);
-        addAndMakeVisible(*caption);
-
-        auto slider = std::make_unique<juce::Slider>();
-        slider->setName(id);
-        slider->setSliderStyle(juce::Slider::RotaryVerticalDrag);
-        styleValueBox(*slider);
-        slider->setTextBoxStyle(juce::Slider::TextBoxBelow, true, kBandKnobW, 15);
-        if (const auto* spec = specFor(id)) slider->setNormalisableRange(rangeFor(*spec));
-        slider->setBounds(x, inner.getBottom() - 44, kBandKnobW, kBandKnobH);
-        addAndMakeVisible(*slider);
-
-        faceAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            proc.state(), id, *slider));
-        faceSliders.push_back(std::move(slider));
-        // last, after the text box exists and the attachment has set a value: the
-        // compact form keeps the widest string each face can print inside the box
-        {
-            const voxatl::ParamSpec faceSpec { id.toStdString(), std::string(face.name),
-                                               voxatl::ParamKind::continuous,
-                                               face.min, face.max, 0.0f, face.interval,
-                                               std::string(face.unit), {}, face.log };
-            auto& s = *faceSliders.back();
-            s.textFromValueFunction = [faceSpec](double v) { return compactValue(faceSpec, v); };
-            s.updateText();
-        }
-        faceLabels.push_back(std::move(caption));
-        x += kBandKnobW + 4;
+        const auto& face = voxatl::kBandFaces[kFaceOrder[i]];
+        const auto cell = row.cells[(size_t) i];
+        // the caption sits above the fader, inside the cell, where the panel's
+        // `.fader-label` does
+        addFader(prefix + face.id, face.name,
+                 { cell.getX() + 6, cell.getY() + 18, cell.getWidth() - 12,
+                   cell.getHeight() - 21 }, ink, true);
     }
 
     // the face is rebuilt after a resize, so its new controls need the scale too
@@ -2357,6 +2486,9 @@ void VoxAtlAudioProcessorEditor::setFaceOpen(bool open) {
     for (auto& s : faceSliders) s->setVisible(open);
     for (auto& l : faceLabels) l->setVisible(open);
     if (faceOn != nullptr) faceOn->setVisible(open);
+    // the cells are painted into the cached plate, so the strip coming or going
+    // has to throw that cache away
+    chrome = juce::Image();
     resized();
     repaint();
 }
@@ -2503,6 +2635,36 @@ void VoxAtlAudioProcessorEditor::paintChrome(juce::Graphics& g) {
         }
     }
 
+    // ---- the EQ face's cells: the panel's `.face-cell`, one plate per value,
+    // painted here because the strip does not change between frames. The cell
+    // captions live in them too; the values themselves are live.
+    if (faceOpen) {
+        const auto row = eqFaceRow(panelInner(panelAt(4).area));
+        auto plate = [&g](juce::Rectangle<int> cell) {
+            const auto area = cell.toFloat().reduced(0.5f);
+            juce::ColourGradient fill(juce::Colour(0xff061a26), area.getX(), area.getY(),
+                                      juce::Colour(0xff020d15), area.getX(), area.getBottom(), false);
+            g.setGradientFill(fill);
+            g.fillRoundedRectangle(area, 6.0f);
+            g.setColour(juce::Colour(0xff103549));
+            g.drawRoundedRectangle(area, 6.0f, 1.0f);
+            // `.face-cell`'s inset: 0 1px 0 rgba(150, 210, 240, .05)
+            g.setColour(juce::Colour(0x0da0d7f5));
+            g.fillRect(area.getX() + 6.0f, area.getY() + 1.0f, area.getWidth() - 12.0f, 1.0f);
+        };
+        plate(row.state);
+        for (const auto& cell : row.cells) plate(cell);
+        plate(row.gr);
+
+        // the two captions the strip paints itself: STATE and the reduction's
+        g.setColour(juce::Colour(0xff567c92));
+        g.setFont(monoFont(7.0f));
+        g.drawText("STATE", row.state.getX() + 7, row.state.getY() + 5,
+                   row.state.getWidth() - 14, 10, juce::Justification::centredLeft, false);
+        g.drawText("GAIN REDUCTION", row.gr.getX() + 7, row.gr.getY() + 5,
+                   row.gr.getWidth() - 14, 10, juce::Justification::centredLeft, false);
+    }
+
     // ---- AUTO-PITCH's note plate
     {
         const auto inner = panelInner(panelAt(0).area);
@@ -2611,6 +2773,25 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
                    juce::Justification::centredRight, false);
     }
 
+    // ---- the EQ strip's gain reduction, under the selected band's faders
+    if (faceOpen) {
+        const auto row = eqFaceRow(panelInner(panelAt(4).area));
+        const int band = juce::jlimit(0, 5, eqSelection());
+        const float reduction = juce::jlimit(0.0f, 30.0f, gr[(size_t) band]);
+        g.setColour(juce::Colour(0xffe8f4fb));
+        g.setFont(monoFont(9.0f));
+        g.drawText(juce::String(reduction, 1) + " dB", row.gr.getX() + 7, row.gr.getY() + 21,
+                   row.gr.getWidth() - 14, 13, juce::Justification::centredLeft, false);
+        const juce::Rectangle<float> bar(float(row.gr.getX() + 7), float(row.gr.getY() + 38),
+                                         float(row.gr.getWidth() - 14), 5.0f);
+        g.setColour(kInk.withAlpha(0.10f));
+        g.fillRoundedRectangle(bar, 2.5f);
+        g.setColour(kBand[(size_t) band]);
+        g.fillRoundedRectangle(bar.withWidth(bar.getWidth()
+                                                 * juce::jlimit(0.0f, 1.0f, reduction / 12.0f)),
+                               2.5f);
+    }
+
     // ---- the pitch roll's meta line
     {
         const auto inner = panelInner(panelAt(5).area);
@@ -2688,6 +2869,8 @@ void VoxAtlAudioProcessorEditor::repaintLive() {
     repaint(liveRect({ kPad, kTopY, kEditorW - 2 * kPad, kTopH }));
     repaint(liveRect({ 25, 116, 214, 50 }));      // AUTO-PITCH note plate
     repaint(liveRect({ 1001, 181, 214, 50 }));    // DE-ESSER bite and GR
+    // the EQ strip's gain reduction, which is a live reading like the two above
+    if (faceOpen) repaint(liveRect(eqFaceRow(panelInner(panelAt(4).area)).gr));
     repaint(liveRect({ 25, 634, 1174, 26 }));     // PITCH ROLL meta line, right aligned
     repaint(liveRect({ kPad, kFootY, kEditorW - 2 * kPad, kFootH }));
 }
@@ -2720,17 +2903,24 @@ void VoxAtlAudioProcessorEditor::resized() {
                     scopeInner.getHeight() - 24);
 
     const auto eqInner = panelInner(panelAt(4).area);
-    faceSelect.setBounds(eqInner.getX() + 96, eqInner.getY() + 2, 116, kRowH);
+    const auto faceRow = eqFaceRow(eqInner);
+    // the head, right to left: FACE, MB, SOLO, then the six band chips
     faceToggleButton.setBounds(eqInner.getRight() - 60, eqInner.getY() + 2, 64, kRowH - 2);
-    if (faceOn != nullptr)
-        faceOn->setBounds(eqInner.getRight() - 122, eqInner.getY() + 2, 38, kRowH);
-    // the compressor's switches sit in the same head as the band face
-    soloButton.setBounds(eqInner.getRight() - 268, eqInner.getY() + 2, 56, kRowH - 2);
     if (mbOn != nullptr)
-        mbOn->setBounds(eqInner.getRight() - 200, eqInner.getY() + 2, 54, kRowH);
+        mbOn->setBounds(eqInner.getRight() - 128, eqInner.getY() + 2, 54, kRowH);
+    // the compressor's switches sit in the same head as the band face
+    soloButton.setBounds(eqInner.getRight() - 192, eqInner.getY() + 2, 56, kRowH - 2);
+    const int chipsW = chips.rowWidth();
+    chips.setBounds(eqInner.getRight() - 200 - chipsW, eqInner.getY() + 1, chipsW, kChipH);
+    if (faceOn != nullptr)
+        faceOn->setBounds(faceRow.state.getX() + 7, faceRow.state.getY() + 22,
+                          faceRow.state.getWidth() - 14, 20);
 
-    const int curveHeight = faceOpen ? eqInner.getHeight() - 100 : eqInner.getHeight() - 34;
-    curve.setBounds(eqInner.getX(), eqInner.getY() + 30, eqInner.getWidth(), curveHeight);
+    // with the face open the curve stops above the strip; shut, it takes the room
+    const int curveTop = eqInner.getY() + 30;
+    const int curveBottom = faceOpen ? faceRow.state.getY() - kFaceGap
+                                     : eqInner.getBottom() - 4;
+    curve.setBounds(eqInner.getX(), curveTop, eqInner.getWidth(), curveBottom - curveTop);
 
     const auto rollInner = panelInner(panelAt(5).area);
     locksButton.setBounds(rollInner.getRight() - 64, rollInner.getY() + 1, 64, kRowH);
@@ -2856,3 +3046,5 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     roll.repaint();
     repaintLive();
 }
+
+void VoxAtlAudioProcessorEditor::tickNow() { timerCallback(); }

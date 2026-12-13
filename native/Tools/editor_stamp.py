@@ -48,6 +48,12 @@ SOURCE_DIR = pathlib.Path(__file__).resolve().parents[1] / "Source"
 MANIFEST = pathlib.Path(__file__).resolve().parents[1] / "Tests" / "editor_literals.txt"
 INPUTS = ("PluginEditor.cpp", "PluginEditor.h")
 LITERAL_SOURCE = SOURCE_DIR / "PluginEditor.cpp"
+# The editor's UI text is in both of its files: the paint code draws the panels'
+# readouts and the header declares the buttons with their labels. A label that
+# moves from one to the other must stay covered — the SOLO button did exactly
+# that, and an audit reading only the .cpp called its manifest line stale while
+# the string was still on screen.
+LITERAL_SOURCES = tuple(SOURCE_DIR / name for name in INPUTS)
 # The literals that were folded into immediates when this record was last written.
 # A bundle that folds a different set has had its code generation changed under it,
 # and that is worth a look rather than a silent pass.
@@ -843,7 +849,7 @@ def selftest() -> int:
             failures += 1
     # the same shapes as instruction bytes: the decoder is what the check runs now,
     # so its fixtures are machine code rather than a listing
-    total = len(SELFTEST_CASES) + len(code_cases()) + 2
+    total = len(SELFTEST_CASES) + len(code_cases()) + 4
     for description, code, expected, memory in code_cases():
         read = lambda address, count, memory=memory: memory.get(address, b"")[:count]
         stream = folded_stream_bytes(code, 0x1000, read)
@@ -866,6 +872,33 @@ def selftest() -> int:
     else:
         print("FAIL  a string that is not in the code was found")
         failures += 1
+    # The scan's key has to move with every input the scan read. The manifest is
+    # the one a bundle could otherwise outlive: adding a required literal changes
+    # what the scan proves without touching the reader, the folded record or the
+    # sources, and a key that missed it would let a bundle pass on a proof made
+    # before that line was asked for.
+    with tempfile.TemporaryDirectory(prefix="voxatl-scan-key-") as tmp:
+        base = pathlib.Path(tmp)
+        reader = base / "reader.py"
+        reader.write_text("reader\n")
+        folded = base / "folded.txt"
+        folded.write_text("SOLO\n")
+        manifest = base / "literals.txt"
+        manifest.write_text("SOLO\n")
+        key = folded_scan_key(reader, folded, manifest)
+        if key == folded_scan_key(reader, folded, manifest):
+            print("ok    the scan key is stable while its inputs stand still")
+        else:
+            print("FAIL  the scan key moved with its inputs untouched")
+            failures += 1
+        manifest.write_text("SOLO\nMIX\n")
+        if folded_scan_key(reader, folded, manifest) != key:
+            print("ok    a manifest-only edit moves the scan key")
+        else:
+            print("FAIL  a manifest-only edit left the scan key unchanged: a bundle"
+                  " could pass on a scan made before the literal was required")
+            failures += 1
+
     print(f"\n{total - failures} of {total} checks passed")
     return 1 if failures else 0
 
@@ -1014,26 +1047,41 @@ def bundle_carries_source_hash(bundle: pathlib.Path) -> bool:
     return any(sha in path.read_bytes() for path in binaries(bundle))
 
 
-def folded_scan_key() -> str:
-    """The reader, the record and the editor sources, hashed together.
+def folded_scan_key(reader=None, folded=None, manifest=None) -> str:
+    """The reader, both records and the editor sources, hashed together.
 
     Those are the scan's whole input: what it proves is that this record matches
-    what this reader folds out of a bundle built from these sources. The sources
-    are hashed through source_hash(), so a change to either editor file counts,
-    not just the .cpp the literals are read from."""
+    what this reader folds out of a bundle built from these sources, for the
+    literals the manifest requires. The sources are hashed through source_hash(),
+    so a change to either editor file counts, not just the .cpp the literals are
+    read from.
+
+    The manifest is hashed with them because it decides *which* strings the scan
+    proves: a literal added there asks the bundle a question no earlier scan
+    asked, so a bundle that has never carried it must not pass on a stamp written
+    before that line existed. The paths are arguments so the selftest can drive
+    the key on fixtures instead of the tree it is running in."""
     digest = hashlib.sha256()
-    for path in (pathlib.Path(__file__).resolve(), FOLDED):
+    for path in (reader or pathlib.Path(__file__).resolve(),
+                 folded or FOLDED,
+                 manifest or MANIFEST):
         digest.update(path.read_bytes())
     digest.update(source_hash().encode())
     return digest.hexdigest()
 
 
-def audit(manifest: pathlib.Path = MANIFEST, source: pathlib.Path = LITERAL_SOURCE,
+def audit(manifest: pathlib.Path = MANIFEST, sources=LITERAL_SOURCES,
           bundles=(), update=False, if_present=False, skip_stale=False, stamp=None) -> int:
     required = required_literals(manifest)
-    spelled = source_literals(source)
+    # both files, in the order they are declared, each literal once
+    spelled = []
+    for source in sources:
+        for literal in source_literals(source):
+            if literal not in spelled:
+                spelled.append(literal)
     here = [decode_literal(l) for l in spelled]
     tracked = set(required)
+    named = " and ".join(source.name for source in sources)
 
     # the length rule is about the spelling: `\\xe2\\x80\\x94` is one em dash on
     # screen but twelve characters of source, and it has to be listed either way
@@ -1043,17 +1091,17 @@ def audit(manifest: pathlib.Path = MANIFEST, source: pathlib.Path = LITERAL_SOUR
 
     failures = 0
     for literal in untracked:
-        print(f"UNTRACKED  {literal!r} is in {source.name} but not in {manifest.name}")
+        print(f"UNTRACKED  {literal!r} is in {named} but not in {manifest.name}")
         failures += 1
     for literal in stale:
-        print(f"STALE      {literal!r} is listed in {manifest.name} but not in {source.name}")
+        print(f"STALE      {literal!r} is listed in {manifest.name} but not in {named}")
         failures += 1
     if failures:
-        print(f"\n{failures} literal(s) out of step between {source.name} and {manifest.name}.")
+        print(f"\n{failures} literal(s) out of step between {named} and {manifest.name}.")
         print("A string the editor draws belongs in the manifest so `literals` proves the")
         print("shipped bundle carries it, as data or as the immediates it is folded into.")
         return 1
-    print(f"audit    {source.name}  {len(required)} literals, all accounted for")
+    print(f"audit    {named}  {len(required)} literals, all accounted for")
     if update:
         if not bundles:
             print("--update needs the bundles to record from")
@@ -1061,11 +1109,15 @@ def audit(manifest: pathlib.Path = MANIFEST, source: pathlib.Path = LITERAL_SOUR
         return update_folded(bundles)
 
     # the bundles are optional: the source/manifest comparison needs none of them,
-    # but "which of these is only an immediate" cannot be answered without one
-    key = folded_scan_key() if stamp is not None else ""
+    # but "which of these is only an immediate" cannot be answered without one.
+    # The key names the manifest this run was given, not the module's default: a
+    # caller that asks about another manifest must not be answered by a stamp
+    # keyed on this tree's.
+    key = folded_scan_key(manifest=manifest) if stamp is not None else ""
     if stamp is not None and stamp.exists() and stamp.read_text().strip() == key:
-        print(f"scan     {len(bundles)} bundle(s) skipped: the reader, {FOLDED.name} "
-              f"and the editor sources are unchanged since a run that passed ({key[:12]})")
+        print(f"scan     {len(bundles)} bundle(s) skipped: the reader, {MANIFEST.name}, "
+              f"{FOLDED.name} and the editor sources are unchanged since a run that"
+              f" passed ({key[:12]})")
         print("         to force it: delete " + str(stamp))
         return 0
     scanned = False
@@ -1146,9 +1198,9 @@ def crosscheck(bundles, stamp=None) -> int:
     missing. That is the whole job, and it is what makes the decoder a safe
     replacement for parsing `otool` output.
 
-    `stamp` is the same key the folded scan uses — the reader, the record and the
-    editor sources — so the build guard and the packaging agree on what counts as
-    "the reader has changed". Either can then skip only work the other would also
+    `stamp` is the same key the folded scan uses — the reader, the manifest, the
+    record and the editor sources — so the build guard and the packaging agree on
+    what counts as "the reader has changed". Either can then skip only work the other would also
     have skipped, and re-running one does not quietly invalidate the other.
 
     Each bundle is held to the same source-hash rule for the same reason: a bundle

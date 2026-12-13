@@ -71,6 +71,9 @@ public:
        and the release closes the gesture the first step opened. A press with no
        step between it and the release moves nothing, so it tells the host
        nothing — a click that only picks a band sends no empty begin/end pair. */
+    /* the one way the band is chosen: the chips and the curve's nodes both come
+       through here, so the face, the readout and the SOLO switch agree */
+    void selectEqBand(int index);
     void eqPressHandle(int index);
     void eqPressCrossover(int index);
     void eqDragHandle(int index, juce::Point<float> to);
@@ -81,6 +84,11 @@ public:
     int eqSelection() const;
     /* the distance-test budget that frame was given, and what it spent */
     juce::Point<int> eqSpectrumTests() const;
+    /* One turn of the editor's timer: the analyser's FFT and its per-turn
+       smoothing, the meters and the readouts. A snapshot of a driven analyser
+       needs a known number of turns; waiting on the timer thread gave a loaded
+       machine fewer than an idle one, and the trace is eased per turn. */
+    void tickNow();
 
 private:
     /* SPECTRUM / ANALYSER: a 1024-point FFT of the chain's output on the
@@ -217,6 +225,22 @@ private:
         float sampleRate {48000.0f};
     };
 
+    /* The six band chips from the panel's `.eq-chips`: a dot in the band's colour
+       and its name, the selected one ringed in that colour. They stand in for the
+       BAND menu — one click names the band, and the face and the curve's readout
+       follow it. */
+    struct BandChips : juce::Component {
+        BandChips();
+        void setSelection(int index);
+        int selection() const { return selected; }
+        int rowWidth() const;
+        std::function<void(int)> onPick;
+        void paint(juce::Graphics&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        juce::Rectangle<int> chipAt(int index) const;
+        int selected {0};
+    };
+
     /* PITCH ROLL: the sung pitch and the chain's target over the last 12 s. */
     struct PitchRoll : juce::Component {
         explicit PitchRoll(VoxAtlAudioProcessor& p);
@@ -250,7 +274,7 @@ private:
                  juce::Rectangle<int> area);
     /* the panel's vertical fader: 18px track, glowing fill, chrome handle */
     void addFader(const juce::String& id, const juce::String& label,
-                  juce::Rectangle<int> area, juce::Colour colour);
+                  juce::Rectangle<int> area, juce::Colour colour, bool face = false);
     void addToggle(const juce::String& id, const juce::String& label,
                    juce::Rectangle<int> area);
     void addChoice(const juce::String& id, const juce::String& label,
@@ -327,7 +351,7 @@ private:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboAttachments;
 
     // the EQ face is rebuilt whenever the selected band changes
-    juce::ComboBox faceSelect;
+    BandChips chips;
     std::vector<std::unique_ptr<juce::Slider>> faceSliders;
     std::vector<std::unique_ptr<juce::Label>> faceLabels;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> faceAttachments;

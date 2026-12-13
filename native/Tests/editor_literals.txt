@@ -1,8 +1,8 @@
 # Editor literals the shipped plug-ins must contain.
 #
-# Every string in Source/PluginEditor.cpp of three characters or more belongs
-# here, and Tools/editor_stamp.py `literals` proves the shipped bundle carries
-# each one. Shorter strings are ignored: "-", "C" and "." occur anywhere in a
+# Every string in the editor's sources (Source/PluginEditor.cpp and
+# Source/PluginEditor.h) of three characters or more belongs here, and
+# Tools/editor_stamp.py `literals` proves the shipped bundle carries each one. Shorter strings are ignored: "-", "C" and "." occur anywhere in a
 # binary, so finding one proves nothing about the editor.
 #
 # `Tools/editor_stamp.py audit` enforces the file's completeness, and the build
@@ -95,7 +95,6 @@ editor
 none
  at 
 %Y-%m-%d %H:%M:%S
-BAND 
 bypass
 LIM
 limiter
@@ -128,6 +127,16 @@ outGain
 SOLO
 MIX
 OUT
+LOAD
+SAVE
+RESET
+ENGAGE
+STOP
+LOCKS
+FACE
+AUTO KEY
+CLEAR
+CLOSE
 Load a VoxAtl preset (JSON)
 *.json
 VoxAtl preset
@@ -164,3 +173,10 @@ LIM
  formant 
  st 
  12 s window
+TOP
+AIR
+STATE
+GAIN REDUCTION
+BAND
+ dB
+ Q 
