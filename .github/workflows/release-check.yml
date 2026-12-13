@@ -83,7 +83,7 @@ on:
 
 jobs:
   same-source:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     # A pull request's run stops before the downloads: no image is built for one,
     # so there is nothing to pair and no reason to spend a job finding that out.

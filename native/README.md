@@ -558,16 +558,55 @@ its parent, no two controls may overlap, label and toggle text must fit its box,
 a slider needs room for its rotary above its value box, and no control may cross
 a section plate. It is the check that keeps the layout honest without a DAW.
 
+The sixteen PNGs it writes are checked in at the repository root, so the same
+tool holds them to the editor: `--verify [<image-dir>]` renders afresh into
+a scratch folder and compares every shot with its checked-in copy — pixel for
+pixel, with two steps per channel allowed for rounding and no allowance beyond
+it. The analyser shot gets no allowance either: its trace is eased per timer
+turn, so the tool runs the timer's body a fixed four times rather than however
+many turns the thread had delivered by then, which used to draw a slightly
+different trace on a loaded machine. `--refresh`
+writes the fresh renders over the checked-in ones and says, shot by shot, how
+many pixels and what share of the picture it replaced — a render that is
+consistently wrong draws the same picture every run, so the write is the last
+place it can still be noticed. It is the only way a reviewed
+editor change reaches those copies: four shots had drifted — the header, the
+pitch panel, the square-window render and the audio one, which still showed a
+1145x767 window the editor no longer opens — because nothing compared them with
+the code. `tools/editor_shots_test.sh` runs both modes and is part of the
+packaging check, so the images cannot drift from the editor again.
+
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
-opens the plug-in's own editor in a real window and captures it with AppKit.
+opens the plug-in's own editor in a real window and captures it with AppKit. Given
+a third argument — a checked-in shot — it holds the two together: the editor opens
+at whatever size the screen allows (the same rack, uniformly scaled: 1143x766
+against a 1240x831 shot here), so the capture is brought to the shot's size and
+compared there, cell by cell on a sixteenth-of-a-sixteenth grid of means. At most
+two cells may differ by a visible step: on this tree's bundle the right shot leaves
+none past it (worst 6 of 255), a different window state at the same size puts 14
+there and a picture of something else hundreds, which is a rule antialiasing does
+not move and a moved panel does. The packaging job runs it against
+`editor-band1.png` on the AU the run just built, which is the only comparison
+between the picture the docs show and the file users open.
+The rule can be asked on its own, with no bundle and no window —
+`plugin_editor_capture --hold <live.png> <checked-in.png>` — and
+`tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
+it draws itself. Both run in the packaging job, where the capture step fails rather
+than skips: a hosted `macos-15` runner auto-logs `runner` in at the console, keeps
+a WindowServer and runs steps in the `gui/<uid>` domain, so the window opens there,
+and a runner without one names what was missing (`session`, `/dev/console` owner,
+WindowServer) and turns the job red instead of leaving the comparison untaken and
+green.
+
 `Component::createComponentSnapshot` cannot do this — a hosted plug-in draws into
 a native view that JUCE does not own, so a snapshot of the JUCE component returns
 a flat rectangle — which is why this captures the window's content view instead.
 
 ```sh
 native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/Contents/MacOS/plugin_editor_capture \
-    ~/Library/Audio/Plug-Ins/Components/VoxAtl.component dist/editor-snapshots/au-editor-live.png
+    ~/Library/Audio/Plug-Ins/Components/VoxAtl.component dist/editor-snapshots/au-editor-live.png \
+    editor-band1.png
 ```
 
 The two live captures in `dist/editor-snapshots/` (`au-editor-live.png`,
@@ -1525,7 +1564,7 @@ anchored to their logs by `Tools/readme_counts.py`.
   runs in `.github/workflows/gate-wiring.yml`
   on `ubuntu-latest`, not in the packaging job: it reads files, so it costs
   seconds rather than an image build. A second job in that file runs the same
-  suite list on `macos-14`, because all of it is bash and the steps it guards
+  suite list on `macos-15`, because all of it is bash and the steps it guards
   run where `bash` is 3.2: `mapfile`, `${x,,}` or `declare -A` passes on ubuntu
   and fails the step it was written for, and a suite that only ever ran on 5.1
   would call that green. Both jobs upload `dist/logs` when they fail or are

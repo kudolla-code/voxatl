@@ -52,7 +52,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -272,7 +272,7 @@ jobs:
       # comparison in the tree between the documented picture and the file users
       # open.
       #
-      # It fails, it does not skip. A hosted macos-14 runner auto-logs `runner` in
+      # It fails, it does not skip. A hosted macos-15 runner auto-logs `runner` in
       # at the console, keeps a WindowServer and runs steps in the gui/<uid>
       # domain, which is all a window needs; a runner without that cannot make the
       # comparison, and a step that goes green without it is the same as no check.
