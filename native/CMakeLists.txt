@@ -72,6 +72,34 @@ add_custom_command(
     VERBATIM)
 
 
+# The shared sources' hash, compiled in beside the editor stamp and checked against
+# every bundle a build leaves. The editor stamp covers PluginEditor.cpp/.h only;
+# everything else both formats compile — the chain, the processor, the DSP headers
+# — had nothing saying which sources a bundle came from, and that is the hole an
+# incremental build fell through: the icon dressing re-signed the VST3 bundle
+# before CMake compared it with the objects, the stale binary looked newer than
+# the sources it had never been built from, and that format's link was skipped
+# while the AU relinked. `Tools/code_stamp.py check` is what reads the answer back
+# out of a bundle, and the target below depends on this stamp so a change to any
+# shared source is a link input, not only an object mtime.
+set(VOXATL_CODE_STAMP "${CMAKE_CURRENT_BINARY_DIR}/generated/CodeStamp.h")
+# The list is a glob so a file added under Source/ is stamped without a second
+# place to keep in step; the tool derives the same list itself, which is what makes
+# a build's answer and packaging's answer the same answer.
+file(GLOB_RECURSE VOXATL_CODE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h")
+add_custom_command(
+    OUTPUT "${VOXATL_CODE_STAMP}"
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/code_stamp.py"
+            write "${VOXATL_CODE_STAMP}"
+    DEPENDS
+        ${VOXATL_CODE_SOURCES}
+        Tools/code_stamp.py
+    COMMENT "Stamping the shared sources"
+    VERBATIM)
+
+
 # The editor's one display face, compiled into the plug-in so the wordmark needs
 # no font file alongside it and no font installed on the machine. The web panel
 # keeps its own copies (OFL / Apache 2.0) in assets/fonts for the browser, which
@@ -137,6 +165,7 @@ juce_add_plugin(VoxAtl
 
 target_sources(VoxAtl PRIVATE
     "${VOXATL_EDITOR_STAMP}"
+    "${VOXATL_CODE_STAMP}"
     Source/PluginProcessor.cpp
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
@@ -200,10 +229,16 @@ if (APPLE)
     # build that would have dressed it, not the packaging run's icon gate later.
     add_custom_target(bundle_icon_guard
         COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_bundle_icon.py"
+        # The dressing script that signs what it dresses is held to the rule the
+        # relink depends on: a before-build run leaves a bundle that needs nothing
+        # alone, signature and timestamps with it.
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_dress_bundle.py"
         DEPENDS
             Tools/bundle_icon.py
             Tools/test_bundle_icon.py
-        COMMENT "Checking Tools/bundle_icon.py against the bundle states a build leaves"
+            Tools/dress_bundle.py
+            Tools/test_dress_bundle.py
+        COMMENT "Checking the bundle dressing against the states a build leaves"
         VERBATIM)
     # One dressing step, at the two moments a bundle can need it: after a link,
     # when it exists for the first time with juceaide's empty CFBundleIconFile, and
@@ -214,16 +249,30 @@ if (APPLE)
     foreach (format IN LISTS VOXATL_FORMATS)
         # JUCE knows where it put the bundle — every format here is a CFBundle —
         # so asking the target beats spelling the path and extension out again.
-        # The list is expanded twice, so the script's semicolons are escaped.
+        # The two moments are the same command with the part that decides whether
+        # to sign spelled out: a before-build run leaves a bundle that already
+        # names its icon untouched (codesign would rewrite the binary, and a
+        # bundle newer than its objects is a link CMake skips), an after-link run
+        # always signs, because the link replaced the binary that was signed.
         set(dress
-            COMMAND /bin/sh -c
-                "if [ -d \"$1\" ]\; then python3 \"$2\" --icns \"$3\" \"$1\" && codesign --force --deep --sign - \"$1\"\; fi"
-                _ "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/Tools/bundle_icon.py" "${VOXATL_ICON}")
-        add_custom_command(TARGET VoxAtl_${format} POST_BUILD ${dress}
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/dress_bundle.py"
+                "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>" --icns "${VOXATL_ICON}")
+        add_custom_command(TARGET VoxAtl_${format} POST_BUILD ${dress} --after-link
             COMMENT "Giving the ${format} bundle its icon and an ad-hoc signature"
             VERBATIM)
-        add_custom_target(VoxAtl_dress_${format} ${dress}
+        # A shared-source change is a link input as well as an object change: the
+        # stamp is rewritten when any file under Source/ moves, so this format
+        # relinks even when a re-signed bundle looks newer than its objects.
+        set_target_properties(VoxAtl_${format} PROPERTIES
+            LINK_DEPENDS "${VOXATL_CODE_STAMP}")
+        # And the binary that link produced has to carry the hash it was linked
+        # from; a stamp that never reached the bundle fails where it was made.
+        add_custom_command(TARGET VoxAtl_${format} POST_BUILD
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/code_stamp.py"
+                    check "$<TARGET_BUNDLE_DIR:VoxAtl_${format}>"
+            COMMENT "Checking the ${format} bundle carries the sources it was linked from"
+            VERBATIM)
+        add_custom_target(VoxAtl_dress_${format} ${dress} --before-build
             COMMENT "Re-dressing the ${format} bundle after a configure"
             VERBATIM)
         add_dependencies(VoxAtl_dress_${format} bundle_icon_guard)
@@ -252,6 +301,34 @@ if (APPLE)
                     --allow-adhoc --record "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>"
             COMMENT "Checking the AAX bundle this build just linked"
             VERBATIM)
+    endif()
+
+    # The per-format check above runs only when a format links, and the failure
+    # this guard exists for is a link that did not happen: a stale bundle keeps its
+    # old binary, and no POST_BUILD command runs to look at it. This reads whatever
+    # bundles the build left once both formats are done, so a tree holding one
+    # format from other sources fails the build instead of looking finished. The
+    # tool's own fixtures run here too — it is the thing that says a bundle is
+    # current, and a reader that stopped finding the hash would pass everything.
+    set(VOXATL_CODE_BUNDLES
+        "$<TARGET_BUNDLE_DIR:VoxAtl_AU>"
+        "$<TARGET_BUNDLE_DIR:VoxAtl_VST3>")
+    if (VOXATL_BUILD_AAX)
+        list(APPEND VOXATL_CODE_BUNDLES "$<TARGET_BUNDLE_DIR:VoxAtl_AAX>")
+    endif()
+    add_custom_target(code_stamp_guard ALL
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/test_code_stamp.py"
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/code_stamp.py" check
+                ${VOXATL_CODE_BUNDLES}
+        DEPENDS
+            VoxAtl_AU
+            VoxAtl_VST3
+            Tools/code_stamp.py
+            Tools/test_code_stamp.py
+        COMMENT "Checking both bundles carry the hash of this tree's sources"
+        VERBATIM)
+    if (VOXATL_BUILD_AAX)
+        add_dependencies(code_stamp_guard VoxAtl_AAX)
     endif()
 endif()
 
@@ -387,8 +464,10 @@ add_custom_target(editor_literal_guard ALL
     # where the folded record can be checked without a new build, and it costs
     # nothing before the first packaging run.
     # --stamp keeps a passing scan in the build tree: the folded set depends on the
-    # reader and on the record, so when neither has changed since a scan that
-    # passed there is nothing new to fold, and an ordinary build stays fast.
+    # reader, the manifest and the record, so when none of them has changed since a
+    # scan that passed there is nothing new to fold, and an ordinary build stays
+    # fast. The manifest is in that key because a literal added there is a question
+    # the cached scan never asked.
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/editor_stamp.py" audit
         --if-present --skip-stale
         --stamp "${CMAKE_CURRENT_BINARY_DIR}/editor_folded.stamp"
@@ -398,6 +477,7 @@ add_custom_target(editor_literal_guard ALL
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tools/editor_stamp.py" selftest
     DEPENDS
         Source/PluginEditor.cpp
+        Source/PluginEditor.h
         Tests/editor_literals.txt
         Tools/editor_stamp.py
     COMMENT "Checking every editor literal is accounted for in Tests/editor_literals.txt"
@@ -540,5 +620,5 @@ if (TARGET VoxAtl_All)
     # `cmake --build build --target VoxAtl_All` builds the plug-ins; the guard has
     # to run with them, not only on a bare `cmake --build build`
     add_dependencies(VoxAtl_All param_id_guard param_id_rows_guard editor_literal_guard
-        readme_options_guard readme_counts_guard aax_constants_guard)
+        readme_options_guard readme_counts_guard aax_constants_guard code_stamp_guard)
 endif()

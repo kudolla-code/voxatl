@@ -280,8 +280,11 @@ named_paths() { # named_paths <file> [names] -> one path per line
     { grep -oE 'tools/[A-Za-z0-9_.-]+' "$1"
       grep -oE '\.github/(workflows/)?[A-Za-z0-9_.-]+' "$1"
       grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' "$1"
+      # png is in the list because a suite that compares the checked-in
+      # screenshots names them: without it the one entry that wakes a job on a
+      # refreshed picture would read as reaching nothing
       [ "${2:-}" = names ] \
-          && grep -oE '[A-Za-z0-9_.-]+\.(md|html|ya?ml|json|txt|plist)' "$1"
+          && grep -oE '[A-Za-z0-9_.-]+\.(md|html|ya?ml|json|txt|plist|png)' "$1"
       true
     } | sed 's/[.,;:)]*$//' | grep -v '://' | sort -u > "$cand"
     # The tree's own files, in one comparison rather than one per name: the two

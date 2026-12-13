@@ -357,7 +357,7 @@ happens to use the first of those, so `selftest` holds a fixture per shape and t
 ```sh
 python3 native/Tools/editor_stamp.py selftest
 # ok    decoded: bytes assembled with a shift and an or, then moved through SSE
-# 10 of 10 checks passed
+# 12 of 12 checks passed
 ```
 
 The fixtures come in both forms: the four shapes as a listing, and the same four
@@ -402,12 +402,13 @@ becomes. A length rule about characters would let a one-character literal like
 that slip past, so "three characters or more" counts the source spelling.
 
 That leaves the manifest itself free to rot, since `literals` can only check the
-lines it is handed. Every string in `PluginEditor.cpp` of three characters or more
-therefore has to be listed one way or the other, and the build enforces it:
+lines it is handed. Every string in `PluginEditor.cpp` and `PluginEditor.h` of
+three characters or more therefore has to be listed one way or the other, and the
+build enforces it:
 
 ```sh
 python3 native/Tools/editor_stamp.py audit
-# audit    PluginEditor.cpp  71 literals, all accounted for
+# audit    PluginEditor.cpp and PluginEditor.h  163 literals, all accounted for
 ```
 
 `audit` fails on a literal the source has and the manifest lacks (`UNTRACKED`) and
@@ -421,13 +422,16 @@ guard prints `absent` and carries on.
 Folding both bundles costs about 6 s, so the guard does not repeat work it has
 already done, by two rules that cover different cases:
 
-- **`--stamp`** (in `build/editor_folded.stamp`) records the sha256 of the three
-  things the scan depends on — the tool, `Tests/editor_folded.txt` and the editor
-  sources (`source_hash()`, so both `PluginEditor.cpp` and `.h` count). When all
-  three are unchanged since a scan that passed, the scan is skipped and the guard
-  says so. An ordinary build then costs about 1 s. The stamp is written only
-  after a run that actually scanned a bundle and passed, so it can never claim a
-  proof that did not happen.
+- **`--stamp`** (in `build/editor_folded.stamp`) records the sha256 of the four
+  things the scan depends on — the tool, `Tests/editor_literals.txt`,
+  `Tests/editor_folded.txt` and the editor sources (`source_hash()`, so both
+  `PluginEditor.cpp` and `.h` count). When all four are unchanged since a scan
+  that passed, the scan is skipped and the guard says so. The manifest is in that
+  key because it decides which strings the scan proves: a literal added there
+  asks the bundle a question no earlier scan asked, and a key without it would
+  let a bundle pass on a proof made before the line existed. An ordinary build
+  then costs about 1 s. The stamp is written only after a run that actually
+  scanned a bundle and passed, so it can never claim a proof that did not happen.
 - **`--skip-stale`** covers the case the stamp cannot: a bundle compiled from
   *other* editor sources was folded from other text, so it is dropped with
   `stale` instead of being scanned. The bundle answers this itself — the build
@@ -440,7 +444,7 @@ already done, by two rules that cover different cases:
   edit itself.
 
 `rm native/build/editor_folded.stamp` forces the scan back, and so does any edit
-to the record, the tool or the editor source. Strings shorter than three characters are ignored: `"-"`, `"C"` and `"."`
+to either record, the tool or the editor source. Strings shorter than three characters are ignored: `"-"`, `"C"` and `"."`
 occur anywhere in a binary, so finding one would prove nothing about the editor.
 
 `-DVOXATL_NO_LTO=ON`, in its own build directory, builds the same Release
@@ -457,6 +461,58 @@ python3 -m cmake --build build-nolto --target VoxAtl_AU VoxAtl_VST3 -j 8
 Its AU is 8.4 MB against the shipping 4.6 MB, and every literal that the shipping
 build lacks is present there.
 
+### Proving both formats were linked from the same sources
+
+The editor stamp covers the editor. Everything else both formats compile — the
+chain, the processor, every DSP header — had nothing of the kind, and that is
+where an incremental build slipped: it relinked the AU and left the VST3 with the
+previous shared code. The icon dressing re-signs a bundle *before* the link is
+decided, so the old binary looked newer than the objects it had never been built
+from; CMake skipped that format's link, and the bundle kept playing last week's
+chain with nothing to say so. Deleting the bundle for ever is not a build rule.
+
+`Tools/code_stamp.py` hashes every file under `Source/` and the build compiles
+that hash into both formats (`build/generated/CodeStamp.h`), so a bundle can be
+asked which sources it came from:
+
+```sh
+python3 native/Tools/code_stamp.py print     # the hash native/Source has
+python3 native/Tools/code_stamp.py check dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
+```
+
+The stamp is also a link input for each format (`LINK_DEPENDS`), so a change to
+any shared source relinks both, not only the objects that happened to look old.
+The second half is the dressing. `Tools/dress_bundle.py --before-build` leaves a
+bundle that already names its icon exactly as the link wrote it — no copy, no
+`codesign`. When a configure did rewrite the plist and the icon has to go back in,
+the step signs as it must but hands the binary back the timestamp its link gave
+it: a signature is not a rebuild, and a before-build signing that moved that
+timestamp is what made a stale bundle look newer than its objects and skip its
+relink. `--after-link` signs every time, because a link replaced the binary that
+was signed.
+
+Three things read the answer back. Each format's POST_BUILD runs `code_stamp.py
+check` on the bundle it just linked, so a stamp that never reached the binary
+fails where it was made. `code_stamp_guard` — in `ALL` and in `VoxAtl_All` —
+checks both bundles once the formats are done, which is the case a POST_BUILD
+command cannot see: a link that never ran. And `tools/build-dmg.sh` checks both
+again before it copies or signs anything, so an image cannot carry the stale one.
+`native/Tools/test_code_stamp.py` and `test_dress_bundle.py` hold the reader and
+the dressing rule to fixtures, and `bundle_icon_guard` and `code_stamp_guard` run
+them on every build.
+
+A build that names only the formats stops short of that guard:
+`cmake --build build --target VoxAtl_AU VoxAtl_VST3` runs each target's own
+POST_BUILD check when that target links, and nothing when it does not, so a
+bundle whose binary is newer than this tree's objects and stamp — one copied in
+from another build — is never relinked and that command never reads it.
+`code_stamp_guard` is reached by a plain `cmake --build build` and by
+`VoxAtl_All`, and `python3 Tools/code_stamp.py check <bundle> …` asks the same
+question on its own; the checklist's Step 0 runs that check for exactly this
+reason. `editor_literal_guard` rides those same two build commands and no
+others, so the literal manifest is not re-audited by a formats-only build
+either.
+
 ## Tests
 
 The DSP core has no JUCE dependency, so it compiles on its own:
@@ -469,6 +525,8 @@ cmake --build build --target host_test && \
     "$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component" ../dist/plugins/VoxAtl.vst3
 cmake --build build --target editor_snapshot && \
   ./build/editor_snapshot_artefacts/Release/editor_snapshot /tmp/voxatl-shots
+# and the checked-in copies, held to a fresh render
+./build/editor_snapshot_artefacts/Release/editor_snapshot --verify .
 cmake --build build --target cpu_bench && ./build/cpu_bench
 ```
 
@@ -1059,12 +1117,16 @@ digest in `dist/VoxAtl.dmg.sha256`, which is what the release check itself ran.
 Two supervisors, and the difference between them is the point: a ceiling that
 stops (`tools/auval-ceiling.sh`) is for waits where no answer is a failed check,
 and one that only reports (`tools/slow-watch.sh`) is for copies and Apple tools,
-where a stopped `ditto` leaves half a bundle in the image and a stopped `hdiutil`
-a volume mounted under a half-written file. The notary client is the one Apple
+where a stopped `ditto` leaves half a bundle in the image. `hdiutil` is both:
+`create` is only reported, because stopping it leaves a half-written image,
+while a mount or a detach is stopped at `VOXATL_HDIUTIL_CEILING` — a mount that
+never answered produced nothing worth keeping, and its half-mount is
+force-detached before the run says it timed out (`tools/hdiutil-step.sh`). The notary client is the one Apple
 tool under the stopping ceiling: a submit or a history that never answered has
 made nothing, so stopping it loses nothing — where a stopped staple would leave
 the ticket half written. The table is `tools/build-dmg.sh`
-plus the steps it sources, `tools/host-step.sh` and `tools/legacy-step.sh`; every
+plus the steps it sources, `tools/host-step.sh`, `tools/legacy-step.sh` and
+`tools/hdiutil-step.sh`; every
 value falls back to the default beside it when the variable is set to something
 that is not a number.
 
@@ -1077,7 +1139,8 @@ that is not a number.
 | Rosetta probe (`arch -x86_64 /usr/bin/true`) | `VOXATL_INTEL_PROBE_CEILING`, 30 s | a skip: `Plug-Ins-10.11` is dropped, the reason noted, the image still written |
 | the cmake build, with the test targets it builds | `VOXATL_BUILD_SLOW_AFTER`, 900 s | reported only; the build finishes or fails on its own |
 | Intel pair staging, the app copy, `codesign --verify` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a copy or a seal that fails is fatal, a slow one is waited out |
-| `hdiutil create`, `hdiutil detach`, `stapler staple`, `stapler validate` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a broken image is caught by the verifier afterwards |
+| `hdiutil create`, `stapler staple`, `stapler validate` | `VOXATL_SLOW_AFTER`, 120 s | reported only; a broken image is caught by the verifier afterwards |
+| `hdiutil attach`, `hdiutil detach` | `VOXATL_HDIUTIL_CEILING`, 120 s | fatal for a mount: the run names the wait, force-detaches the half-mount and stops; a stalled detach is stopped at the ceiling and says the volume may still be mounted |
 | `xcrun notarytool submit --wait --timeout` | `VOXATL_NOTARY_TIMEOUT`, 1500 s to Apple; `VOXATL_NOTARY_CEILING`, 1800 s on the client | fatal both ways: at the ceiling nothing has been submitted and its words are kept; at Apple's timeout the id is printed and the image is renamed out of the release's name |
 | `xcrun notarytool history`, before the build | `VOXATL_NOTARY_AUTH_CEILING`, 60 s | fatal, naming the profile or the Apple ID: a run whose credentials do not answer could not send anything it builds |
 | `spctl --assess` after stapling | none | waits for Gatekeeper |
@@ -1236,8 +1299,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   reference is `proc` (it shadowed `AudioProcessorEditor::processor`), and two
   dead captures / a deprecated `Font` constructor are gone.
 
-- `build/chain_test`: **277 checks, 0 failures**. Pitch detection on a 440 Hz
+- `build/chain_test`: **282 checks, 0 failures**. Pitch detection on a 440 Hz
   tone, a 455 Hz tone pulled 41 cents onto A#4 by the tuner (residual 1.6 cents),
+  C#4 in C major kept as C#4 rather than pulled to C4 or D4, and a tone swept
+  across the A4/A#4 boundary that starts on A4, has to name A#4
+  once the detector window clears the midpoint, and then arrive there in the
+  output,
   bypass equal to the input delayed by the reported latency with zero error,
   de-esser reduction at 7.5 kHz with the sibilance readout inside the bite
   band, the limiter ceiling under +12 dB input, low-band and top-band
@@ -1485,9 +1552,10 @@ anchored to their logs by `Tools/readme_counts.py`.
   the two directions nothing else sees: a name the build stages and the list
   lacks — an image refused at the verifier's root check, twenty minutes in — and
   a name the list keeps that the build has stopped staging, an entry a stray
-  could ride in under. It also holds the `--no-checks` record name and that
-  `tools/build-dmg.sh` calls the check once, before `hdiutil create`, with the
-  module sourced. The one conditional entry, `Plug-Ins-10.11`, is the verifier's
+  could ride in under. It also holds the `--no-checks` record name, the pending
+  state that call passes because the run asks before it writes the record, and
+  that `tools/build-dmg.sh` calls the check once, before `hdiutil create`, with
+  the module sourced. The one conditional entry, `Plug-Ins-10.11`, is the verifier's
   own line because the verifier ships alone and sources nothing; `root_allowed_for`
   applies it once for both readers, and this suite reads the name and the folder
   out of that line and holds the function to them, so the two cannot disagree
@@ -2069,6 +2137,48 @@ anchored to their logs by `Tools/readme_counts.py`.
   supplied; the step prints which of the two it compared. A record path may be
   passed instead of the bundle it sits beside, since that text file is what a run
   uploads.
+- `tools/postmortem_test.sh`: the account a finished packaging run gets. With a
+  stub `gh`, it drives `tools/post-mortem.sh` through an artifact run, a run
+  whose only artifact is the image, and a run with a record beside that image: a
+  failed run's `failure.txt` supplies the last step and reason, an image-sized
+  artifact is not downloaded and is named as skipped, and the step then comes
+  from `gh run view --log`. The runner's `Set up job`/`Complete job`/post-action
+  and `UNKNOWN STEP` lines are skipped, elapsed time is computed from the run's
+  own timestamps, and the stop class follows the conclusion. The downloaded text
+  is data; nothing in it is executed. It also reads
+  `.github/workflows/post-mortem.yml` and holds its `workflow_run` trigger to the
+  tree: every name under `workflows:` is a workflow's own `name:`, so a rename
+  cannot leave the job subscribed to nothing, and `types:` still carries
+  `completed`, so a run with no wake-up cannot go unreported. It reads the other
+  direction too, from the workflows' own steps: a workflow that runs the image
+  build (`tools/build-dmg.sh`, or the headless proof that drives it) has to be
+  under `workflows:`, and the three the list was written against have to still
+  package, so a new packager cannot be left out and one that stops packaging is
+  an edit to both files rather than a requirement that shrank quietly.
+- `tools/hdiutil_step_test.sh`: hdiutil's own ceiling, against a stub that never
+  answers. A mount is stopped at its limit, the half-mount is force-detached, and
+  the run gets a 124 whose sentence names the wait; a detach that stalls is
+  stopped the same way, a mount that refuses keeps hdiutil's own words, and
+  `tools/verify-image.sh` gives up at `VOXATL_HDIUTIL_CEILING` too. The incident
+  it pins: `tools/stamp_name_test.sh` once sat in that mount for ten minutes.
+- `tools/editor_shots_test.sh`: the checked-in screenshots, against the editor
+  that draws them. `editor_snapshot --verify` renders afresh and compares
+  all sixteen `editor-*.png`; this suite holds the modes themselves — a folder
+  with a rotated copy and a missing one is refused with the file named, the pixel
+  count and the refresh flag; a `--refresh` makes that same folder pass, from
+  inside it and with no argument; and a verify leaves the folder it is checking
+  untouched. It needs the binary the packaging run builds, and a tree without one
+  is told the command rather than passing on nothing.
+- `tools/editor_hold_test.sh`: the rule the shipped editor is held to, on
+  pictures the suite draws itself. `plugin_editor_capture --hold <live.png>
+  <checked-in.png>` compares two files with no bundle and no window, and the
+  suite asks both numbers: a cell moved by 20 of 255 passes and is not counted,
+  by 30 it is; two moved cells pass, three fail with the count, the limit of two
+  and the picture named; a picture of something else fails, a live capture at
+  half the shot's size still passes the rescale, and hold with one file, with
+  three, a shot that is not a PNG and a live capture that is not there each get
+  their own status. It needs the tool's binary and no display, so the packaging
+  job runs it beside the capture it guards.
 - `tools/release_check_test.sh`: the release check's own seam. Every other suite
   tests one artefact's record; this one tests the step that holds the two
   together, because nothing else in the tree has both. It reads the comparison
@@ -2123,7 +2233,11 @@ anchored to their logs by `Tools/readme_counts.py`.
   not, and the dispatch inputs the write-up names, read out of
   `tools/build-dmg.sh`, `tools/tree_hash.sh` and
   `.github/workflows/release-check.yml`, so the write-up cannot name a key
-  nothing writes or miss an input the job grew. Ruby for the YAML, a stub `gh`
+  nothing writes or miss an input the job grew. The trigger itself is held both
+  ways: each producer's own `name:` has to be listed, and every name the trigger
+  lists has to be a workflow in the tree, with `completed` its only type — a
+  rename on either side cannot leave the pairing job waiting on a run that will
+  never come. Ruby for the YAML, a stub `gh`
   for the lookup, no run and no artifact;
   `.github/workflows/gate-wiring.yml` runs it.
 - `tools/release_dispatch_test.sh`: a dispatch of `release-check.yml`, step by
@@ -2386,7 +2500,16 @@ The headless proof, and why this Mac cannot show it:
     marker — in the directory a job uploads, not the work directory the trap
     owns — is the whole of what such a run says. Every stop that reaches the trap
     removes it, `failure.txt` naming the step itself, and a green run leaves
-    neither. Beside the logs — alone when the run kept none — it writes
+    neither. Each step in the job log also opens a `::group::` and prints a
+    `::notice::` flight line naming the step, start, pid and deadline (epoch
+    seconds in `VOXATL_PACKAGING_DEADLINE`, or 90 minutes from the script starting);
+    the trap closes the group, and a failed run prints one `::error::` naming the
+    step, status and sentence. The completed run's own account is
+    `.github/workflows/post-mortem.yml`: it wakes on the clean-checkout, headless
+    and installed-AU workflows, downloads only their small artifacts — the
+    failure logs, records and diagnostics, never the image — and otherwise
+    fetches the run log, then writes one summary naming the last step,
+    elapsed time and stop class. Beside the logs — alone when the run kept none — it writes
     `failure.txt`: the step it died in, the sentence the run printed, the status
     the shell was leaving with — read by the exit trap before the restore, which
     answers 0 whoever it puts back; where no sentence was recorded the status
@@ -2734,7 +2857,7 @@ What the editor draws was checked without a host at all:
 `native/build/editor_snapshot` renders it offscreen, reports 0 layout problems at
 1145x767, and its labels match the 80 published names — KEY, RETUNE, STRENGTH,
 FORMANT, KEEP, SCALE, LATENCY, DE-ESSER FREQ/THRESH/RANGE, ENGINE MIX/IN/OUT,
-DYNAMIC EQ MB/SOLO/FREQ/Q/GAIN/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL.
+DYNAMIC EQ MB/SOLO/FREQ/GAIN/Q/THRESH/RATIO/ATTACK/RELEASE/MAKEUP, PITCH ROLL.
 So the names are right and the drawing is right; only a host window would prove the
 editor opens *in a host*.
 
@@ -2860,10 +2983,12 @@ which the profile now pins to a number.
 ## Editor
 
 `PluginEditor` builds its controls from the same parameter table: pitch, de-esser,
-compressor/master and one band face at a time (`BAND 1`…`6`), plus LOAD PRESET /
+compressor/master and one band face at a time, plus LOAD PRESET /
 SAVE PRESET, RESET, a gain-reduction bar per band, the pitch readout and the
-LUFS-S figure. Knobs are
-thin gold arcs in the panel's palette.
+LUFS-S figure. The EQ head carries the panel's six band chips (`LOW` … `AIR`) and
+its strip is the panel's `.eq-face`: STATE, FREQ, GAIN, Q, THRESH, RATIO, ATTACK,
+RELEASE, MAKEUP and GAIN REDUCTION as cells, with the curve reading the selected
+band out at its node. Knobs are thin gold arcs in the panel's palette.
 
 The colours are the web panel's, taken from the custom properties at the top of
 `styles/app.css` rather than eyeballed: ink is its cool `#cfe3ef` (not the warm

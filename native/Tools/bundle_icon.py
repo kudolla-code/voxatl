@@ -41,6 +41,23 @@ def set_icon_key(plist: pathlib.Path) -> bool:
     return False
 
 
+def current(bundle: pathlib.Path, icns: pathlib.Path) -> bool:
+    """True when this bundle already names the drawing and carries it.
+
+    Dressing it again would copy the same file and set the same key, so the only
+    thing that would change is a timestamp — which is exactly what the build must
+    not do to a bundle it has not relinked: `Tools/dress_bundle.py` asks this
+    before signing one, because codesign rewrites the binary and a bundle that
+    looks newer than its objects is a link CMake will skip.
+    """
+    plist = bundle / "Contents" / "Info.plist"
+    if not plist.is_file() or icon_key(plist) != ICON_NAME:
+        return False
+    target = bundle / "Contents" / "Resources" / (ICON_NAME + ".icns")
+    return (target.is_file() and target.stat().st_size > 0
+            and target.read_bytes() == icns.read_bytes())
+
+
 def dress(bundle: pathlib.Path, icns: pathlib.Path) -> list:
     """Copy the icon in and name it; the problems found, in the order found."""
     problems = []

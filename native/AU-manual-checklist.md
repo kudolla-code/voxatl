@@ -86,6 +86,14 @@ Quit Logic and GarageBand first if either is open. Then, from the project root:
 
 ```bash
 python3 -m cmake --build native/build --target VoxAtl_AU VoxAtl_VST3 -j 8
+# This two-target build does not run `code_stamp_guard` — that guard is in ALL
+# and in `VoxAtl_All` — and each format's own check runs only when it relinks, so
+# the check below is what reads a bundle this command did not rebuild. Both must
+# say `stamped`: a `STALE` one was not relinked after a shared-source change, and
+# the packaging run refuses it.
+python3 native/Tools/code_stamp.py check \
+    native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component \
+    native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3
 rm -rf dist/plugins/VoxAtl.component dist/plugins/VoxAtl.vst3
 cp -R native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component \
       native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3 dist/plugins/

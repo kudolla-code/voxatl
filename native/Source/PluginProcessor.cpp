@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
+#include "CodeStamp.h"
 #include "dsp/SameValue.h"
 
 #include <algorithm>
@@ -8,6 +9,13 @@
 #include <mutex>
 #include <set>
 #include <string>
+
+/* The hash of every source this plug-in compiled (`Tools/code_stamp.py` writes
+   CodeStamp.h). `used` keeps it in the binary: a bundle has to be able to say
+   which sources it was linked from, because CMake can leave one format built from
+   older shared code than the other and nothing in the running plug-in would say
+   so. Sixty-four hex characters are not worth folding into immediates. */
+extern "C" __attribute__((used)) const char voxatl_code_stamp[] = VOXATL_CODE_SHA;
 
 namespace {
 

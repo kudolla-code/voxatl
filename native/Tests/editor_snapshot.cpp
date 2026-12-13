@@ -4,7 +4,15 @@
    does not fit, text boxes outside their slider, and controls sitting across the
    painted section plates.
 
-   Usage: editor_snapshot <out-dir> */
+   Usage: editor_snapshot [<out-dir>]
+          editor_snapshot --verify  [<image-dir>]   render afresh and compare each
+                                                    shot with its checked-in PNG
+          editor_snapshot --refresh [<image-dir>]   write the fresh renders over
+                                                    them, saying how far each one
+                                                    moved (after a reviewed change)
+
+   <image-dir> defaults to the working directory, which is the repository root
+   when the checked-in copies are the ones being checked. */
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -26,6 +34,14 @@
 namespace {
 
 int problems = 0;
+
+/* A refresh is the one write over the checked-in copies, so it is also the one
+   place a wrong render becomes the picture of record. It reports, per shot, how
+   far what it is about to write is from the copy it replaces, and counts the
+   three cases here so the summary can say what the run moved. `refreshing` is set
+   once the arguments are read, before the first render. */
+bool refreshing = false;
+int refreshedChanged = 0, refreshedUnchanged = 0, refreshedNew = 0;
 
 struct Plates { const char* title; juce::Rectangle<int> area; };
 /* the painted plates, in the editor's own layout: a control that leaves one of
@@ -245,17 +261,127 @@ void audit(juce::Component& root, const char* title) {
         }
 }
 
+/* Every render this run wrote, in the order it wrote them: the verify compares
+   these with the checked-in copies, so a shot's name lives at the call that
+   draws it rather than in a second list that has to be kept in step. */
+std::vector<juce::String> writtenShots;
+
+/* Defined below with the verify's comparison, which counts the same pixels: the
+   writer asks it what it is about to replace. */
+std::string shotChange(const juce::Image& fresh, const juce::Image& kept);
+
 void snapshot(juce::Component& editor, const juce::File& file,
               juce::Rectangle<int> area = {}, float scale = 1.0f) {
     const auto bounds = area.isEmpty() ? editor.getLocalBounds() : area;
     const auto image = editor.createComponentSnapshot(bounds, true, scale);
+    // Read the copy before deleting it: this is the only report anyone gets on a
+    // refresh, because a regression that renders consistently wrong draws the
+    // same picture every run and the next verify would agree with it.
+    juce::String replaced;
+    if (refreshing) {
+        if (!file.existsAsFile()) {
+            replaced = ", no copy was there to compare";
+            ++refreshedNew;
+        } else {
+            const auto kept = juce::ImageFileFormat::loadFrom(file);
+            if (kept.isNull()) {
+                replaced = ", the copy it replaces will not decode as a PNG";
+                ++refreshedChanged;
+            } else {
+                const auto change = shotChange(image, kept);
+                replaced = ", " + juce::String(change);
+                if (change == "unchanged") ++refreshedUnchanged; else ++refreshedChanged;
+            }
+        }
+    }
     file.deleteFile();
     juce::FileOutputStream out(file);
     juce::PNGImageFormat png;
     const bool ok = out.openedOk() && png.writeImageToStream(image, out);
-    std::printf("\nsnapshot %s: %s (%dx%d)\n", file.getFullPathName().toRawUTF8(),
-                ok ? "written" : "FAILED", image.getWidth(), image.getHeight());
+    std::printf("\nsnapshot %s: %s (%dx%d)%s\n", file.getFullPathName().toRawUTF8(),
+                ok ? "written" : "FAILED", image.getWidth(), image.getHeight(),
+                replaced.toRawUTF8());
+    writtenShots.push_back(file.getFileName());
     if (!ok) ++problems;
+}
+
+/* Two renders of the same editor on the same machine are the same picture, so a
+   difference is the editor having changed since the screenshot was taken — or a
+   screenshot taken from another build. Two steps per channel are allowed for a
+   rasteriser that rounds differently; past that the checked-in image is showing
+   something the editor no longer draws. Pixels rather than bytes, because a PNG
+   is free to compress the same picture two ways. */
+constexpr int kShotTolerance = 2;
+
+/* The count behind both the verify's refusal and the refresh's report: the pixel
+   loop is the expensive part of either, and the two differ only in how they say
+   it. A size change is not a count at all, so it is carried as the only fact
+   there is. */
+struct ShotDiff {
+    bool sameSize = true;
+    int keptWidth = 0, keptHeight = 0, freshWidth = 0, freshHeight = 0;
+    long long differing = 0, total = 0;
+    int worst = 0;
+};
+
+ShotDiff diffShots(const juce::Image& fresh, const juce::Image& kept) {
+    ShotDiff d;
+    d.keptWidth = kept.getWidth();
+    d.keptHeight = kept.getHeight();
+    d.freshWidth = fresh.getWidth();
+    d.freshHeight = fresh.getHeight();
+    if (fresh.getWidth() != kept.getWidth() || fresh.getHeight() != kept.getHeight()) {
+        d.sameSize = false;
+        return d;
+    }
+    const juce::Image::BitmapData a(fresh, juce::Image::BitmapData::readOnly);
+    const juce::Image::BitmapData b(kept, juce::Image::BitmapData::readOnly);
+    d.total = (long long) a.width * a.height;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const auto pa = a.getPixelColour(x, y), pb = b.getPixelColour(x, y);
+            const int step = std::max({ std::abs(int(pa.getRed())   - int(pb.getRed())),
+                                        std::abs(int(pa.getGreen()) - int(pb.getGreen())),
+                                        std::abs(int(pa.getBlue())  - int(pb.getBlue())),
+                                        std::abs(int(pa.getAlpha()) - int(pb.getAlpha())) });
+            if (step > kShotTolerance) {
+                ++d.differing;
+                d.worst = std::max(d.worst, step);
+            }
+        }
+    return d;
+}
+
+std::string shotDifference(const juce::Image& fresh, const juce::Image& kept) {
+    const auto d = diffShots(fresh, kept);
+    if (!d.sameSize)
+        return "is " + std::to_string(d.keptWidth) + "x" + std::to_string(d.keptHeight)
+             + " and the editor now renders " + std::to_string(d.freshWidth) + "x"
+             + std::to_string(d.freshHeight);
+    // any difference is the checked-in image showing a picture the editor no
+    // longer draws; the count and the worst step are what a reader needs to see
+    if (d.differing == 0) return {};
+    return std::to_string(d.differing) + " of " + std::to_string(d.total)
+         + " px differ (by up to " + std::to_string(d.worst) + " of 255)";
+}
+
+/* What a refresh is about to write over, in the words the line beside it can
+   carry: the share of the picture that moved as well as the count, because the
+   question a refresh asks is whether this is the change that was meant. A
+   consistently wrong render is the one drift the verify can never catch after
+   the write, so this line is the only thing that can say so before it. */
+std::string shotChange(const juce::Image& fresh, const juce::Image& kept) {
+    const auto d = diffShots(fresh, kept);
+    if (!d.sameSize)
+        return "was " + std::to_string(d.keptWidth) + "x" + std::to_string(d.keptHeight)
+             + ", this render is " + std::to_string(d.freshWidth) + "x"
+             + std::to_string(d.freshHeight);
+    if (d.differing == 0) return "unchanged";
+    const double share = 100.0 * double(d.differing) / double(d.total == 0 ? 1 : d.total);
+    char percent[16];
+    std::snprintf(percent, sizeof percent, "%.1f%%", share);
+    return std::to_string(d.differing) + " of " + std::to_string(d.total)
+         + " px differ (" + percent + ", by up to " + std::to_string(d.worst) + " of 255)";
 }
 
 /* What a run of ink on a plate is made of. Each inked pixel's step off its own row
@@ -458,8 +584,45 @@ int main(int argc, char** argv) {
     // TestGuiLayer.h); the first line of the log says which way it went
     TestGuiLayer gui;
 
-    const juce::File outDir = argc > 1 ? juce::File(juce::String(argv[1]))
-                                       : juce::File::getCurrentWorkingDirectory();
+    // Three ways in: render into a folder (what the packaging run does), hold the
+    // checked-in screenshots to a fresh render, or rewrite them after a reviewed
+    // editor change. The folder is where the PNGs live — the repository root, where
+    // the checked-in copies sit.
+    // One mode and at most one folder, which is what the usage says: a second of
+    // either is a typo, and choosing for it would answer a different question —
+    // `--verify --refresh` would write over the copies just asked about.
+    const auto usage = [] {
+        std::printf("usage: editor_snapshot [<out-dir>] | --verify [<image-dir>] | --refresh [<image-dir>]\n");
+        return 2;
+    };
+    bool verify = false, refresh = false, haveDir = false;
+    juce::File shotDir = juce::File::getCurrentWorkingDirectory();
+    for (int i = 1; i < argc; ++i) {
+        const juce::String arg(argv[i]);
+        if (arg == "--verify" || arg == "--refresh") {
+            if (verify || refresh) return usage();
+            if (arg == "--verify") verify = true; else refresh = true;
+        } else if (arg.startsWith("-") || haveDir) {
+            return usage();
+        } else {
+            shotDir = juce::File(arg);
+            haveDir = true;
+        }
+    }
+    refreshing = refresh;
+
+    // A verify renders where nobody reads, so a failing run can point at the
+    // images that were just drawn without having written over the ones it is
+    // asking about. A refresh renders straight into the folder, which is the
+    // overwrite; a plain run renders where it was told, as it always has. Only
+    // the folder being rendered into is created: a verify that made the folder
+    // it was asking about would answer with an empty one.
+    juce::File outDir = shotDir;
+    if (verify) {
+        outDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                     .getChildFile("voxatl-editor-shots-"
+                                   + juce::String(juce::Random::getSystemRandom().nextInt()));
+    }
     outDir.createDirectory();
 
     // The editor keeps the rack's width in the user's settings folder; point that
@@ -1413,18 +1576,11 @@ int main(int argc, char** argv) {
     snapshot(*editor, outDir.getChildFile("editor-wordmark.png"), {60, 12, 220, 44}, 3.0f);
     snapshot(*editor, outDir.getChildFile("editor-mouth.png"), {18, 17, 44, 44}, 8.0f);
 
-    // the face strip is rebuilt for the floating bands: six knobs, not eight
-    if (auto* face = editor->findChildWithID("faceSelect")) {
-        if (auto* combo = dynamic_cast<juce::ComboBox*>(face)) combo->setSelectedId(5, juce::sendNotificationSync);
-        audit(*editor, "float lo");
-        snapshot(*editor, outDir.getChildFile("editor-floatlo.png"));
-    } else {
-        // the combo has no component ID, so fall back to the one with six items
-        for (auto* cb : collect<juce::ComboBox>(*editor))
-            if (cb->getNumItems() == 6) { cb->setSelectedId(5, juce::sendNotificationSync); break; }
-        audit(*editor, "float lo");
-        snapshot(*editor, outDir.getChildFile("editor-floatlo.png"));
-    }
+    // the strip is rebuilt for another band: the chips, the STATE cell and the
+    // eight faders all follow the selection without a resize
+    if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) ed->selectEqBand(4);
+    audit(*editor, "float lo");
+    snapshot(*editor, outDir.getChildFile("editor-floatlo.png"));
 
     // ---- the rack rescales: 1240x831 is the design grid, and a host that opens
     // the editor at another size gets the same layout, scaled, with the panel's
@@ -1645,11 +1801,14 @@ int main(int argc, char** argv) {
             }
             processor.processBlock(buffer, midi);
         }
-        // the timer is what reads the analyser ring and runs the FFT; four ticks
-        // is enough for its fast-attack smoothing to show a steady tone
-        for (int i = 0; i < 4; ++i) {
-            juce::Timer::callPendingTimersSynchronously();
-            juce::Thread::sleep(40);
+        // the timer is what reads the analyser ring and runs the FFT, and its
+        // smoothing is eased per turn: four turns is enough for its fast attack
+        // to show a steady tone, and asking for exactly four makes two runs draw
+        // the same trace, which waiting on the timer thread did not
+        if (auto* timed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
+            for (int i = 0; i < 4; ++i) timed->tickNow();
+        } else {
+            report("the editor cannot be given a timer turn to settle the analyser");
         }
 
         const auto playingShot = editor->createComponentSnapshot(scopeArea, true, 1.0f);
@@ -1819,6 +1978,64 @@ int main(int argc, char** argv) {
     ::unsetenv("VOXATL_EDITOR_SETTINGS");
     scratchSettings.deleteFile();
     scratchDir.deleteRecursively();
+
+    // ---- the checked-in screenshots, against what this run drew. These are
+    // images a reviewer looks at; an editor change that moves a knob makes them a
+    // picture of an editor nobody has, and nothing about a layout audit notices,
+    // because the new layout is a fine layout. So the last thing a verify does is
+    // look.
+    if (verify) {
+        std::printf("\n== checked-in shots (%s)\n", shotDir.getFullPathName().toRawUTF8());
+        int matched = 0;
+        for (const auto& name : writtenShots) {
+            const auto fresh = outDir.getChildFile(name);
+            const auto kept = shotDir.getChildFile(name);
+            if (!kept.existsAsFile()) {
+                report(name.toStdString() + " has no checked-in copy; write one with `editor_snapshot --refresh`");
+                continue;
+            }
+            if (!fresh.existsAsFile()) {
+                report(name.toStdString() + " was not written by this run, so it cannot be checked");
+                continue;
+            }
+            const auto drawn = juce::ImageFileFormat::loadFrom(fresh);
+            const auto stored = juce::ImageFileFormat::loadFrom(kept);
+            if (drawn.isNull() || stored.isNull()) {
+                report(name.toStdString() + " will not decode as a PNG, so it cannot be checked");
+                continue;
+            }
+            const auto why = shotDifference(drawn, stored);
+            if (why.empty()) {
+                ++matched;
+                std::printf("  %s  matches\n", name.toRawUTF8());
+            } else {
+                report(name.toStdString() + " " + why
+                       + "; refresh it with `editor_snapshot --refresh`");
+            }
+        }
+        // and the other direction: an editor-*.png no render writes is a
+        // screenshot with nothing behind it, which would stay checked in as long
+        // as nobody looked
+        for (const auto& file : shotDir.findChildFiles(juce::File::findFiles, false, "editor-*.png")) {
+            const auto name = file.getFileName();
+            bool drawn = false;
+            for (const auto& known : writtenShots) drawn = drawn || name == known;
+            if (!drawn)
+                report(name.toStdString() + " is a checked-in editor screenshot no render writes, so nothing keeps it honest");
+        }
+        std::printf("shots: %d of %d checked-in image(s) match the editor\n",
+                    matched, int(writtenShots.size()));
+        if (problems == 0) {
+            outDir.deleteRecursively();
+        } else {
+            std::printf("the fresh render is in %s\n", outDir.getFullPathName().toRawUTF8());
+        }
+    } else if (refresh) {
+        std::printf("\nshots: refreshed %d checked-in image(s) in %s"
+                    " (%d changed, %d unchanged, %d new)\n",
+                    int(writtenShots.size()), shotDir.getFullPathName().toRawUTF8(),
+                    refreshedChanged, refreshedUnchanged, refreshedNew);
+    }
 
     std::printf("\n%d layout problem(s)\n", problems);
     return problems == 0 ? 0 : 1;
