@@ -513,8 +513,6 @@ class PitchDetector {
 class Tuner {
   constructor() {
     this.corrCents = 0;
-    this.ratio = 1;
-    this.ratioSmooth = 1;
     this.noteFloat = 0;
     this.target = 0;
     this.cents = 0;

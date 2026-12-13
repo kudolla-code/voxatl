@@ -56,7 +56,6 @@ class Tuner {
 public:
     void reset() {
         corrCents = 0.0;
-        ratio = 1.0;
         noteFloat = 0.0;
         target = 0.0;
         cents = 0.0;
@@ -100,7 +99,6 @@ public:
     double currentRatio() const { return std::pow(2.0, corrCents / 1200.0); }
 
     double corrCents {0.0};
-    double ratio {1.0};
     double noteFloat {0.0};
     double target {0.0};
     double cents {0.0};

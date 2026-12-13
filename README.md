@@ -478,8 +478,9 @@ network access.
   and two, and the de-esser's eight bandpass filters per sample are replaced by
   a few hundred tapered bins per hop.
 - **Tuning stability** — the target is always the nearest actual semitone, so
-  a note outside the key is followed where it was sung; the key/scale only
-  decides an exact tie (within 0.1 cent of the midpoint). A ~70 ms unvoiced
+  a note outside the key is followed where it was sung (C♯4 in C major stays
+  C♯4, not C4 or D4); the key/scale only decides an exact tie (within 0.1 cent
+  of the midpoint). A ~70 ms unvoiced
   hold keeps the correction through consonants instead of releasing and gliding
   back in.
 - **Oversampling** — 31-tap windowed-sinc halfband FIR (Blackman), polyphase

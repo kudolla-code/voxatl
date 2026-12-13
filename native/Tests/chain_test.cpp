@@ -957,6 +957,14 @@ int main() {
         check(targetFor(50.0, dSharpMajor) == 70, "the same tie goes to A#4 in D# major");
         check(targetFor(49.9, major) == 69, "just below the midpoint is A4");
         check(targetFor(50.1, major) == 70, "just above the midpoint is A#4");
+
+        // C#4 is a whole semitone outside C major; the old scale walk pulled it
+        // to C4 or D4, while the nearest-note tuner leaves it where it was sung.
+        tuner.reset();
+        const double cSharp4 = 261.6255653 * std::pow(2.0, 1.0 / 12.0);
+        tuner.snap(cSharp4, major, 1.0, 12.0, 0.0106);
+        check(int(std::lround(tuner.target)) == 61,
+              "C#4 in C major stays C#4, not C4 or D4");
     }
 
     // ---- auto-tune follows the nearest note, not the key ----------------------
@@ -990,6 +998,88 @@ int main() {
         check(std::fabs(f0 - 440.0) / 440.0 > 0.02,
               "455 Hz is not pulled down to A4 by the key (" + std::to_string(f0) + " Hz)");
         check(allFinite(s.l), "tuned run stays finite");
+    }
+
+    // ---- a swept tone crosses the A4/A#4 boundary ----------------------------
+    // A held note cannot tell "nearest note" from "hold until the next note is
+    // clearly closer": both end on A#4. Sweep through the boundary instead. The
+    // far side is A#4, and D# major makes A#4 the in-key side of the exact tie,
+    // so a held note would still be caught at 50 cents; the 40-cent check also
+    // catches a return to scale-walking, because A4 is outside D# major. The
+    // output then has to follow the new target rather than staying on the old
+    // note.
+    {
+        const int sweepBlock = 1024;
+        const double sweepSeconds = 3.2;
+        const double midpoint = 1.0;       // 0 -> 50 cents, then hold the boundary
+        const double holdUntil = 1.3;     // long enough for the detector to see 50 cents
+        const double newNoteAt = 2.3;     // 50 -> 100 cents, then hold A#4
+        // the detector looks back over its window, so let the midpoint plateau
+        // fill that window before asking which note it has committed to
+        const double commitAfter = midpoint + 0.15;
+        const int n = int(sr * sweepSeconds);
+        Signal s;
+        s.l.resize((size_t) n);
+        s.r.resize((size_t) n);
+        double phase = 0.0;
+        for (int i = 0; i < n; ++i) {
+            const double t = double(i) / sr;
+            double cents = 100.0;
+            if (t < midpoint) cents = 50.0 * t / midpoint;
+            else if (t < holdUntil) cents = 50.0;
+            else if (t < newNoteAt) cents = 50.0 + 50.0 * (t - holdUntil) / (newNoteAt - holdUntil);
+            const double f = 440.0 * std::pow(2.0, cents / 1200.0);
+            phase += 2.0 * voxatl::kPi * f / sr;
+            const float v = float(0.25 * std::sin(phase));
+            s.l[(size_t) i] = v;
+            s.r[(size_t) i] = v;
+        }
+
+        voxatl::ChainParams p = baseParams();
+        p.limiter = false;
+        p.pitchOn = true;
+        p.formantOn = false;
+        p.deessOn = false;
+        p.mbOn = false;
+        p.oversample = 1;
+        p.key = 3; // D# major: A#4 is the in-key side of the tie
+        p.scale = voxatl::Scale::major;
+        p.strength = 1.0f;
+        p.retuneMs = 12.0f;
+        voxatl::VoiceChain chain;
+        chain.prepare(sr, sweepBlock);
+        chain.setParams(p);
+
+        int targetBeforeCrossing = -1;
+        int targetAtCrossing = -1;
+        for (int start = 0; start < n; start += sweepBlock) {
+            const int count = std::min(sweepBlock, n - start);
+            chain.process(s.l.data() + start, s.r.data() + start, count);
+            const double end = double(start + count) / sr;
+            if (targetBeforeCrossing < 0 && end >= 0.8 && end < midpoint)
+                targetBeforeCrossing = int(std::lround(chain.telemetry().note));
+            if (targetAtCrossing < 0 && end >= commitAfter)
+                targetAtCrossing = int(std::lround(chain.telemetry().note));
+        }
+        check(targetBeforeCrossing == 69,
+              "the sweep starts on A4 before the boundary ("
+                  + std::to_string(targetBeforeCrossing) + ")");
+        check(targetAtCrossing == 70,
+              "a tone sweeping across A4/A#4 names A#4 once the detector window clears the midpoint ("
+                  + std::to_string(targetAtCrossing) + ")");
+
+        // Not just the eventual tail: ask shortly after the crossing, so a
+        // glide that keeps the old note for a while before arriving also fails.
+        voxatl::PitchDetector probe(sr);
+        for (int i = int(1.45 * sr); i < int(1.8 * sr); ++i) probe.push(s.l[(size_t) i]);
+        const voxatl::PitchResult res = probe.analyse();
+        const double aSharp4 = 440.0 * std::pow(2.0, 1.0 / 12.0);
+        const double outCents = res.f0 > 0.0f
+            ? std::fabs(1200.0 * std::log2(double(res.f0) / aSharp4)) : 999.0;
+        check(outCents < 20.0,
+              "the swept tone's output reaches A#4 shortly after the midpoint ("
+                  + std::to_string(outCents) + " cents off)");
+        check(allFinite(s.l), "the swept tuning run stays finite");
     }
 
 
