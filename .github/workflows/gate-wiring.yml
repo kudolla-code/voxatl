@@ -77,6 +77,13 @@ jobs:
       - name: the pair a release refuses
         run: bash tools/release_check_test.sh
 
+      # The post-mortem's artifact/log choice, against a stub gh: the image
+      # artifact is left behind, and the summary's last step, elapsed time and
+      # stop class are decided without a runner. Its trigger is read both ways:
+      # a name nothing carries, and a packager the list does not name.
+      - name: the account a finished run gets
+        run: bash tools/postmortem_test.sh
+
       # The runner that walks a workflow's steps here, and the fixture walks that
       # hold it to order, skips and where it stops.
       - name: the walk a runner would take
@@ -93,6 +100,13 @@ jobs:
       # without CMake, a bundle or an Audio Unit.
       - name: the packaging run's auval step
         run: bash tools/auval_step_test.sh
+
+      # hdiutil's own ceiling, with a stub that never answers: the mount comes
+      # back with a timeout instead of holding the suite open, the half-mount is
+      # force-detached, and the verifier gives up the same way. The incident is
+      # named in the suite's header — a ten-minute hang in stamp_name_test.sh.
+      - name: the mount gives up at its ceiling
+        run: bash tools/hdiutil_step_test.sh
 
       # The 10.11 step's probe and its two scans, driven without a bundle: the
       # probe is executed against a stub arch, so the ceiling that stops a Rosetta

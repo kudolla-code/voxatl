@@ -1,0 +1,53 @@
+name: packaging post-mortem
+
+permissions:
+  contents: read
+  actions: read
+
+# One account of a finished packaging run, in the run's own summary rather than
+# only in scrollback that disappears with the machine. The job is deliberately
+# small: it needs the completed run's id and metadata, `gh` to read its failure
+# logs and records, and the run log when those name no step. The verification
+# image is an artifact too, and is never fetched: it is tens of megabytes for a
+# step name the log already has. It needs no checkout of the commit that built
+# them.
+#
+# The producers are the workflows that package the app. AAX build is not here:
+# its product is a bundle and a record, not the image these three start from.
+# The names are each workflow's `name:`, so a rename there is a rename here.
+# `tools/postmortem_test.sh` holds the list both ways: every name here is a
+# workflow in the tree, and every workflow that runs the image build is named
+# here, so a new packager cannot fail its run unattended.
+#
+# Artifacts are data written by the run, including a run opened from a pull
+# request. This job reads their text (failure.txt, in-flight) and never sources,
+# evaluates or runs anything it downloads.
+on:
+  workflow_run:
+    workflows:
+      - "clean-checkout packaging"
+      - "headless packaging proof"
+      - "installed Audio Unit"
+    types: [completed]
+
+jobs:
+  post-mortem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The summariser is in the repository, not copied into this file: its
+      # artifact/log decision is exercised by tools/postmortem_test.sh.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: one account of the completed run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_STARTED: ${{ github.event.workflow_run.created_at }}
+          RUN_UPDATED: ${{ github.event.workflow_run.updated_at }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: bash tools/post-mortem.sh

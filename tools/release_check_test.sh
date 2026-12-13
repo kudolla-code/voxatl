@@ -707,6 +707,25 @@ for producer in aax.yml headless-proof.yml; do
         fail "it does not fire when $producer finishes ($producer_name is not in workflow_run.workflows)"
     fi
 done
+# And the other way: a name left in the trigger after a producer was renamed is
+# a subscription that fires nothing. Every name it lists has to be a workflow in
+# the tree, not only the two the loop above knows by file name.
+if ! orphans="$(ruby -ryaml -e '
+        dir = ARGV[0]
+        doc = YAML.load_file(File.join(dir, "release-check.yml"))
+        wr = ((doc["on"] || doc[true]) || {})["workflow_run"] || {}
+        known = Dir[File.join(dir, "*.yml")].map do |path|
+            other = (YAML.load_file(path) rescue nil)
+            other["name"].to_s if other.is_a?(Hash) && other["name"]
+        end.compact
+        puts (Array(wr["workflows"]).map(&:to_s) - known).join(", ")
+    ' "$root/.github/workflows" 2>/dev/null)"; then
+    fail "the trigger could not be read from release-check.yml"
+elif [ -z "$orphans" ]; then
+    ok "and every name it waits on is a workflow that exists"
+else
+    fail "its workflow_run trigger waits on a name nothing in the tree carries: $orphans"
+fi
 if printf '%s\n' "$wr" | grep -qx 'types completed'; then
     ok "and only on a completed run, so a half-finished one is never read"
 else
