@@ -60,11 +60,17 @@ if [ -z "$bin" ]; then
     exit 1
 fi
 
+# The root's pictures are the x86_64 set. A case about them says so, because on
+# an arm64 machine the binary would otherwise look in editor-arm64/ and the two
+# sets would be mixed in one answer. Case 1 asks without the hook on purpose: it
+# is the running machine's own set that the checked-in copies are held to.
+x86() { VOXATL_SHOT_ARCH=x86_64 "$bin" "$@"; }
+
 # 1. The checked-in copies, checked where they are. The hash before and
 #    after is the other half: a verify renders into a scratch folder, so a run
 #    that wrote into the folder it was asking about would pass while making the
 #    answer true.
-before="$( cd "$root" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
+before="$( cd "$root" && shasum editor-*.png editor-arm64/*.png 2>/dev/null | shasum | cut -d' ' -f1 )"
 "$bin" --verify "$root" > "$work/verified.log" 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/verified.log"; then
@@ -72,7 +78,7 @@ if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the ed
 else
     fail "the checked-in screenshots do not match the editor (exit $rc): $(grep -E 'PROBLEM|shots:' "$work/verified.log" | head -4 | tr '\n' '|')"
 fi
-after="$( cd "$root" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
+after="$( cd "$root" && shasum editor-*.png editor-arm64/*.png 2>/dev/null | shasum | cut -d' ' -f1 )"
 if [ "$before" = "$after" ]; then
     ok "a verify leaves the folder it is checking untouched"
 else
@@ -91,7 +97,7 @@ if command -v sips >/dev/null 2>&1; then
         && mv "$work/turned.png" "$work/kept/editor-eq.png"
 fi
 rm -f "$work/kept/editor-roll.png"
-"$bin" --verify "$work/kept" > "$work/stale.log" 2>&1
+x86 --verify "$work/kept" > "$work/stale.log" 2>&1
 rc=$?
 expect "a stale copy and a missing one fail the verify" 1 "$rc"
 if grep -Eq 'PROBLEM  editor-eq\.png [0-9]+ of [0-9]+ px differ' "$work/stale.log"; then
@@ -126,7 +132,7 @@ fi
 #    the verify just refused passes once the shot has been rewritten from this
 #    run. Asked from inside the folder, with no argument, which also holds the
 #    default directory to the working one.
-"$bin" --refresh "$work/kept" > "$work/refresh.log" 2>&1
+x86 --refresh "$work/kept" > "$work/refresh.log" 2>&1
 rc=$?
 expect "a refresh writes the checked-in copies" 0 "$rc"
 expect "all 16 shots are written back" 16 "$(ls "$work/kept"/editor-*.png | wc -l | tr -d ' ')"
@@ -146,7 +152,7 @@ if grep -Eq 'editor-roll\.png: written \([0-9]+x[0-9]+\), no copy was there to c
 else
     fail "a refresh of a missing copy does not say so: $(grep 'editor-roll.png' "$work/refresh.log" | head -2 | tr '\n' '|')"
 fi
-( cd "$work/kept" && "$bin" --verify ) > "$work/recheck.log" 2>&1
+( cd "$work/kept" && VOXATL_SHOT_ARCH=x86_64 "$bin" --verify ) > "$work/recheck.log" 2>&1
 rc=$?
 expect "the refreshed copies pass the verify that just refused them" 0 "$rc"
 if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/recheck.log"; then
