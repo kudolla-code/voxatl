@@ -46,8 +46,11 @@ on:
       - ".gitignore"
   workflow_dispatch:
 
+# Scoped by ref: one group for every branch meant a Dependabot pull-request run
+# cancelled the run on main, which is the one a release reads. A new push to the
+# same branch still stops its own older run, which is what the group is for.
 concurrency:
-  group: clean-package
+  group: clean-package-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -49,8 +49,11 @@ on:
       - "tools/icon.py"
   workflow_dispatch:
 
+# Scoped by ref: one group for every branch meant a Dependabot pull-request run
+# cancelled the build on main. A new push to the same branch still stops its own
+# older run.
 concurrency:
-  group: aax-build
+  group: aax-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
