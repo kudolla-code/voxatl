@@ -1,73 +1,73 @@
-# VoxAtl golden audio: preset|sample-rate|oversampling<TAB>pcm16-fnv1a
-Default|44100|1	a87cb6b3ab1d3cb9
-Default|44100|2	6e75cfa9db1f236c
-Default|44100|4	dc8b7fb6c6d57389
-Default|48000|1	52778cdc26b4b27a
-Default|48000|2	c7ba27f70e48db8f
-Default|48000|4	1085afd219133b98
-Default|96000|1	fcd4d0683dccf024
-Default|96000|2	ed3d31a6e6700bb1
-Default|96000|4	867279fc0be70633
-Lead Vocal|44100|1	467f6f7de503c655
-Lead Vocal|44100|2	cc8a2207a09f7537
-Lead Vocal|44100|4	64ebc090469c159b
-Lead Vocal|48000|1	d48b4c761b242eba
-Lead Vocal|48000|2	41e68d14d6224031
-Lead Vocal|48000|4	c2210df8c648d8d1
-Lead Vocal|96000|1	ef9d4aa4ecfde652
-Lead Vocal|96000|2	3dbb5e665a571f89
-Lead Vocal|96000|4	4cad681880e02926
-Backing Vocal|44100|1	9998bc5008bb96b8
-Backing Vocal|44100|2	00e325ff7778dae1
-Backing Vocal|44100|4	d7bcd156280757ae
-Backing Vocal|48000|1	f16e35487cd9c75b
-Backing Vocal|48000|2	28475ae0b73fefba
-Backing Vocal|48000|4	0c2d0e72d5fcf75f
-Backing Vocal|96000|1	638ed601e0ee449e
-Backing Vocal|96000|2	26323798b069b792
-Backing Vocal|96000|4	a9fdb92f06919a9b
-Spoken Word|44100|1	73b59c76576abde4
-Spoken Word|44100|2	a124177f679899a4
-Spoken Word|44100|4	62a6b4192dc621a4
-Spoken Word|48000|1	f62d50fa5af14d62
-Spoken Word|48000|2	3897fb393834c801
-Spoken Word|48000|4	d5efc130ac058616
-Spoken Word|96000|1	56100883af8e820b
-Spoken Word|96000|2	9445e18750e5c61f
-Spoken Word|96000|4	6102b40d65ec1458
-Podcast Warm|44100|1	a224360adfdbe588
-Podcast Warm|44100|2	21b6382affcaeea2
-Podcast Warm|44100|4	8983b304c08277b6
-Podcast Warm|48000|1	fe62c27dad6e19c0
-Podcast Warm|48000|2	5a70eb71dadf607c
-Podcast Warm|48000|4	22348fe1ee37f810
-Podcast Warm|96000|1	5b3fcf263562b0ee
-Podcast Warm|96000|2	975225391b19381f
-Podcast Warm|96000|4	289f86cd6a3e9d1d
-Bright Air|44100|1	f36f1cd58e69b9f0
-Bright Air|44100|2	3bd3be12d8a416a4
-Bright Air|44100|4	2ea77e8562f05515
-Bright Air|48000|1	54af46fec5dd9b6c
-Bright Air|48000|2	fcfa28ef7876462f
-Bright Air|48000|4	718fc52ccf54bff9
-Bright Air|96000|1	343764e98e095bcb
-Bright Air|96000|2	a9a3ca903970eb57
-Bright Air|96000|4	dc3101640becf6fd
-Tight Radio|44100|1	c76a97e9c3e36012
-Tight Radio|44100|2	33a5cb115b84ac87
-Tight Radio|44100|4	2cfabefdc9bfa7ff
-Tight Radio|48000|1	bbd714cc83681511
-Tight Radio|48000|2	f51c5a2d53f7d20d
-Tight Radio|48000|4	1138c905b4851237
-Tight Radio|96000|1	dcd47ec1261892b0
-Tight Radio|96000|2	272b3babb9b7677c
-Tight Radio|96000|4	63b24a533f11a1da
-Smooth Take|44100|1	d6d971bb76845ae6
-Smooth Take|44100|2	aceeb381b2a781c7
-Smooth Take|44100|4	d206b65e765c9636
-Smooth Take|48000|1	29503da8865697e8
-Smooth Take|48000|2	bfb2236d1d2d8be1
-Smooth Take|48000|4	8a635c6a8bfb9305
-Smooth Take|96000|1	f1c0923426a81793
-Smooth Take|96000|2	b2918610d745f337
-Smooth Take|96000|4	6820477b94cd3f4f
+# VoxAtl golden audio: preset|sample-rate|oversampling<TAB>arch<TAB>pcm16-fnv1a
+Default|44100|1	x86_64	a87cb6b3ab1d3cb9
+Default|44100|2	x86_64	6e75cfa9db1f236c
+Default|44100|4	x86_64	dc8b7fb6c6d57389
+Default|48000|1	x86_64	52778cdc26b4b27a
+Default|48000|2	x86_64	c7ba27f70e48db8f
+Default|48000|4	x86_64	1085afd219133b98
+Default|96000|1	x86_64	fcd4d0683dccf024
+Default|96000|2	x86_64	ed3d31a6e6700bb1
+Default|96000|4	x86_64	867279fc0be70633
+Lead Vocal|44100|1	x86_64	467f6f7de503c655
+Lead Vocal|44100|2	x86_64	cc8a2207a09f7537
+Lead Vocal|44100|4	x86_64	64ebc090469c159b
+Lead Vocal|48000|1	x86_64	d48b4c761b242eba
+Lead Vocal|48000|2	x86_64	41e68d14d6224031
+Lead Vocal|48000|4	x86_64	c2210df8c648d8d1
+Lead Vocal|96000|1	x86_64	ef9d4aa4ecfde652
+Lead Vocal|96000|2	x86_64	3dbb5e665a571f89
+Lead Vocal|96000|4	x86_64	4cad681880e02926
+Backing Vocal|44100|1	x86_64	9998bc5008bb96b8
+Backing Vocal|44100|2	x86_64	00e325ff7778dae1
+Backing Vocal|44100|4	x86_64	d7bcd156280757ae
+Backing Vocal|48000|1	x86_64	f16e35487cd9c75b
+Backing Vocal|48000|2	x86_64	28475ae0b73fefba
+Backing Vocal|48000|4	x86_64	0c2d0e72d5fcf75f
+Backing Vocal|96000|1	x86_64	638ed601e0ee449e
+Backing Vocal|96000|2	x86_64	26323798b069b792
+Backing Vocal|96000|4	x86_64	a9fdb92f06919a9b
+Spoken Word|44100|1	x86_64	73b59c76576abde4
+Spoken Word|44100|2	x86_64	a124177f679899a4
+Spoken Word|44100|4	x86_64	62a6b4192dc621a4
+Spoken Word|48000|1	x86_64	f62d50fa5af14d62
+Spoken Word|48000|2	x86_64	3897fb393834c801
+Spoken Word|48000|4	x86_64	d5efc130ac058616
+Spoken Word|96000|1	x86_64	56100883af8e820b
+Spoken Word|96000|2	x86_64	9445e18750e5c61f
+Spoken Word|96000|4	x86_64	6102b40d65ec1458
+Podcast Warm|44100|1	x86_64	a224360adfdbe588
+Podcast Warm|44100|2	x86_64	21b6382affcaeea2
+Podcast Warm|44100|4	x86_64	8983b304c08277b6
+Podcast Warm|48000|1	x86_64	fe62c27dad6e19c0
+Podcast Warm|48000|2	x86_64	5a70eb71dadf607c
+Podcast Warm|48000|4	x86_64	22348fe1ee37f810
+Podcast Warm|96000|1	x86_64	5b3fcf263562b0ee
+Podcast Warm|96000|2	x86_64	975225391b19381f
+Podcast Warm|96000|4	x86_64	289f86cd6a3e9d1d
+Bright Air|44100|1	x86_64	f36f1cd58e69b9f0
+Bright Air|44100|2	x86_64	3bd3be12d8a416a4
+Bright Air|44100|4	x86_64	2ea77e8562f05515
+Bright Air|48000|1	x86_64	54af46fec5dd9b6c
+Bright Air|48000|2	x86_64	fcfa28ef7876462f
+Bright Air|48000|4	x86_64	718fc52ccf54bff9
+Bright Air|96000|1	x86_64	343764e98e095bcb
+Bright Air|96000|2	x86_64	a9a3ca903970eb57
+Bright Air|96000|4	x86_64	dc3101640becf6fd
+Tight Radio|44100|1	x86_64	c76a97e9c3e36012
+Tight Radio|44100|2	x86_64	33a5cb115b84ac87
+Tight Radio|44100|4	x86_64	2cfabefdc9bfa7ff
+Tight Radio|48000|1	x86_64	bbd714cc83681511
+Tight Radio|48000|2	x86_64	f51c5a2d53f7d20d
+Tight Radio|48000|4	x86_64	1138c905b4851237
+Tight Radio|96000|1	x86_64	dcd47ec1261892b0
+Tight Radio|96000|2	x86_64	272b3babb9b7677c
+Tight Radio|96000|4	x86_64	63b24a533f11a1da
+Smooth Take|44100|1	x86_64	d6d971bb76845ae6
+Smooth Take|44100|2	x86_64	aceeb381b2a781c7
+Smooth Take|44100|4	x86_64	d206b65e765c9636
+Smooth Take|48000|1	x86_64	29503da8865697e8
+Smooth Take|48000|2	x86_64	bfb2236d1d2d8be1
+Smooth Take|48000|4	x86_64	8a635c6a8bfb9305
+Smooth Take|96000|1	x86_64	f1c0923426a81793
+Smooth Take|96000|2	x86_64	b2918610d745f337
+Smooth Take|96000|4	x86_64	6820477b94cd3f4f

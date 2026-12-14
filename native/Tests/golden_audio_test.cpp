@@ -7,17 +7,34 @@
    fingerprint of the actual PCM with a checked-in reference. A DSP change that
    moves the sound fails until the reference is deliberately regenerated.
 
-   The reference is text, one case per line:
+   The reference is text, one case per machine per line:
 
-     preset|rate|oversampling<TAB>16-hex pcm16-fnv1a fingerprint of L then R
+     preset|rate|oversampling<TAB>arch<TAB>16-hex pcm16-fnv1a fingerprint of L then R
 
    The fingerprint covers every sample, so nothing else has to be stored: a
    different length, a different level or one changed LSB all move it. That is
    the same kind of assertion as a golden file without adding megabytes of binary
-   audio to every checkout. `--generate` rewrites it after a reviewed change:
+   audio to every checkout.
+
+   Why an arch column: the chain's arithmetic is not bit-identical between
+   x86_64 and arm64 — a different one of the two is chosen for a rounding step —
+   so all 72 cases moved when the packaging job first ran on a macos-15 arm64
+   runner, and an exact reference recorded on one architecture called the other
+   one wrong. Recording per architecture keeps the exact fingerprint (a sound
+   change still moves every arch's line) and says which machine a line came from;
+   a tolerance would have given up the one-LSB promise to paper over a difference
+   that is not one. A machine whose arch has no line fails with one message that
+   names the arch, not 72 failures that look like a sound change.
+
+   `--generate` rewrites the current machine's lines after a reviewed change and
+   leaves every other architecture's lines as they were:
 
      ./build/golden_audio_test --generate
      ./build/golden_audio_test
+
+   Two environment variables exist for the tests that have only one machine:
+   `VOXATL_GOLDEN_ARCH` asks the binary about another architecture's lines, and
+   `VOXATL_GOLDEN_FILE` points it at a copy of the file.
 
    The native-versus-Web-Audio parity check is the existing exact render
    comparison in Tests/render_compare.cpp and Tests/render_compare.sh. The
@@ -31,8 +48,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -114,22 +133,56 @@ struct Reference {
     uint64_t fingerprint {0};
 };
 
-bool parseReference(const std::string& line, std::string& key, Reference& ref) {
-    const auto tab = line.find('\t');
-    if (tab == std::string::npos) return false;
-    key = line.substr(0, tab);
+/* The architecture this binary was built for. It is the machine the arithmetic
+   runs on, which is what the fingerprint depends on; a forced value is for the
+   tests, which have to ask about an architecture they do not have. */
+std::string buildArch() {
+#if defined(__aarch64__) || defined(__arm64__)
+    return "arm64";
+#elif defined(__x86_64__)
+    return "x86_64";
+#else
+    return "unknown";
+#endif
+}
+
+std::string currentArch() {
+    const char* forced = std::getenv("VOXATL_GOLDEN_ARCH");
+    return forced != nullptr && *forced != '\0' ? std::string(forced) : buildArch();
+}
+
+std::string goldenPath() {
+    const char* override = std::getenv("VOXATL_GOLDEN_FILE");
+    return override != nullptr && *override != '\0' ? std::string(override) : std::string(VOXATL_GOLDEN_FILE);
+}
+
+bool parseReference(const std::string& line, std::string& key, std::string& arch, Reference& ref) {
+    const auto first = line.find('\t');
+    if (first == std::string::npos) return false;
+    const auto second = line.find('\t', first + 1);
+    if (second == std::string::npos) return false;
+    key = line.substr(0, first);
+    arch = line.substr(first + 1, second - first - 1);
+    if (arch.empty() || key.empty()) return false;
     try {
-        ref.fingerprint = std::stoull(line.substr(tab + 1), nullptr, 16);
+        ref.fingerprint = std::stoull(line.substr(second + 1), nullptr, 16);
     } catch (...) {
         return false;
     }
     return true;
 }
 
+std::string joinArches(const std::set<std::string>& arches) {
+    std::string text;
+    for (const auto& arch : arches) text += (text.empty() ? "" : ", ") + arch;
+    return text.empty() ? "none" : text;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string golden = VOXATL_GOLDEN_FILE;
+    const std::string golden = goldenPath();
+    const std::string arch = currentArch();
     bool generate = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--generate") generate = true;
@@ -145,27 +198,43 @@ int main(int argc, char** argv) {
     // display-less path actually ran.
     std::printf("gui:   no GUI layer, and none to start: this test links no JUCE\n");
 
-    std::map<std::string, Reference> references;
-    if (!generate) {
+    // Read whatever the file holds, in both modes: --generate keeps the lines of
+    // every other architecture, so generating on one machine cannot delete the
+    // reference another one was held to.
+    std::map<std::string, std::map<std::string, Reference>> references;
+    std::set<std::string> arches;
+    {
         std::ifstream in(golden);
-        if (!in) {
+        if (!in && !generate) {
             std::fprintf(stderr, "golden_audio_test: cannot read %s\n", golden.c_str());
             return 2;
         }
         std::string line;
-        while (std::getline(in, line)) {
+        while (in && std::getline(in, line)) {
             if (line.empty() || line[0] == '#') continue;
-            std::string key;
+            std::string key, lineArch;
             Reference ref;
-            if (!parseReference(line, key, ref)) {
+            if (!parseReference(line, key, lineArch, ref)) {
                 std::fprintf(stderr, "golden_audio_test: bad reference line: %s\n", line.c_str());
                 return 2;
             }
-            references[key] = ref;
+            references[key][lineArch] = ref;
+            arches.insert(lineArch);
         }
     }
+    // A machine with no line of its own has nothing to compare, so this is a
+    // failure — but the render is still worth doing: the lines it would record are
+    // printed, which is how the first arm64 reference was taken from a runner
+    // that could not write to the checkout.
+    const bool missingArch = !generate && arches.count(arch) == 0;
+    if (missingArch) {
+        std::fprintf(stderr,
+                     "golden_audio_test: %s holds no reference for arch '%s' (it has %s), so "
+                     "nothing can be compared; the lines this machine would record follow\n",
+                     golden.c_str(), arch.c_str(), joinArches(arches).c_str());
+    }
+    std::vector<std::string> wouldRecord;
 
-    std::vector<std::string> lines;
     std::map<std::string, bool> seen;
     size_t cases = 0;
     for (const auto& preset : voxatl::factoryPresets()) {
@@ -204,23 +273,32 @@ int main(int argc, char** argv) {
                 const uint64_t fingerprint = pcmFingerprint(signal);
 
                 if (generate) {
-                    lines.push_back(key + '\t' + hex64(fingerprint));
-                    std::printf("wrote  %s  peak %.6f  rms %.6f  %s\n", key.c_str(), peak, rms,
-                                hex64(fingerprint).c_str());
+                    references[key][arch].fingerprint = fingerprint;
+                    std::printf("wrote  %s  %s  peak %.6f  rms %.6f  %s\n", key.c_str(),
+                                arch.c_str(), peak, rms, hex64(fingerprint).c_str());
+                    continue;
+                }
+                if (missingArch) {
+                    if (!finite) {
+                        report(false, key + ": the chain produced a non-finite sample");
+                        continue;
+                    }
+                    wouldRecord.push_back(key + '\t' + arch + '\t' + hex64(fingerprint));
                     continue;
                 }
                 const auto it = references.find(key);
-                if (it == references.end()) {
-                    report(false, key + ": no golden reference");
+                if (it == references.end() || it->second.count(arch) == 0) {
+                    report(false, key + ": no golden reference for arch " + arch);
                     continue;
                 }
+                const uint64_t reference = it->second.at(arch).fingerprint;
                 if (!finite) {
                     report(false, key + ": the chain produced a non-finite sample");
                     continue;
                 }
-                if (it->second.fingerprint != fingerprint) {
-                    report(false, key + ": PCM changed (fingerprint " + hex64(fingerprint)
-                                   + ", reference " + hex64(it->second.fingerprint)
+                if (reference != fingerprint) {
+                    report(false, key + ": PCM changed on " + arch + " (fingerprint "
+                                   + hex64(fingerprint) + ", reference " + hex64(reference)
                                    + "; peak " + std::to_string(peak) + ", rms "
                                    + std::to_string(rms) + ")");
                     continue;
@@ -230,8 +308,16 @@ int main(int argc, char** argv) {
         }
     }
 
-    for (const auto& [key, ref] : references)
-        if (!seen[key]) report(false, key + ": golden reference has no case");
+    if (missingArch) {
+        std::printf("\nno reference for arch %s: %zu case(s) rendered, none compared\n",
+                    arch.c_str(), wouldRecord.size());
+        for (const auto& line : wouldRecord) std::printf("%s\n", line.c_str());
+        return 1;
+    }
+
+    for (const auto& [key, perArch] : references)
+        if (perArch.count(arch) != 0 && !seen[key])
+            report(false, key + ": golden reference has no case");
 
     if (generate) {
         std::ofstream out(golden);
@@ -239,9 +325,11 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "golden_audio_test: cannot write %s\n", golden.c_str());
             return 2;
         }
-        out << "# VoxAtl golden audio: preset|sample-rate|oversampling<TAB>pcm16-fnv1a\n";
-        for (const auto& line : lines) out << line << '\n';
-        std::printf("%zu case(s) written to %s\n", lines.size(), golden.c_str());
+        out << "# VoxAtl golden audio: preset|sample-rate|oversampling<TAB>arch<TAB>pcm16-fnv1a\n";
+        for (const auto& [key, perArch] : references)
+            for (const auto& [lineArch, ref] : perArch)
+                out << key << '\t' << lineArch << '\t' << hex64(ref.fingerprint) << '\n';
+        std::printf("%zu case(s) for %s written to %s\n", cases, arch.c_str(), golden.c_str());
         return 0;
     }
 

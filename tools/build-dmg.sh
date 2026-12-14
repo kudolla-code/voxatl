@@ -1358,7 +1358,16 @@ step "checking the plug-ins were built from the editor sources in this tree"
     [ -x "$golden_test" ] \
         || die "golden_audio_test was not built, and the sound regression is part of this gate"
     if ! "$golden_test" > /tmp/voxatl-golden_audio.log 2>&1; then
-        grep FAIL /tmp/voxatl-golden_audio.log | head -10
+        # A machine whose architecture has no reference is a different failure
+        # from a moved sound, and its log is the list of lines that would record
+        # it, so the whole log is shown rather than a sample of it.
+        if grep -q 'holds no reference for arch' /tmp/voxatl-golden_audio.log; then
+            cat /tmp/voxatl-golden_audio.log
+            die "Tests/golden_audio.txt has no line for this machine's architecture, so the sound regression compared nothing (log: /tmp/voxatl-golden_audio.log); record that architecture's lines with --generate only after reviewing the sound"
+        fi
+        # Every changed case, not the first ten: the log is where a reader sees
+        # which programs and rates moved.
+        grep FAIL /tmp/voxatl-golden_audio.log
         tail -5 /tmp/voxatl-golden_audio.log
         die "a factory program no longer renders what Tests/golden_audio.txt records (full log: /tmp/voxatl-golden_audio.log); regenerate that file with --generate only after reviewing the change"
     fi

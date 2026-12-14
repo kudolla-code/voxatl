@@ -547,11 +547,22 @@ cmake --build build --target golden_audio_guard
 `golden_audio_test` is the sound regression rather than a property test: one
 case per factory program, rate and oversampling factor, with a compact
 fingerprint of the actual stereo PCM in `Tests/golden_audio.txt`. The reference is
-one line per case — `preset|rate|oversampling`, a tab, and the 16-hex
-fingerprint — because the fingerprint already covers every sample: a different
-length, a different level or one changed LSB moves it, so nothing else has to be
-stored or kept in step. A change that keeps the same levels and pitch but changes
-the sound fails it; `--generate` is the deliberate way to accept a reviewed change.
+one line per case per machine — `preset|rate|oversampling`, a tab, the
+architecture, a tab, and the 16-hex fingerprint — because the fingerprint already
+covers every sample: a different length, a different level or one changed LSB
+moves it, so nothing else has to be stored or kept in step. A change that keeps
+the same levels and pitch but changes the sound fails it; `--generate` is the
+deliberate way to accept a reviewed change, and it rewrites only the architecture
+it runs on, so recording a new machine cannot delete another one's lines.
+
+The architecture is part of the key because the chain's arithmetic is not
+bit-identical between `x86_64` and `arm64`: when the packaging job first ran on a
+`macos-15` arm64 runner, all 72 cases moved and every one of them was reported as
+a changed sound. Recording per architecture keeps the exact fingerprint and says
+which machine a line came from; a machine with no line of its own fails once,
+naming its architecture, and prints the 72 lines it would record, which is how an
+architecture gets added — run the test there, read the lines, review them, then
+add them by hand or with `--generate` on that machine.
 
 The packaging gate runs both halves, so neither can sit in the tree unused:
 `tools/build-dmg.sh` builds `golden_audio_test` and `render_compare`, stops on a
