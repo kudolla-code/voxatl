@@ -92,8 +92,10 @@ jobs:
           echo "$RUNNER_TEMP/pkg/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/pkg/bin/python3" -m cmake --version
           xcode-select -p
-          codesign --version
-          command -v hdiutil rsync shasum
+          # `codesign --version` is not a codesign verb — it answers 2 with the
+          # usage on every macOS — and under `set -e` that ended the job before
+          # the first build. Presence is all this step wants to know.
+          command -v codesign hdiutil rsync shasum
 
       # The gate's own tests, before the build they sit behind: they cost a
       # second and fail on the sentence that moved.
