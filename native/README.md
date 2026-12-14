@@ -2182,6 +2182,13 @@ anchored to their logs by `Tools/readme_counts.py`.
   inside it and with no argument; and a verify leaves the folder it is checking
   untouched. It needs the binary the packaging run builds, and a tree without one
   is told the command rather than passing on nothing.
+- `tools/editor_capture_step_test.sh`: the capture step's own failure branches,
+  driven from the body in `clean-package.yml` against a stubbed session and a
+  stub tool. No WindowServer, a console owned by `loginwindow`, an owner nothing
+  can name, the tool's exit 4 (no display) and exit 5 (an unreadable shot) each
+  fail the step with their own sentence, and a green run prints the three session
+  facts first. It also holds the two ways an edit could bring the skip back: the
+  step leaving the `editor` job, and its condition losing `always()`.
 - `tools/editor_hold_test.sh`: the rule the shipped editor is held to, on
   pictures the suite draws itself. `plugin_editor_capture --hold <live.png>
   <checked-in.png>` compares two files with no bundle and no window, and the

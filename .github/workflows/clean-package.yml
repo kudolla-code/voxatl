@@ -334,6 +334,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
+      # First, and before any build: this reads the capture step out of this file
+      # and drives its failure branches against a stubbed session, so a red run
+      # below cannot be explained away as a check that quietly skipped.
+      - name: the capture step fails when it cannot compare
+        timeout-minutes: 5
+        run: bash tools/editor_capture_step_test.sh
+
       - name: the tools the run needs
         run: |
           set -euo pipefail
