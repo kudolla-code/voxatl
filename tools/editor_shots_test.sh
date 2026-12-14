@@ -60,12 +60,6 @@ if [ -z "$bin" ]; then
     exit 1
 fi
 
-# The root's pictures are the x86_64 set. A case about them says so, because on
-# an arm64 machine the binary would otherwise look in editor-arm64/ and the two
-# sets would be mixed in one answer. Case 1 asks without the hook on purpose: it
-# is the running machine's own set that the checked-in copies are held to.
-x86() { VOXATL_SHOT_ARCH=x86_64 "$bin" "$@"; }
-
 # 1. The checked-in copies, checked where they are. The hash before and
 #    after is the other half: a verify renders into a scratch folder, so a run
 #    that wrote into the folder it was asking about would pass while making the
@@ -92,12 +86,23 @@ fi
 #    editor can be built on.
 mkdir -p "$work/kept"
 cp "$root"/editor-*.png "$work/kept/"
+# The set this machine reads is the root's on x86_64 and editor-arm64/ on arm64.
+# These cases are about the mechanics — a stale copy, a missing one, a refresh —
+# so they copy and damage the set the binary will actually look at; the other
+# set's pictures are copied along so a rebase off one architecture's folder to
+# the other cannot make them pass by comparing nothing.
+kept_set="$work/kept"
+case "$(uname -m)" in
+    arm64) kept_set="$work/kept/editor-arm64"
+           mkdir -p "$kept_set"
+           cp "$root"/editor-arm64/*.png "$kept_set/";;
+esac
 if command -v sips >/dev/null 2>&1; then
-    sips -r 180 "$work/kept/editor-eq.png" --out "$work/turned.png" >/dev/null 2>&1 \
-        && mv "$work/turned.png" "$work/kept/editor-eq.png"
+    sips -r 180 "$kept_set/editor-eq.png" --out "$work/turned.png" >/dev/null 2>&1 \
+        && mv "$work/turned.png" "$kept_set/editor-eq.png"
 fi
-rm -f "$work/kept/editor-roll.png"
-x86 --verify "$work/kept" > "$work/stale.log" 2>&1
+rm -f "$kept_set/editor-roll.png"
+"$bin" --verify "$work/kept" > "$work/stale.log" 2>&1
 rc=$?
 expect "a stale copy and a missing one fail the verify" 1 "$rc"
 if grep -Eq 'PROBLEM  editor-eq\.png [0-9]+ of [0-9]+ px differ' "$work/stale.log"; then
@@ -132,10 +137,10 @@ fi
 #    the verify just refused passes once the shot has been rewritten from this
 #    run. Asked from inside the folder, with no argument, which also holds the
 #    default directory to the working one.
-x86 --refresh "$work/kept" > "$work/refresh.log" 2>&1
+"$bin" --refresh "$work/kept" > "$work/refresh.log" 2>&1
 rc=$?
 expect "a refresh writes the checked-in copies" 0 "$rc"
-expect "all 16 shots are written back" 16 "$(ls "$work/kept"/editor-*.png | wc -l | tr -d ' ')"
+expect "all 16 shots are written back" 16 "$(ls "$kept_set"/editor-*.png | wc -l | tr -d ' ')"
 # The write says what it replaced: the share of the picture, not just a count,
 # because that is the number a reviewer reads to decide whether this was the
 # change they meant. The turned-over copy is the case that matters — its size is
@@ -152,7 +157,7 @@ if grep -Eq 'editor-roll\.png: written \([0-9]+x[0-9]+\), no copy was there to c
 else
     fail "a refresh of a missing copy does not say so: $(grep 'editor-roll.png' "$work/refresh.log" | head -2 | tr '\n' '|')"
 fi
-( cd "$work/kept" && VOXATL_SHOT_ARCH=x86_64 "$bin" --verify ) > "$work/recheck.log" 2>&1
+( cd "$work/kept" && "$bin" --verify ) > "$work/recheck.log" 2>&1
 rc=$?
 expect "the refreshed copies pass the verify that just refused them" 0 "$rc"
 if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/recheck.log"; then
