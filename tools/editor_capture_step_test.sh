@@ -21,6 +21,20 @@
 # named when the build did not leave them, the green path must print the session
 # facts first, and the step must stay in the `editor` job, where a red packaging
 # run cannot skip it.
+#
+# The last five hold the answer to a quieter failure: an Audio Unit is chosen by
+# description, so another registered copy can be the file that opens, and a
+# comparison made on it is about a build this run never made while every other
+# check — the installed copy's diff, auval — still passes. The tool refuses that
+# load (exit 6) and prints the binary dyld mapped, and cases 9 to 11 hold the step
+# to both: the refusal has its own sentence, a load line naming another copy fails,
+# and a run that prints no load line fails rather than passing on the tool's word.
+#
+# `uname` decides which shot the window is held to — the root render on x86_64, the
+# `editor-arm64/` one on arm64 — so it is stubbed like the session questions, and
+# cases 12 and 13 hold the choice: the arm64 run is held to that folder's picture,
+# and an arm64 machine with no set of its own fails by name instead of comparing
+# against the x86_64 pixels.
 set -u
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -126,13 +140,14 @@ has "the capture loads the installed copy" \
 expect "the install step runs before the capture" "before" "$(cat "$work/order.txt")"
 expect "and it is unconditional too" "always()" "$(cat "$work/install-if.txt")"
 
-# The step names the tool and the AU by the paths the editor job builds them at;
-# the copy here rewrites those two paths to the stubs and leaves every other line
-# exactly as it runs.
+# The step names the tool by the path the editor job builds it at; the copy here
+# rewrites that path to the stub and leaves every other line exactly as it runs.
+# The checked-in shot is named relative to the checkout, which is the working
+# directory the runner gives a step, so the step runs in this folder and the two
+# shots — the root's and the arm64 set's — are the empty files below.
 installed="$work/home/Library/Audio/Plug-Ins/Components/VoxAtl.component"
-mkdir -p "$work/bin-dir" "$work/path" "$installed"
+mkdir -p "$work/bin-dir" "$work/path" "$installed" "$work/editor-arm64"
 sed -e "s#^bin=native/build/.*#bin=$work/bin-dir/plugin_editor_capture#" \
-    -e "s#editor-band1\\.png#$work/editor-band1.png#g" \
     "$work/body.sh" > "$work/step.sh"
 if grep -q 'native/build/' "$work/step.sh"; then
     fail "the step still names native/build/ after the rewrite, so the stubs are not what it runs"
@@ -140,6 +155,7 @@ else
     ok "the step runs the stub tool and the stub AU"
 fi
 : > "$work/editor-band1.png"
+: > "$work/editor-arm64/editor-band1.png"
 
 # launchctl, pgrep and stat: the three questions the step asks about its session.
 cat > "$work/path/launchctl" <<'STUB'
@@ -156,11 +172,34 @@ cat > "$work/path/stat" <<'STUB'
 [ "${OWNER:-runner}" = missing ] && exit 1
 printf '%s\n' "${OWNER:-runner}"
 STUB
-printf '#!/bin/sh\nexit "${TOOL_EXIT:-0}"\n' > "$work/bin-dir/plugin_editor_capture"
-chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/bin-dir/plugin_editor_capture"
+# The fourth question, and the one that picks the picture: which architecture's
+# renders this machine's window is held to.
+cat > "$work/path/uname" <<'STUB'
+#!/bin/sh
+printf '%s\n' "${ARCH:-x86_64}"
+STUB
+# The one line the step reads out of a pass: the image this load mapped. A stub
+# cannot map a bundle, so it prints the path it was handed — which is what a real
+# load of the named bundle prints — unless a case asks for another copy's line or
+# for none at all.
+cat > "$work/bin-dir/plugin_editor_capture" <<'STUB'
+#!/bin/sh
+if [ -n "${TOOL_SAY:-}" ]; then
+    printf '%s\n' "$TOOL_SAY"
+elif [ "${TOOL_QUIET:-0}" != 1 ]; then
+    printf 'loaded %s/Contents/MacOS/VoxAtl, the bundle named\n' "$1"
+fi
+exit "${TOOL_EXIT:-0}"
+STUB
+chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/path/uname" \
+    "$work/bin-dir/plugin_editor_capture"
 
 run_step() { # run_step <owner> <server> <tool exit> -> step_rc and step_out
-    step_out="$(PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" TOOL_EXIT="$3" \
+    # In $work, as a runner runs a step in the checkout: the shot is named relative
+    # to it, and the two empty files above are the root's and the arm64 set's.
+    step_out="$(cd "$work" && PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" \
+        TOOL_EXIT="$3" ARCH="${ARCH:-x86_64}" \
+        TOOL_SAY="${TOOL_SAY:-}" TOOL_QUIET="${TOOL_QUIET:-0}" \
         HOME="$work/home" RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
     step_rc=$?
 }
@@ -173,6 +212,10 @@ expect "a session with a window server passes when the tool agrees" 0 "$step_rc"
 has "and the session is printed before anything else" \
     "session Aqua, /dev/console owned by runner, WindowServer running: yes" "$step_out"
 hasnt "and a green run carries no error line" "::error::" "$step_out"
+has "and the run says which binary the comparison is about" \
+    "the capture opened the binary inside $installed" "$step_out"
+has "and an x86_64 machine is held to the render at the root" \
+    "holding the live capture to editor-band1.png (x86_64)" "$step_out"
 
 # 2. No WindowServer: the runner cannot open a window at all, and the step says
 #    what is missing rather than going green with the comparison untaken.
@@ -215,7 +258,7 @@ has "and it says the editor is not what failed" "not the editor" "$step_out"
 run_step runner yes 3
 expect "a mismatch fails the step" 1 "$step_rc"
 has "and names the editor and the status" \
-    "the shipped AU's editor is not the editor $work/editor-band1.png shows (exit 3)" "$step_out"
+    "the shipped AU's editor is not the editor editor-band1.png shows (exit 3)" "$step_out"
 
 # 8. Any other failure of the tool is the same sentence, with its own status, so a
 #    new exit code cannot be read as a pass.
@@ -223,14 +266,66 @@ run_step runner yes 1
 expect "the tool's capture failure fails the step" 1 "$step_rc"
 has "and carries the tool's status" "(exit 1)" "$step_out"
 
-# 9. No AU where the install step leaves it: the step says nothing was installed,
+# 9. The tool's exit 6: the description resolved to another registered copy, so
+#    the editor was never looked at and the step says that, not that it differs.
+run_step runner yes 6
+expect "a load that opened another copy fails the step" 1 "$step_rc"
+has "and names the copy the registrar answered with" \
+    "::error::the registrar opened another copy of VoxAtl, not $installed" "$step_out"
+hasnt "and does not accuse the editor of drawing something else" "is not the editor" "$step_out"
+
+# 10. A pass whose load line names a binary outside the installed bundle: the tool
+#     said what it opened, and it is not this run's file. A system-wide copy with
+#     the same description is exactly this case.
+TOOL_SAY="loaded /Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl, the bundle named"
+run_step runner yes 0
+expect "a load line naming another copy fails the step" 1 "$step_rc"
+has "and says nothing proves the picture is this run's AU" \
+    "::error::the capture did not name a binary inside $installed as the one it opened" "$step_out"
+TOOL_SAY=""
+
+# 11. No load line at all: the tool's status is the only word there is, and a
+#     comparison nobody can tie to a file is not a pass.
+TOOL_QUIET=1
+run_step runner yes 0
+expect "a pass with no load line fails the step" 1 "$step_rc"
+has "and asks for the line it reads" \
+    "the lines above are what it did print" "$step_out"
+TOOL_QUIET=0
+
+# 12. arm64: the live window is held to that architecture's own render, the one the
+#     runner's own `--refresh` recorded, so the glyph rounding is the same on both
+#     sides of the comparison instead of spending the cell allowance.
+ARCH=arm64
+run_step runner yes 0
+expect "an arm64 machine passes against its own set" 0 "$step_rc"
+has "and is held to editor-arm64/ rather than the x86_64 picture" \
+    "holding the live capture to editor-arm64/editor-band1.png (arm64)" "$step_out"
+hasnt "and the root render is not what it was compared with" \
+    "holding the live capture to editor-band1.png " "$step_out"
+ARCH=x86_64
+
+# 13. arm64 with no set of its own: the step fails by name, before the window is
+#     opened, rather than comparing against the x86_64 renders it is not.
+mv "$work/editor-arm64" "$work/editor-arm64-moved"
+ARCH=arm64
+run_step runner yes 0
+expect "an arm64 machine with no set of its own fails" 1 "$step_rc"
+has "and names the file it needed" \
+    "::error::no editor-arm64/editor-band1.png for this arm64 machine" "$step_out"
+has "and says what writes it" "editor_snapshot --refresh writes the running architecture's set" "$step_out"
+hasnt "and the tool is not run on a comparison it cannot make" "loaded " "$step_out"
+ARCH=x86_64
+mv "$work/editor-arm64-moved" "$work/editor-arm64"
+
+# 14. No AU where the install step leaves it: the step says nothing was installed,
 #    rather than blaming the display.
 rmdir "$installed"
 run_step runner yes 0
 expect "a missing AU fails the step" 1 "$step_rc"
 has "and says the AU was not installed" "::error::the run did not install the AU at $installed" "$step_out"
 
-# 10. No tool at the path: the step names the target that was not built.
+# 15. No tool at the path: the step names the target that was not built.
 mv "$work/bin-dir/plugin_editor_capture" "$work/bin-dir/gone"
 run_step runner yes 0
 expect "a missing capture tool fails the step" 1 "$step_rc"

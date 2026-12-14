@@ -649,9 +649,16 @@ int main(int argc, char** argv) {
     // it was asking about would answer with an empty one.
     juce::File outDir = (verify || refresh) ? shotSet : shotDir;
     if (verify) {
-        outDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                     .getChildFile("voxatl-editor-shots-"
-                                   + juce::String(juce::Random::getSystemRandom().nextInt()));
+        // VOXATL_SHOT_FRESH names that folder instead of a random one. A runner
+        // ends with the machine, so a red CI run that printed a pixel count and
+        // left the render in /tmp would have nothing for anyone to look at; the
+        // editor job points this at a path its failure step uploads.
+        const auto named = juce::SystemStats::getEnvironmentVariable("VOXATL_SHOT_FRESH", {});
+        outDir = named.isNotEmpty()
+                     ? juce::File(named)
+                     : juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getChildFile("voxatl-editor-shots-"
+                                         + juce::String(juce::Random::getSystemRandom().nextInt()));
     }
     outDir.createDirectory();
 
@@ -2009,6 +2016,11 @@ int main(int argc, char** argv) {
     scratchSettings.deleteFile();
     scratchDir.deleteRecursively();
 
+    // Counted apart from `problems`: a disagreement between the two sets is not a
+    // layout fault, and the count this run prints over the sixteen shots has to
+    // stay about the sixteen shots.
+    int setProblems = 0;
+
     // ---- the checked-in screenshots, against what this run drew. These are
     // images a reviewer looks at; an editor change that moves a knob makes them a
     // picture of an editor nobody has, and nothing about a layout audit notices,
@@ -2065,9 +2077,89 @@ int main(int argc, char** argv) {
             if (!drawn)
                 report(name.toStdString() + " is a checked-in editor screenshot no render writes, so nothing keeps it honest");
         }
+
+        // ---- the two sets are two pictures of one editor: the same sixteen names,
+        // each at the same size. A refresh records only the architecture it runs on,
+        // so a reviewed change refreshed on one machine leaves the other set as the
+        // old picture, and the machine that reads that set reports sixteen problems
+        // with nothing saying they are one change missing on the other side. The
+        // names and the sizes are what one set can be held to without the other
+        // machine's rasteriser, and a changed window size is what moves them.
+        // editor-audio.png is the one shot whose size is the screen's — it is the
+        // whole rack at the size the window fits to — so a difference there is
+        // reported, not counted: a machine's screen decides it, and a layout change
+        // moves both sides.
+        const juce::String otherArch = shotArch == "x86_64" ? juce::String("arm64")
+                                                            : juce::String("x86_64");
+        const juce::File otherSet = otherArch == "x86_64"
+                                        ? shotDir
+                                        : shotDir.getChildFile("editor-" + otherArch);
+        auto setLabel = [&shotDir](const juce::File& set) {
+            return set == shotDir ? juce::String("the root's set") : set.getFileName() + "/";
+        };
+        if (!shotSet.isDirectory()) {
+            // The running machine's own set is missing, and the one failure above
+            // already says which folder to record.
+        } else if (!otherSet.isDirectory()) {
+            std::printf("sets: %s is not in the tree, so its names and sizes cannot be compared"
+                        " with %s\n",
+                        setLabel(otherSet).toRawUTF8(), setLabel(shotSet).toRawUTF8());
+        } else {
+            juce::StringArray names;
+            for (const auto& file : shotSet.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
+                names.addIfNotAlreadyThere(file.getFileName());
+            for (const auto& file : otherSet.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
+                names.addIfNotAlreadyThere(file.getFileName());
+            names.sort(true);
+            for (const auto& name : names) {
+                const auto mine = shotSet.getChildFile(name);
+                const auto theirs = otherSet.getChildFile(name);
+                if (!mine.existsAsFile() || !theirs.existsAsFile()) {
+                    std::printf("  PROBLEM  %s is in %s and not in %s, so the two sets are not"
+                                " the same pictures; record the missing one on a machine of"
+                                " that architecture with `editor_snapshot --refresh`\n",
+                                name.toRawUTF8(),
+                                (mine.existsAsFile() ? setLabel(shotSet) : setLabel(otherSet)).toRawUTF8(),
+                                (mine.existsAsFile() ? setLabel(otherSet) : setLabel(shotSet)).toRawUTF8());
+                    ++setProblems;
+                    continue;
+                }
+                const auto here = juce::ImageFileFormat::loadFrom(mine);
+                const auto there = juce::ImageFileFormat::loadFrom(theirs);
+                if (here.isNull() || there.isNull()) {
+                    std::printf("  PROBLEM  %s will not decode as a PNG in %s\n",
+                                name.toRawUTF8(),
+                                (here.isNull() ? setLabel(shotSet) : setLabel(otherSet)).toRawUTF8());
+                    ++setProblems;
+                    continue;
+                }
+                if (here.getWidth() == there.getWidth() && here.getHeight() == there.getHeight())
+                    continue;
+                if (name == "editor-audio.png") {
+                    std::printf("sets: %s is %dx%d in %s and %dx%d in %s; it is the rack at the"
+                                " size the window fits to, so a screen decides that, and a"
+                                " layout change moves both\n",
+                                name.toRawUTF8(), here.getWidth(), here.getHeight(),
+                                setLabel(shotSet).toRawUTF8(), there.getWidth(),
+                                there.getHeight(), setLabel(otherSet).toRawUTF8());
+                    continue;
+                }
+                std::printf("  PROBLEM  %s is %dx%d in %s and %dx%d in %s, so the two sets are"
+                            " pictures of different windows; a refresh records one"
+                            " architecture's set, so record the other on that machine\n",
+                            name.toRawUTF8(), here.getWidth(), here.getHeight(),
+                            setLabel(shotSet).toRawUTF8(), there.getWidth(),
+                            there.getHeight(), setLabel(otherSet).toRawUTF8());
+                ++setProblems;
+            }
+            std::printf("sets: %d name(s) in %s and %s, %d problem(s) between them\n",
+                        names.size(), setLabel(shotSet).toRawUTF8(),
+                        setLabel(otherSet).toRawUTF8(), setProblems);
+        }
+
         std::printf("shots: %d of %d checked-in image(s) match the editor\n",
                     matched, int(writtenShots.size()));
-        if (problems == 0) {
+        if (problems == 0 && setProblems == 0) {
             outDir.deleteRecursively();
         } else {
             std::printf("the fresh render is in %s\n", outDir.getFullPathName().toRawUTF8());
@@ -2081,5 +2173,7 @@ int main(int argc, char** argv) {
     }
 
     std::printf("\n%d layout problem(s)\n", problems);
-    return problems == 0 ? 0 : 1;
+    if (setProblems > 0)
+        std::printf("%d problem(s) between the two sets' names and sizes\n", setProblems);
+    return problems == 0 && setProblems == 0 ? 0 : 1;
 }

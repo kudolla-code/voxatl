@@ -17,6 +17,12 @@
 # missing one says how to write it, a refresh makes the folder the verify just
 # refused pass, and a verify never writes into the folder it is asking about.
 #
+# The two sets are held together too: a refresh writes one architecture's folder,
+# so a reviewed change refreshed on one machine leaves the other set as the old
+# picture, and that machine then reports sixteen problems with no hint. A copied
+# pair with a missing name, a resized shot and the screen-sized audio shot at the
+# other machine's size drives what that check says.
+#
 # It needs a built `editor_snapshot`: the packaging run builds one, and a tree
 # with native/build configured gets one made here. A bare checkout has neither,
 # and the failure says which command to run rather than pretending to have
@@ -101,8 +107,13 @@ if command -v sips >/dev/null 2>&1; then
     sips -r 180 "$kept_set/editor-eq.png" --out "$work/turned.png" >/dev/null 2>&1 \
         && mv "$work/turned.png" "$kept_set/editor-eq.png"
 fi
+# The renders a failing verify drew are what a CI run uploads, since a runner
+# ends with the machine and the pixel counts are not a picture. Here the folder is
+# named for it the way the editor job names it, so the hook is what is checked:
+# the run has to draw there and say so, not into a random /tmp folder.
+fresh_named="$work/fresh-named"
 rm -f "$kept_set/editor-roll.png"
-"$bin" --verify "$work/kept" > "$work/stale.log" 2>&1
+VOXATL_SHOT_FRESH="$fresh_named" "$bin" --verify "$work/kept" > "$work/stale.log" 2>&1
 rc=$?
 expect "a stale copy and a missing one fail the verify" 1 "$rc"
 if grep -Eq 'PROBLEM  editor-eq\.png [0-9]+ of [0-9]+ px differ' "$work/stale.log"; then
@@ -128,10 +139,22 @@ fi
 fresh="$(sed -n 's/^the fresh render is in //p' "$work/stale.log")"
 if [ -n "$fresh" ] && [ -d "$fresh" ]; then
     ok "the failed run leaves its fresh render behind, at the path it names"
-    rm -rf "$fresh"
 else
     fail "a failed verify does not name a fresh render to look at"
 fi
+# TMPDIR ends in a slash here, so the name this suite builds has `//` in it and
+# the tool prints the path without the extra slash: the two are the same folder.
+if [ "$fresh" = "$(printf '%s' "$fresh_named" | tr -s '/')" ]; then
+    ok "and the folder it drew into is the one it was told"
+else
+    fail "the fresh renders did not go to the named folder (printed '$fresh')"
+fi
+if [ "$(ls "$fresh_named"/editor-*.png 2>/dev/null | wc -l | tr -d ' ')" = 16 ]; then
+    ok "and all sixteen renders of what it drew are there to upload"
+else
+    fail "the named folder holds $(ls "$fresh_named"/editor-*.png 2>/dev/null | wc -l | tr -d ' ') renders, not 16"
+fi
+rm -rf "$fresh_named"
 
 # 3. The refresh is the escape hatch, and it has to be able to work: the folder
 #    the verify just refused passes once the shot has been rewritten from this
@@ -200,7 +223,53 @@ else
     fail "the recorded set does not count 16 of 16: $(grep 'shots:' "$work/arm-recheck.log" | tail -1)"
 fi
 
-# 5. A flag it does not know is an error rather than a folder, so a typo cannot
+# 5. The two sets have to be two pictures of one editor: the same sixteen names,
+#    each at the same size. A refresh records only the architecture it runs on, so
+#    a reviewed change refreshed on one machine leaves the other set as the old
+#    picture — and the machine that reads that set reports sixteen problems with
+#    nothing saying they are one change missing on the other side. The audio shot
+#    is the exception: it is the rack at the size the window fits to, so a screen
+#    decides its size, and that difference is reported rather than counted.
+if command -v sips >/dev/null 2>&1; then
+    pair="$work/pair"
+    mkdir -p "$pair"
+    cp "$root"/editor-*.png "$pair/"
+    cp -R "$root/editor-arm64" "$pair/editor-arm64"
+    # a name one set has and the other does not
+    rm -f "$pair/editor-arm64/editor-mark.png"
+    # a picture at another size, which is what a changed window size does
+    sips --resampleHeightWidth 96 96 "$pair/editor-arm64/editor-eq.png" >/dev/null 2>&1
+    # the screen-sized shot, at the other machine's opening size
+    sips --resampleHeightWidth 700 1000 "$pair/editor-arm64/editor-audio.png" >/dev/null 2>&1
+    "$bin" --verify "$pair" > "$work/pair.log" 2>&1
+    rc=$?
+    expect "a set that disagrees with the other's names and sizes fails the verify" 1 "$rc"
+    expect "and it is one problem per disagreement, not sixteen" 2 \
+        "$(grep -c '^  PROBLEM' "$work/pair.log" || true)"
+    if grep -Fq "PROBLEM  editor-mark.png is in the root's set and not in editor-arm64/" "$work/pair.log"; then
+        ok "a name only one set has is named, with the side it is missing from"
+    else
+        fail "a name missing from one set is not named by both sides: $(grep 'PROBLEM' "$work/pair.log" | head -2 | tr '\n' '|')"
+    fi
+    if grep -Fq "PROBLEM  editor-eq.png is 2424x504 in the root's set and 96x96 in editor-arm64/" "$work/pair.log"; then
+        ok "a size that moved names both sizes, so the copy that is out of date is clear"
+    else
+        fail "a size that moved does not name both sizes: $(grep 'PROBLEM  editor-eq' "$work/pair.log" | tr '\n' '|')"
+    fi
+    if grep -Fq "sets: editor-audio.png is 1226x822 in the root's set and 1000x700 in editor-arm64/" "$work/pair.log"; then
+        ok "the screen-sized shot's difference is reported, not counted as a problem"
+    else
+        fail "the audio shot's size difference is not reported: $(grep 'editor-audio' "$work/pair.log" | tr '\n' '|')"
+    fi
+    if grep -Fq "sets: 16 name(s) in the root's set and editor-arm64/, 2 problem(s) between them" "$work/pair.log"; then
+        ok "and the count says what the two sets hold and what is wrong between them"
+    else
+        fail "the set summary is not 16 names and 2 problems: $(grep '^sets:' "$work/pair.log" | tr '\n' '|')"
+    fi
+    rm -rf "$pair" "$(sed -n 's/^the fresh render is in //p' "$work/pair.log")"
+fi
+
+# 6. A flag it does not know is an error rather than a folder, so a typo cannot
 #    quietly render into a directory named after it; and the three ways in are
 #    the only ones, so two modes at once cannot pick the writer for a reader and
 #    a second folder cannot be dropped without a word.

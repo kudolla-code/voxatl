@@ -25,14 +25,29 @@
    edge, so the rule is on a grid of cell means rather than on the offscreen
    comparison's two steps per channel; `kCellVisible` is that number.
 
+   The bundle is only a name for what to open. macOS reaches an Audio Unit by
+   description, not by path, so the registrar answers with whichever installed
+   copy declares that id: a system-wide copy, or one an earlier install left, is
+   what loads. This process can see what it really opened, because dyld names the
+   image it mapped, and a picture of some other build proves nothing. So the
+   image this instantiation added has to be the named bundle's own binary, and a
+   load that resolved elsewhere is refused — the same rule `host_test` makes on
+   the code it measures.
+
    Exit: 0 matched, 1 could not capture, 2 usage, 3 did not match, 4 no display,
-   5 the checked-in shot cannot be read. A missing or unreadable shot is its own
-   status: it means nothing was compared, so the step can blame the file rather
-   than the editor. */
+   5 the checked-in shot cannot be read, 6 the description resolved to another
+   copy. A missing or unreadable shot is its own status: it means nothing was
+   compared, so the step can blame the file rather than the editor. Exit 6 is the
+   same kind of refusal: the editor was not looked at, because the file that drew
+   it is not the one named. */
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #import <AppKit/AppKit.h>
+
+#include <mach-o/dyld.h>
+
+#include <vector>
 
 namespace {
 
@@ -71,6 +86,80 @@ bool captureWithAppKit(juce::Component& component, const juce::File& out, juce::
     how = "cacheDisplay " + juce::String((int) [rep pixelsWide]) + "x"
           + juce::String((int) [rep pixelsHigh]);
     return true;
+}
+
+/* The files a bundle keeps its code in, in the same order the tooling looks:
+   Contents/MacOS when it holds anything, then Contents, then the bundle itself.
+   Kept in step with Tools/editor_stamp.py's `binaries` and host_test's copy,
+   because all three answer the same question about the same bundle. */
+std::vector<juce::File> bundleBinaries(const juce::File& bundle) {
+    std::vector<juce::File> found;
+    for (const char* inner : { "Contents/MacOS", "Contents" }) {
+        const auto dir = bundle.getChildFile(inner);
+        if (! dir.isDirectory()) continue;
+        for (const auto& entry : juce::RangedDirectoryIterator(dir, false, "*",
+                                                              juce::File::findFiles))
+            found.push_back(entry.getFile());
+        if (! found.empty()) return found;
+    }
+    return found;
+}
+
+/* Every image of this bundle's name dyld has mapped, in load order. Snapshot it
+   around createPluginInstance: the difference is the image this instantiation
+   opened, so a copy that was already mapped cannot answer for it. */
+juce::StringArray imagesNamed(const juce::String& bundleName) {
+    juce::StringArray out;
+    const uint32_t images = _dyld_image_count();
+    for (uint32_t i = 0; i < images; ++i) {
+        const char* const name = _dyld_get_image_name(i);
+        if (name == nullptr) continue;
+        const auto path = juce::File(name).getFullPathName();
+        if (path.contains("/" + bundleName + "/")) out.add(path);
+    }
+    return out;
+}
+
+/* The code that was opened instead of the bundle named, or empty when the bundle
+   is what loaded. With nothing new mapped the instance reused code that was
+   already there, and the only proof left is that the named bundle's own binary is
+   among the images — a twin elsewhere is a different path and does not answer. */
+juce::String whatWasLoadedInsteadOf(const juce::File& bundle, const juce::StringArray& before,
+                                    const juce::StringArray& after) {
+    const auto binaries = bundleBinaries(bundle);
+    auto belongsToBundle = [&binaries](const juce::String& path) {
+        const juce::File image(path);
+        for (const auto& binary : binaries)
+            if (image == binary) return true;
+        return false;
+    };
+
+    juce::StringArray added;
+    for (const auto& path : after)
+        if (! before.contains(path)) added.add(path);
+
+    if (! added.isEmpty()) {
+        juce::StringArray foreign;
+        for (const auto& path : added)
+            if (! belongsToBundle(path)) foreign.add(path);
+        if (foreign.isEmpty()) return {};
+        return foreign.joinIntoString(", ");
+    }
+
+    if (after.isEmpty()) return "no VoxAtl code is loaded in this process";
+    for (const auto& path : after)
+        if (belongsToBundle(path)) return {};
+    return after.joinIntoString(", ");
+}
+
+/* The binary this load mapped, for the line the step reads: a pass has to name
+   the file that drew the picture, not just the path it was asked for. */
+juce::String loadedBinaryOf(const juce::File& bundle) {
+    const auto binaries = bundleBinaries(bundle);
+    for (const auto& path : imagesNamed(bundle.getFileName()))
+        for (const auto& binary : binaries)
+            if (juce::File(path) == binary) return path;
+    return {};
 }
 
 /* The step a reader can see, and the number of cells allowed past it. A cell of
@@ -227,13 +316,30 @@ public:
             juce::OwnedArray<juce::PluginDescription> types;
             format->findAllTypesForFile(types, bundle.getFullPathName());
             if (types.isEmpty()) continue;
+            const auto imagesBefore = imagesNamed(bundle.getFileName());
             instance = formats.createPluginInstance(*types[0], 48000.0, 512, error);
+            const auto imagesAfter = imagesNamed(bundle.getFileName());
             if (instance == nullptr) {
                 std::fprintf(stderr, "%s: instantiate failed: %s\n", format->getName().toRawUTF8(),
                              error.toRawUTF8());
                 finish(1);
                 return;
             }
+            // The description resolved to some file, and the picture below is of
+            // that editor: another registered copy answers for the same id, so the
+            // load is checked before anything is drawn rather than after a
+            // comparison that would be about another build.
+            if (const auto instead = whatWasLoadedInsteadOf(bundle, imagesBefore, imagesAfter);
+                instead.isNotEmpty()) {
+                std::fprintf(stderr,
+                             "%s: the registrar opened %s instead, so nothing here is a "
+                             "picture of this bundle; macOS picks an Audio Unit by "
+                             "description, and that file is the copy it knows\n",
+                             bundle.getFullPathName().toRawUTF8(), instead.toRawUTF8());
+                finish(6);
+                return;
+            }
+            loaded = loadedBinaryOf(bundle);
             formatName = format->getName();
             break;
         }
@@ -261,6 +367,8 @@ public:
         window->setVisible(true);
         window->toFront(true);
 
+        std::printf("loaded %s, the bundle named\n",
+                    (loaded.isNotEmpty() ? loaded : bundle.getFullPathName()).toRawUTF8());
         std::printf("%s: editor %dx%d, %d child components\n", formatName.toRawUTF8(),
                     editor->getWidth(), editor->getHeight(),
                     (int) editor->getNumChildComponents());
@@ -328,6 +436,7 @@ private:
     juce::File held;
     juce::Image shot;
     juce::String formatName;
+    juce::String loaded;
 };
 
 } // namespace

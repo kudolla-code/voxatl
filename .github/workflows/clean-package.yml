@@ -413,9 +413,16 @@ jobs:
       - if: always()
         name: the checked-in editor screenshots still match the editor
         run: |
+          set -euo pipefail
           # editor_snapshot --verify compares all sixteen shots — editor-band1.png
           # is the whole rack — with what the editor this run built draws, so it is
           # also a file this job reads.
+          # A mismatch is a picture, and a runner ends with the machine: the verify
+          # is told where to draw so the job can upload what it drew instead of a
+          # pixel count alone. A failed step keeps the folder; a green one uploads
+          # nothing.
+          export VOXATL_SHOT_FRESH="$RUNNER_TEMP/editor-fresh"
+          rm -rf "$VOXATL_SHOT_FRESH"
           bash tools/editor_shots_test.sh
 
       # The rule the capture below is held to, on pictures this step draws: three
@@ -476,10 +483,10 @@ jobs:
 
       # The shipped editor, against the picture the docs show. The step above
       # renders the sources offscreen; this opens the AU the run just built in a
-      # real window and holds it to editor-band1.png, so a bundle that draws
-      # through its host view differently from that render is caught — the one
-      # comparison in the tree between the documented picture and the file users
-      # open.
+      # real window and holds it to the checked-in render for this machine's
+      # architecture, so a bundle that draws through its host view differently
+      # from that render is caught — the one comparison in the tree between the
+      # documented picture and the file users open.
       #
       # It fails, it does not skip. A hosted macos-15 runner auto-logs `runner` in
       # at the console, keeps a WindowServer and runs steps in the gui/<uid>
@@ -502,31 +509,81 @@ jobs:
           pgrep -x WindowServer >/dev/null 2>&1 && server=yes
           echo "session $session, /dev/console owned by $owner, WindowServer running: $server"
           if [ "$server" = no ]; then
-            echo "::error::this runner has no WindowServer, so the shipped AU's editor cannot be opened and nothing compared it with editor-band1.png; the step needs a logged-in GUI session (a hosted macOS runner has one, a self-hosted one needs auto-login)"
+            echo "::error::this runner has no WindowServer, so the shipped AU's editor cannot be opened and nothing compared it with the checked-in shot; the step needs a logged-in GUI session (a hosted macOS runner has one, a self-hosted one needs auto-login)"
             exit 1
           fi
           case "$owner" in
             root|loginwindow|unknown)
-              echo "::error::/dev/console belongs to '$owner', so this runner has no login at the console and cannot open a window; the shipped editor was not compared with editor-band1.png. A hosted macOS runner auto-logs its user in; a self-hosted one needs a user logged in at the console."
+              echo "::error::/dev/console belongs to '$owner', so this runner has no login at the console and cannot open a window; the shipped editor was not compared with the checked-in shot. A hosted macOS runner auto-logs its user in; a self-hosted one needs a user logged in at the console."
               exit 1
               ;;
           esac
-          status=0
           # The installed copy, not the build folder: the registrar answers with
           # the installed bundle, and the step above installed exactly this run's
           # bytes and made auval load them.
           au="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
           [ -d "$au" ] || { echo "::error::the run did not install the AU at $au, so there is nothing for the capture to load"; exit 1; }
-          "$bin" "$au" "$RUNNER_TEMP/au-editor-live.png" editor-band1.png \
+          # The picture the live window is held to is the one this machine's own
+          # renderer made: AppKit rounds glyph edges differently on arm64, so the
+          # x86_64 render at the root differs from what an arm64 Mac paints before
+          # the editor is considered at all, and that difference was spending the
+          # two cells the rule leaves for a real change. The sixteen renders are a
+          # set per architecture already, so the arm64 runner is held to
+          # editor-arm64/, and a machine with no set of its own fails here by name
+          # rather than comparing against the other one's pixels.
+          arch="$(uname -m)"
+          shot="editor-band1.png"
+          [ "$arch" = "x86_64" ] || shot="editor-$arch/$shot"
+          [ -f "$shot" ] || { echo "::error::no $shot for this $arch machine: the live capture is held to the picture that machine's own renderer made, so nothing was compared with the AU this run built (editor_snapshot --refresh writes the running architecture's set)"; exit 1; }
+          echo "holding the live capture to $shot ($arch)"
+          # The step above compares the installed copy with the build and has
+          # auval load it, and neither says which file answered when the description
+          # was opened: an Audio Unit is chosen by description, so a system-wide
+          # copy or one an earlier install left can be what loads, and the picture
+          # would then be held to this shot on code this run never made. The tool
+          # snapshots the images dyld has mapped and prints the one this load added;
+          # exit 6 is that load resolving elsewhere, and the line it prints below is
+          # the file the comparison is really about.
+          log="$RUNNER_TEMP/au-editor-capture.log"
+          status=0
+          "$bin" "$au" "$RUNNER_TEMP/au-editor-live.png" "$shot" > "$log" 2>&1 \
             || status=$?
+          cat "$log"
+          if [ "$status" -eq 6 ]; then
+            echo "::error::the registrar opened another copy of VoxAtl, not $au, so the picture is of a bundle this run did not build; macOS picks an Audio Unit by description, and the copy it knows is named above. Remove the other install or make this run's copy the one it lists."
+            exit 1
+          fi
           if [ "$status" -eq 4 ]; then
-            echo "::error::no display for this process: the shipped AU's editor cannot be opened, so nothing compared it with editor-band1.png (the session above is not one a window can join)"
+            echo "::error::no display for this process: the shipped AU's editor cannot be opened, so nothing compared it with $shot (the session above is not one a window can join)"
             exit 1
           fi
           # An unreadable shot is not a mismatch: nothing was compared, so the file
           # is what failed and the editor is not accused of drawing something else.
           if [ "$status" -eq 5 ]; then
-            echo "::error::editor-band1.png cannot be read as a picture, so nothing compared the AU this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
+            echo "::error::$shot cannot be read as a picture, so nothing compared the AU this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
             exit 1
           fi
-          [ "$status" -eq 0 ] || { echo "::error::the shipped AU's editor is not the editor editor-band1.png shows (exit $status)"; exit 1; }
+          [ "$status" -eq 0 ] || { echo "::error::the shipped AU's editor is not the editor $shot shows (exit $status)"; exit 1; }
+          # A pass no longer rests on the tool's own word alone: the line has to name
+          # a binary inside the bundle this run installed, so a tool that stopped
+          # printing it, or printed another copy's, fails here instead of leaving a
+          # green run whose picture came from somewhere else.
+          grep -qF "loaded $au/Contents/MacOS/" "$log" \
+            || { echo "::error::the capture did not name a binary inside $au as the one it opened, so nothing proves the picture is of this run's AU: the lines above are what it did print"; exit 1; }
+          echo "the capture opened the binary inside $au, so the comparison is about this run's AU"
+
+      # What the checks above drew, when one of them failed: a red run otherwise
+      # reports a cell count and a pixel count, and the picture that moved is what
+      # someone has to look at. The live window is one file; the renders the verify
+      # drew are the folder it was told to draw into. `ignore` rather than `warn`,
+      # because a run that failed before either drew has nothing to upload and the
+      # failed step already says why.
+      - if: failure() || cancelled()
+        name: the pictures the editor checks drew, when they failed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: editor-pictures
+          path: |
+            ${{ runner.temp }}/au-editor-live.png
+            ${{ runner.temp }}/editor-fresh
+          if-no-files-found: ignore

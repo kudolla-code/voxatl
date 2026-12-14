@@ -642,6 +642,23 @@ exact fingerprint per architecture; a machine with no folder of its own fails
 once, naming the folder and the command, and `--refresh` writes only the running
 architecture's set. `VOXATL_SHOT_ARCH` asks the binary about another
 architecture's folder, which is how both branches are checked on one machine.
+`VOXATL_SHOT_FRESH` names the folder a verify draws into instead of a random
+one under `/tmp`: a runner ends with the machine, so a failed CI comparison that
+printed a pixel count would leave nothing to look at, and the editor job points
+this at a folder its failure step uploads.
+
+A verify also holds the two sets together: the root's `editor-*.png` and
+`editor-arm64/` have to hold the same sixteen names, each at the same size. A
+refresh writes one architecture's folder, so a reviewed change refreshed on one
+machine leaves the other set as the old picture, and the machine that reads it
+reports sixteen problems with nothing saying they are one change missing on the
+other side. The names and the sizes are what one set can be held to without the
+other machine's rasteriser, and a changed opening size is what moves them. The
+audio shot is the one exception: it is the whole rack at the size the window fits
+to, so a screen decides that size — 1226x822 at the root and 954x639 in
+`editor-arm64/` here — and that difference is reported, not counted. A tree that
+carries one set prints a line saying there is no second set to compare with; the
+machine that needs the other one still fails, naming the folder.
 The analyser shot gets no allowance either: its trace is eased per timer
 turn, so the tool runs the timer's body a fixed four times rather than however
 many turns the thread had delivered by then, which used to draw a slightly
@@ -670,8 +687,14 @@ compared there, cell by cell on a sixteenth-of-a-sixteenth grid of means. At mos
 two cells may differ by a visible step: on this tree's bundle the right shot leaves
 none past it (worst 6 of 255), a different window state at the same size puts 14
 there and a picture of something else hundreds, which is a rule antialiasing does not move and a moved panel does. The packaging job runs it against
-`editor-band1.png` on the AU the run just built, which is the only comparison
-between the picture the docs show and the file users open.
+the checked-in render the running machine's own rasteriser made — `editor-band1.png`
+at the root on x86_64, `editor-arm64/editor-band1.png` on arm64 — on the AU the run
+just built, which is the only comparison between the picture the docs show and the
+file users open. The architecture matters here for the same reason it does in
+`--verify`: AppKit rounds glyph edges differently on arm64, so holding an arm64
+window to the x86_64 picture spends the two-cell allowance on that rounding before
+the editor is considered at all. A machine with no set of its own fails by name,
+and the arm64 runner is the machine that records one.
 
 That bundle has to be installed before it can be opened. macOS reaches an Audio
 Unit through `AudioComponentRegistrar`, and the registrar answers with the copy in
@@ -682,6 +705,26 @@ signed. So the editor job installs what it built with the image's own installer
 load it, then hands the capture the installed path. Without that step the capture
 fails with `no host format claimed VoxAtl.component` — the message a run gets when
 the registrar knows nothing by that description.
+
+Naming that path is not proof that it is the file that opens. An Audio Unit is
+chosen by description, so the registrar answers with whichever installed copy
+declares the id: a copy under `/Library` or one an earlier install left loads
+instead, and the comparison is then about another build while the copy's diff and
+`auval` both pass. So the capture snapshots the images dyld has mapped, requires
+the image this instantiation added to be the named bundle's own binary, and exits
+6 with the path of the copy that loaded instead — the same rule `host_test` makes
+on the code it measures. A pass prints `loaded <binary>, the bundle named`, and
+the step requires that line to name a binary inside the installed bundle, so a run
+that stopped printing it, or printed another copy's, fails rather than passing on
+the tool's status alone.
+
+When either check fails, the job uploads what was drawn: the live window
+(`au-editor-live.png`) and the folder the verify drew into (`editor-fresh`). A red
+run otherwise leaves a cell count against `editor-band1.png` and a pixel count
+against the checked-in copies, and the picture that moved is what someone has to
+look at. The upload is `failure() || cancelled()` and says nothing when nothing
+was drawn, because a run that failed before either check opened a window wrote no
+picture. A green run keeps neither: its lines are in the job log.
 The rule can be asked on its own, with no bundle and no window —
 `plugin_editor_capture --hold <live.png> <checked-in.png>` — and
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
@@ -2207,17 +2250,29 @@ anchored to their logs by `Tools/readme_counts.py`.
   inside it and with no argument; and a verify leaves the folder it is checking
   untouched. It also holds the per-architecture rule, with `VOXATL_SHOT_ARCH`
   standing in for a machine that runs the other one: a missing `editor-arm64/` is
-  one failure naming the folder and the command, a refresh writes that folder and
+  one failure naming   the folder and the command, a refresh writes that folder and
   leaves the root's pictures byte for byte, and the set it writes passes the
-  verify that refused it. It needs the binary the packaging run builds, and a tree
-  without one is told the command rather than passing on nothing.
+  verify that refused it. It also holds `VOXATL_SHOT_FRESH`: a verify told where
+  to draw writes all sixteen renders there and names that folder, which is the
+  folder the editor job uploads when the comparison fails. On a copied pair of
+  sets it drives the cross-set check: a name one set lacks, a shot resized, and
+  the screen-sized audio shot at the other machine's opening size give two
+  problems and one reported difference, each naming both sides. It needs the
+  binary the packaging run builds, and a tree without one is told the command
+  rather than passing on nothing.
 - `tools/editor_capture_step_test.sh`: the capture step's own failure branches,
   driven from the body in `clean-package.yml` against a stubbed session and a
   stub tool. No WindowServer, a console owned by `loginwindow`, an owner nothing
   can name, the tool's exit 4 (no display) and exit 5 (an unreadable shot) each
   fail the step with their own sentence, and a green run prints the three session
-  facts first. It also holds the two ways an edit could bring the skip back: the
-  step leaving the `editor` job, and its condition losing `always()`.
+  facts first. The tool's exit 6 — the registrar opened another copy — has its own
+  sentence, and a pass whose load line names a binary outside the installed
+  bundle, or prints no load line at all, fails instead of passing on the tool's
+  status. It also holds the choice of picture: `uname` is stubbed, so an arm64
+  run has to be held to `editor-arm64/editor-band1.png` and not the root render,
+  and an arm64 machine whose set is missing fails by name before the tool runs.
+  And it holds the two ways an edit could bring the skip back: the step leaving
+  the `editor` job, and its condition losing `always()`.
 - `tools/editor_hold_test.sh`: the rule the shipped editor is held to, on
   pictures the suite draws itself. `plugin_editor_capture --hold <live.png>
   <checked-in.png>` compares two files with no bundle and no window, and the
