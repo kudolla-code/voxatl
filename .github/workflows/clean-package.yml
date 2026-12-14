@@ -373,6 +373,38 @@ jobs:
             --target VoxAtl_AU plugin_editor_capture editor_snapshot \
             -j "$(sysctl -n hw.ncpu)"
 
+      # AppKit's text rasteriser rounds glyph edges differently on arm64, so the
+      # sixteen checked-in renders are a set per architecture: the x86_64 ones at
+      # the root, where the docs show them, and `editor-arm64/` beside them. This
+      # step is how a set that is not in the tree yet is recorded — it runs on the
+      # arm64 runner, writes the folder into a scratch directory and uploads it —
+      # and the verify below fails once, naming the folder, until it is committed.
+      - if: always()
+        name: the arm64 renders, when the tree has none
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "not an arm64 runner, so the x86_64 renders at the root are this run's set"
+            exit 0
+          fi
+          if [ -d editor-arm64 ]; then
+            echo "editor-arm64/ is in the tree"
+            exit 0
+          fi
+          bin=native/build/editor_snapshot_artefacts/Release/editor_snapshot
+          [ -x "$bin" ] || { echo "::error::the run did not build editor_snapshot, so the arm64 renders cannot be recorded"; exit 1; }
+          "$bin" --refresh "$RUNNER_TEMP/recorded"
+          ls -1 "$RUNNER_TEMP/recorded/editor-arm64"
+
+      - if: always()
+        name: the arm64 renders, for whoever commits them
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: editor-arm64
+          path: ${{ runner.temp }}/recorded/editor-arm64
+          if-no-files-found: ignore
+
       # The checked-in screenshots, against the editor this run just built: `editor_snapshot --verify` renders afresh and compares every shot
       # with the checked-in editor-*.png, and the suite behind it also proves the
       # failures — a stale copy is named with its pixel count, a missing one says

@@ -631,7 +631,18 @@ The sixteen PNGs it writes are checked in at the repository root, so the same
 tool holds them to the editor: `--verify [<image-dir>]` renders afresh into
 a scratch folder and compares every shot with its checked-in copy — pixel for
 pixel, with two steps per channel allowed for rounding and no allowance beyond
-it. The analyser shot gets no allowance either: its trace is eased per timer
+it. The copies are a set per architecture: the x86_64 renders are the pictures
+the docs show and sit at the root, and arm64's are in `editor-arm64/` beside
+them, because AppKit's text rasteriser rounds glyph edges differently there — the
+same editor put down 118 of 1,030,440 pixels of `editor-band1.png` four steps
+apart on the arm64 runner, and every one of the sixteen failed against the x86_64
+set. A set per architecture keeps the refusal pixel for pixel (an allowance of
+four steps would hide a real change of four), the way `golden_audio.txt` keeps an
+exact fingerprint per architecture; a machine with no folder of its own fails
+once, naming the folder and the command, and `--refresh` writes only the running
+architecture's set. `VOXATL_SHOT_ARCH` asks the binary about another
+architecture's folder, which is how both branches are checked on one machine.
+The analyser shot gets no allowance either: its trace is eased per timer
 turn, so the tool runs the timer's body a fixed four times rather than however
 many turns the thread had delivered by then, which used to draw a slightly
 different trace on a loaded machine. `--refresh`
@@ -642,8 +653,12 @@ place it can still be noticed. It is the only way a reviewed
 editor change reaches those copies: four shots had drifted — the header, the
 pitch panel, the square-window render and the audio one, which still showed a
 1145x767 window the editor no longer opens — because nothing compared them with
-the code. `tools/editor_shots_test.sh` runs both modes and is part of the
-packaging check, so the images cannot drift from the editor again.
+the code. `tools/editor_shots_test.sh` runs both modes and the per-architecture
+rule and is part of the packaging check, so the images cannot drift from the
+editor again. The editor job records an arm64 set that is not in the tree yet:
+it runs `--refresh` into a scratch folder and uploads `editor-arm64` as an
+artifact, so the set comes from the machine that rasterises it rather than from a
+second-hand copy.
 
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
@@ -2190,8 +2205,12 @@ anchored to their logs by `Tools/readme_counts.py`.
   with a rotated copy and a missing one is refused with the file named, the pixel
   count and the refresh flag; a `--refresh` makes that same folder pass, from
   inside it and with no argument; and a verify leaves the folder it is checking
-  untouched. It needs the binary the packaging run builds, and a tree without one
-  is told the command rather than passing on nothing.
+  untouched. It also holds the per-architecture rule, with `VOXATL_SHOT_ARCH`
+  standing in for a machine that runs the other one: a missing `editor-arm64/` is
+  one failure naming the folder and the command, a refresh writes that folder and
+  leaves the root's pictures byte for byte, and the set it writes passes the
+  verify that refused it. It needs the binary the packaging run builds, and a tree
+  without one is told the command rather than passing on nothing.
 - `tools/editor_capture_step_test.sh`: the capture step's own failure branches,
   driven from the body in `clean-package.yml` against a stubbed session and a
   stub tool. No WindowServer, a console owned by `loginwindow`, an owner nothing

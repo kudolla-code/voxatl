@@ -12,7 +12,21 @@
                                                     moved (after a reviewed change)
 
    <image-dir> defaults to the working directory, which is the repository root
-   when the checked-in copies are the ones being checked. */
+   when the checked-in copies are the ones being checked.
+
+   The copies are a reference per architecture. AppKit's text rasteriser rounds
+   glyph edges differently on arm64 — the same editor put down 118 of 1,030,440
+   pixels of editor-band1.png four steps apart on a macos-15 arm64 runner — so a
+   set recorded on x86_64 called an arm64 render wrong on every one of the sixteen
+   shots. A tolerance wide enough to cover that would also hide a real change of
+   the same size, so each architecture is held to the pictures recorded on it, the
+   way native/Tests/golden_audio.txt holds each architecture to its own lines. The
+   x86_64 renders are the pictures the documentation shows and stay at the root;
+   another architecture's live in an `editor-<arch>` folder beside them, and a
+   machine whose folder is missing fails once, naming the folder and the command
+   that records it, rather than sixteen times like an editor change.
+   `--refresh` writes only the running architecture's set. VOXATL_SHOT_ARCH asks
+   the binary about another architecture's folder, for the tests. */
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -611,13 +625,29 @@ int main(int argc, char** argv) {
     }
     refreshing = refresh;
 
+    // Which set of pictures this machine is held to. The compile-time answer is
+    // the machine the arithmetic of a rasteriser runs on — a universal build's
+    // x86_64 slice has __aarch64__ undefined — and the environment hook lets one
+    // machine ask about the other's folder.
+    std::string shotArch = "x86_64";
+#if defined(__aarch64__) || defined(__arm64__)
+    shotArch = "arm64";
+#endif
+    if (const char* forced = std::getenv("VOXATL_SHOT_ARCH"))
+        if (*forced != '\0') shotArch = forced;
+    // An x86_64 render is the picture the docs show, so it stays where it is; any
+    // other architecture's set is a folder beside the root's, named for it.
+    juce::File shotSet = shotDir;
+    if ((verify || refresh) && shotArch != "x86_64")
+        shotSet = shotDir.getChildFile("editor-" + juce::String(shotArch));
+
     // A verify renders where nobody reads, so a failing run can point at the
     // images that were just drawn without having written over the ones it is
     // asking about. A refresh renders straight into the folder, which is the
     // overwrite; a plain run renders where it was told, as it always has. Only
     // the folder being rendered into is created: a verify that made the folder
     // it was asking about would answer with an empty one.
-    juce::File outDir = shotDir;
+    juce::File outDir = (verify || refresh) ? shotSet : shotDir;
     if (verify) {
         outDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
                      .getChildFile("voxatl-editor-shots-"
@@ -1985,11 +2015,23 @@ int main(int argc, char** argv) {
     // because the new layout is a fine layout. So the last thing a verify does is
     // look.
     if (verify) {
-        std::printf("\n== checked-in shots (%s)\n", shotDir.getFullPathName().toRawUTF8());
+        std::printf("\n== checked-in shots (%s, %s)\n", shotArch.c_str(),
+                    shotSet.getFullPathName().toRawUTF8());
         int matched = 0;
+        // A machine with no set of its own has nothing to compare, so this is one
+        // failure that names what is missing rather than sixteen that read like an
+        // editor change. The renders above are still worth having: they are what
+        // the folder is recorded from, on the machine that drew them.
+        const bool noSet = !shotSet.isDirectory();
+        if (noSet)
+            report("there is no editor-" + shotArch + " folder in "
+                   + shotDir.getFullPathName().toStdString() + ", so nothing recorded on "
+                   + shotArch + " is checked in for this run to compare with; record it on an "
+                   + shotArch + " Mac with `editor_snapshot --refresh`");
         for (const auto& name : writtenShots) {
+            if (noSet) break;
             const auto fresh = outDir.getChildFile(name);
-            const auto kept = shotDir.getChildFile(name);
+            const auto kept = shotSet.getChildFile(name);
             if (!kept.existsAsFile()) {
                 report(name.toStdString() + " has no checked-in copy; write one with `editor_snapshot --refresh`");
                 continue;
@@ -2016,7 +2058,7 @@ int main(int argc, char** argv) {
         // and the other direction: an editor-*.png no render writes is a
         // screenshot with nothing behind it, which would stay checked in as long
         // as nobody looked
-        for (const auto& file : shotDir.findChildFiles(juce::File::findFiles, false, "editor-*.png")) {
+        for (const auto& file : shotSet.findChildFiles(juce::File::findFiles, false, "editor-*.png")) {
             const auto name = file.getFileName();
             bool drawn = false;
             for (const auto& known : writtenShots) drawn = drawn || name == known;
@@ -2031,9 +2073,10 @@ int main(int argc, char** argv) {
             std::printf("the fresh render is in %s\n", outDir.getFullPathName().toRawUTF8());
         }
     } else if (refresh) {
-        std::printf("\nshots: refreshed %d checked-in image(s) in %s"
+        std::printf("\nshots: refreshed %d %s checked-in image(s) in %s"
                     " (%d changed, %d unchanged, %d new)\n",
-                    int(writtenShots.size()), shotDir.getFullPathName().toRawUTF8(),
+                    int(writtenShots.size()), shotArch.c_str(),
+                    shotSet.getFullPathName().toRawUTF8(),
                     refreshedChanged, refreshedUnchanged, refreshedNew);
     }
 

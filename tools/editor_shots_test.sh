@@ -155,7 +155,41 @@ else
     fail "a verify with no directory does not read the working directory: $(tail -2 "$work/recheck.log" | tr '\n' '|')"
 fi
 
-# 4. A flag it does not know is an error rather than a folder, so a typo cannot
+# 4. The per-architecture set. arm64 rounds glyph edges differently, so its
+#    renders live in editor-arm64/ beside the root's. A machine with no folder of
+#    its own fails once, naming the folder and the command; a refresh writes that
+#    folder alone and leaves the other architecture's pictures untouched.
+mkdir -p "$work/arm"
+cp "$root"/editor-*.png "$work/arm/"
+base_before="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
+VOXATL_SHOT_ARCH=arm64 "$bin" --verify "$work/arm" > "$work/arm-missing.log" 2>&1
+rc=$?
+expect "a machine with no renders of its own fails the verify" 1 "$rc"
+expect "and it is one failure, not one per shot" 1 \
+    "$(grep -c '^  PROBLEM' "$work/arm-missing.log" || true)"
+if grep -Fq 'there is no editor-arm64 folder in' "$work/arm-missing.log" \
+   && grep -Fq 'record it on an arm64 Mac with `editor_snapshot --refresh`' "$work/arm-missing.log"; then
+    ok "and names the folder and the command that records it"
+else
+    fail "a missing set does not say which folder or how to record it: $(grep 'PROBLEM' "$work/arm-missing.log" | head -2 | tr '\n' '|')"
+fi
+VOXATL_SHOT_ARCH=arm64 "$bin" --refresh "$work/arm" > "$work/arm-refresh.log" 2>&1
+rc=$?
+expect "a refresh writes the set for the architecture it runs on" 0 "$rc"
+expect "all 16 renders land in editor-arm64/" 16 \
+    "$(ls "$work/arm/editor-arm64"/editor-*.png 2>/dev/null | wc -l | tr -d ' ')"
+base_after="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
+expect "and the other architecture's pictures are untouched" "$base_before" "$base_after"
+VOXATL_SHOT_ARCH=arm64 "$bin" --verify "$work/arm" > "$work/arm-recheck.log" 2>&1
+rc=$?
+expect "the set just recorded passes the verify that refused it" 0 "$rc"
+if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/arm-recheck.log"; then
+    ok "and that architecture counts 16 of 16"
+else
+    fail "the recorded set does not count 16 of 16: $(grep 'shots:' "$work/arm-recheck.log" | tail -1)"
+fi
+
+# 5. A flag it does not know is an error rather than a folder, so a typo cannot
 #    quietly render into a directory named after it; and the three ways in are
 #    the only ones, so two modes at once cannot pick the writer for a reader and
 #    a second folder cannot be dropped without a word.
