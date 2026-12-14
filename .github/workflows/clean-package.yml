@@ -247,80 +247,6 @@ jobs:
           fi
           echo "verify  the run's verifier passed dist/VoxAtl.dmg once; its checks are above"
 
-      # The checked-in screenshots, against the editor this run just built: `editor_snapshot --verify` renders afresh and compares every shot
-      # with the checked-in editor-*.png, and the suite behind it also proves the
-      # failures — a stale copy is named with its pixel count, a missing one says
-      # how to write it, and a refresh makes the folder the verify refused pass.
-      # The binary is the one the packaging run built two steps above.
-      - name: the checked-in editor screenshots still match the editor
-        run: |
-          # editor_snapshot --verify compares all sixteen shots — editor-band1.png
-          # is the whole rack — with what the editor this run built draws, so it is
-          # also a file this job reads.
-          bash tools/editor_shots_test.sh
-
-      # The rule the capture below is held to, on pictures this step draws: three
-      # cells of a sixteenth-grid moved past a visible step fails, two do not.
-      # Measured once, on this tree's bundle; a number measured once is a claim, so
-      # `--hold` compares two files with no bundle and no window and this asks it
-      # in seconds, before the window the next step needs is opened. The counts are
-      # pinned here, so the capture step fails or passes on a rule that was itself
-      # tested on this run.
-      - name: the rule the shipped editor is held to
-        timeout-minutes: 5
-        run: bash tools/editor_hold_test.sh
-
-      # The shipped editor, against the picture the docs show. The step above
-      # renders the sources offscreen; this opens the AU the run just built in a
-      # real window and holds it to editor-band1.png, so a bundle that draws
-      # through its host view differently from that render is caught — the one
-      # comparison in the tree between the documented picture and the file users
-      # open.
-      #
-      # It fails, it does not skip. A hosted macos-15 runner auto-logs `runner` in
-      # at the console, keeps a WindowServer and runs steps in the gui/<uid>
-      # domain, which is all a window needs; a runner without that cannot make the
-      # comparison, and a step that goes green without it is the same as no check.
-      # The session facts print first, so a red run names what was missing rather
-      # than leaving it to be guessed.
-      - name: the shipped AU draws the editor the screenshots show
-        # The capture waits on a window and a timer; a runner that answers neither
-        # names its own step rather than the job's 90 minutes.
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          bin=native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/Contents/MacOS/plugin_editor_capture
-          [ -x "$bin" ] || { echo "::error::the run did not build plugin_editor_capture"; exit 1; }
-          session="$(launchctl managername 2>/dev/null || echo unknown)"
-          owner="$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)"
-          server=no
-          pgrep -x WindowServer >/dev/null 2>&1 && server=yes
-          echo "session $session, /dev/console owned by $owner, WindowServer running: $server"
-          if [ "$server" = no ]; then
-            echo "::error::this runner has no WindowServer, so the shipped AU's editor cannot be opened and nothing compared it with editor-band1.png; the step needs a logged-in GUI session (a hosted macOS runner has one, a self-hosted one needs auto-login)"
-            exit 1
-          fi
-          case "$owner" in
-            root|loginwindow|unknown)
-              echo "::error::/dev/console belongs to '$owner', so this runner has no login at the console and cannot open a window; the shipped editor was not compared with editor-band1.png. A hosted macOS runner auto-logs its user in; a self-hosted one needs a user logged in at the console."
-              exit 1
-              ;;
-          esac
-          status=0
-          "$bin" dist/plugins/VoxAtl.component "$RUNNER_TEMP/au-editor-live.png" editor-band1.png \
-            || status=$?
-          if [ "$status" -eq 4 ]; then
-            echo "::error::no display for this process: the shipped AU's editor cannot be opened, so nothing compared it with editor-band1.png (the session above is not one a window can join)"
-            exit 1
-          fi
-          # An unreadable shot is not a mismatch: nothing was compared, so the file
-          # is what failed and the editor is not accused of drawing something else.
-          if [ "$status" -eq 5 ]; then
-            echo "::error::editor-band1.png cannot be read as a picture, so nothing compared the AU this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
-            exit 1
-          fi
-          [ "$status" -eq 0 ] || { echo "::error::the shipped AU's editor is not the editor editor-band1.png shows (exit $status)"; exit 1; }
-
       # The packaging run builds both formats through VoxAtl_All; a person builds
       # one target, and a configure has just rewritten the plist it dresses. This
       # is that build: configure, VoxAtl_AU, icon named and carried.
@@ -395,3 +321,126 @@ jobs:
           name: clean-package-logs
           path: dist/logs
           if-no-files-found: warn
+
+  # The three editor checks in a job of their own. The shipped AU's editor is the
+  # only check in this file that looks at what users open, and in its first runs
+  # it was skipped every time: once by a retired runner label, then by a build
+  # that failed on another machine's sound reference. A job that builds only what
+  # these need cannot be hidden by the DMG, the image verifier or a moved sound,
+  # and each step is `if: always()` so a red one does not take the others with it.
+  editor:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: the tools the run needs
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/pkg"
+          "$RUNNER_TEMP/pkg/bin/python3" -m pip install --quiet --upgrade pip cmake
+          echo "$RUNNER_TEMP/pkg/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pkg/bin/python3" -m cmake --version
+
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          echo "commit=$(bash tools/juce_pin.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          path: native/third_party/JUCE
+          key: juce-${{ steps.juce.outputs.commit }}
+
+      # Only the three things these checks open: the AU the capture loads, the
+      # tool that photographs it, and the one that renders the shots it is held
+      # to. The DMG, the installer and the gate suites are the other job's work.
+      - name: build the AU and the two tools that look at it
+        run: |
+          set -euo pipefail
+          bash native/bootstrap.sh
+          python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
+          python3 -m cmake --build native/build \
+            --target VoxAtl_AU plugin_editor_capture editor_snapshot \
+            -j "$(sysctl -n hw.ncpu)"
+
+      # The checked-in screenshots, against the editor this run just built: `editor_snapshot --verify` renders afresh and compares every shot
+      # with the checked-in editor-*.png, and the suite behind it also proves the
+      # failures — a stale copy is named with its pixel count, a missing one says
+      # how to write it, and a refresh makes the folder the verify refused pass.
+      # The binary is the one the packaging run built two steps above.
+      - if: always()
+        name: the checked-in editor screenshots still match the editor
+        run: |
+          # editor_snapshot --verify compares all sixteen shots — editor-band1.png
+          # is the whole rack — with what the editor this run built draws, so it is
+          # also a file this job reads.
+          bash tools/editor_shots_test.sh
+
+      # The rule the capture below is held to, on pictures this step draws: three
+      # cells of a sixteenth-grid moved past a visible step fails, two do not.
+      # Measured once, on this tree's bundle; a number measured once is a claim, so
+      # `--hold` compares two files with no bundle and no window and this asks it
+      # in seconds, before the window the next step needs is opened. The counts are
+      # pinned here, so the capture step fails or passes on a rule that was itself
+      # tested on this run.
+      - if: always()
+        name: the rule the shipped editor is held to
+        timeout-minutes: 5
+        run: bash tools/editor_hold_test.sh
+
+      # The shipped editor, against the picture the docs show. The step above
+      # renders the sources offscreen; this opens the AU the run just built in a
+      # real window and holds it to editor-band1.png, so a bundle that draws
+      # through its host view differently from that render is caught — the one
+      # comparison in the tree between the documented picture and the file users
+      # open.
+      #
+      # It fails, it does not skip. A hosted macos-15 runner auto-logs `runner` in
+      # at the console, keeps a WindowServer and runs steps in the gui/<uid>
+      # domain, which is all a window needs; a runner without that cannot make the
+      # comparison, and a step that goes green without it is the same as no check.
+      # The session facts print first, so a red run names what was missing rather
+      # than leaving it to be guessed.
+      - if: always()
+        name: the shipped AU draws the editor the screenshots show
+        # The capture waits on a window and a timer; a runner that answers neither
+        # names its own step rather than the job's 90 minutes.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          bin=native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/Contents/MacOS/plugin_editor_capture
+          [ -x "$bin" ] || { echo "::error::the run did not build plugin_editor_capture"; exit 1; }
+          session="$(launchctl managername 2>/dev/null || echo unknown)"
+          owner="$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)"
+          server=no
+          pgrep -x WindowServer >/dev/null 2>&1 && server=yes
+          echo "session $session, /dev/console owned by $owner, WindowServer running: $server"
+          if [ "$server" = no ]; then
+            echo "::error::this runner has no WindowServer, so the shipped AU's editor cannot be opened and nothing compared it with editor-band1.png; the step needs a logged-in GUI session (a hosted macOS runner has one, a self-hosted one needs auto-login)"
+            exit 1
+          fi
+          case "$owner" in
+            root|loginwindow|unknown)
+              echo "::error::/dev/console belongs to '$owner', so this runner has no login at the console and cannot open a window; the shipped editor was not compared with editor-band1.png. A hosted macOS runner auto-logs its user in; a self-hosted one needs a user logged in at the console."
+              exit 1
+              ;;
+          esac
+          status=0
+          au=native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component
+          [ -d "$au" ] || { echo "::error::the run did not build the AU at $au"; exit 1; }
+          "$bin" "$au" "$RUNNER_TEMP/au-editor-live.png" editor-band1.png \
+            || status=$?
+          if [ "$status" -eq 4 ]; then
+            echo "::error::no display for this process: the shipped AU's editor cannot be opened, so nothing compared it with editor-band1.png (the session above is not one a window can join)"
+            exit 1
+          fi
+          # An unreadable shot is not a mismatch: nothing was compared, so the file
+          # is what failed and the editor is not accused of drawing something else.
+          if [ "$status" -eq 5 ]; then
+            echo "::error::editor-band1.png cannot be read as a picture, so nothing compared the AU this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
+            exit 1
+          fi
+          [ "$status" -eq 0 ] || { echo "::error::the shipped AU's editor is not the editor editor-band1.png shows (exit $status)"; exit 1; }

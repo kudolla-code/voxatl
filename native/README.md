@@ -661,7 +661,9 @@ between the picture the docs show and the file users open.
 The rule can be asked on its own, with no bundle and no window —
 `plugin_editor_capture --hold <live.png> <checked-in.png>` — and
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
-it draws itself. Both run in the packaging job, where the capture step fails rather
+it draws itself. Both run with the capture in a job of their own in the packaging
+workflow — three steps that build only the AU and the two tools they open, so a
+red image or a moved sound cannot skip them — and the capture step fails rather
 than skips: a hosted `macos-15` runner auto-logs `runner` in at the console, keeps
 a WindowServer and runs steps in the `gui/<uid>` domain, so the window opens there,
 and a runner without one names what was missing (`session`, `/dev/console` owner,
