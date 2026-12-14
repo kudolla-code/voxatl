@@ -654,16 +654,26 @@ against a 1240x831 shot here), so the capture is brought to the shot's size and
 compared there, cell by cell on a sixteenth-of-a-sixteenth grid of means. At most
 two cells may differ by a visible step: on this tree's bundle the right shot leaves
 none past it (worst 6 of 255), a different window state at the same size puts 14
-there and a picture of something else hundreds, which is a rule antialiasing does
-not move and a moved panel does. The packaging job runs it against
+there and a picture of something else hundreds, which is a rule antialiasing does not move and a moved panel does. The packaging job runs it against
 `editor-band1.png` on the AU the run just built, which is the only comparison
 between the picture the docs show and the file users open.
+
+That bundle has to be installed before it can be opened. macOS reaches an Audio
+Unit through `AudioComponentRegistrar`, and the registrar answers with the copy in
+`~/Library/Audio/Plug-Ins/Components`: a differently made desc is not found at all,
+and a bundle in `native/build` is invisible to it however well it is dressed and
+signed. So the editor job installs what it built with the image's own installer
+(`tools/install-plugins.sh`), diffs the copy against the build and has `auval`
+load it, then hands the capture the installed path. Without that step the capture
+fails with `no host format claimed VoxAtl.component` — the message a run gets when
+the registrar knows nothing by that description.
 The rule can be asked on its own, with no bundle and no window —
 `plugin_editor_capture --hold <live.png> <checked-in.png>` — and
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
 it draws itself. Both run with the capture in a job of their own in the packaging
-workflow — three steps that build only the AU and the two tools they open, so a
-red image or a moved sound cannot skip them — and the capture step fails rather
+workflow — it builds only the AU and the two tools they open, installs that AU so
+the registrar lists it and `auval` loads it, and a red image or a moved sound
+cannot skip them — and the capture step fails rather
 than skips: a hosted `macos-15` runner auto-logs `runner` in at the console, keeps
 a WindowServer and runs steps in the `gui/<uid>` domain, so the window opens there,
 and a runner without one names what was missing (`session`, `/dev/console` owner,

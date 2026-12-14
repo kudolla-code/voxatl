@@ -398,6 +398,50 @@ jobs:
         timeout-minutes: 5
         run: bash tools/editor_hold_test.sh
 
+      # An Audio Unit is reached through the system's Audio Component registrar,
+      # and the registrar lists installs, not build folders: whatever path a caller
+      # hands it, macOS answers with the copy in ~/Library, and a bundle that was
+      # never installed is invisible to it however well it is dressed and signed.
+      # The first run of the step below failed with "no host format claimed
+      # VoxAtl.component" for exactly that reason, while the build had already
+      # given the bundle its icon and an ad-hoc signature. The packaging job's own
+      # AU checks name the installed path for the same reason, so this run installs
+      # what it built with the same installer the image carries, and asks auval for
+      # the verdict before the capture opens anything.
+      - if: always()
+        name: the AU this run built is the one macOS loads
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          . tools/auval-ceiling.sh
+          au=native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component
+          [ -d "$au" ] || { echo "::error::the run did not build the AU at $au, so there was nothing to install and nothing the capture could load"; exit 1; }
+          # The installer takes a folder of bundles, so the build's AU is staged in
+          # one on its own: the VST3 this job does not build is skipped there.
+          box="$RUNNER_TEMP/au-install"
+          rm -rf "$box"
+          mkdir -p "$box"
+          cp -R "$au" "$box/VoxAtl.component"
+          VOXATL_SKIP_AUVAL=1 bash tools/install-plugins.sh "$box"
+          dest="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
+          [ -d "$dest" ] || { echo "::error::the installer left no AU at $dest"; exit 1; }
+          # The registrar answers with the installed copy, so the capture's verdict
+          # is about this file: it has to be the bytes this run built.
+          diff -r "$au" "$dest" >/dev/null \
+            || { echo "::error::$dest is not the bundle this run built, so the capture would load another build"; exit 1; }
+          status=0
+          auval_within_ceiling "$RUNNER_TEMP/auval.txt" -v aufx Vx01 VxAt || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::error::auval was still loading VoxAtl after ${AUVAL_CEILING}s, so the Audio Unit list the capture reads never answered"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::macOS cannot load the AU this run installed, so the capture has nothing to open; auval said:"
+            tail -20 "$RUNNER_TEMP/auval.txt"
+            exit 1
+          fi
+          grep 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/auval.txt"
+
       # The shipped editor, against the picture the docs show. The step above
       # renders the sources offscreen; this opens the AU the run just built in a
       # real window and holds it to editor-band1.png, so a bundle that draws
@@ -436,8 +480,11 @@ jobs:
               ;;
           esac
           status=0
-          au=native/build/VoxAtl_artefacts/Release/AU/VoxAtl.component
-          [ -d "$au" ] || { echo "::error::the run did not build the AU at $au"; exit 1; }
+          # The installed copy, not the build folder: the registrar answers with
+          # the installed bundle, and the step above installed exactly this run's
+          # bytes and made auval load them.
+          au="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"
+          [ -d "$au" ] || { echo "::error::the run did not install the AU at $au, so there is nothing for the capture to load"; exit 1; }
           "$bin" "$au" "$RUNNER_TEMP/au-editor-live.png" editor-band1.png \
             || status=$?
           if [ "$status" -eq 4 ]; then

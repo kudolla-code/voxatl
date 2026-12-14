@@ -14,7 +14,9 @@
 #
 # The four branches it was written for — no WindowServer, no login at the console,
 # no display for the process (the tool's exit 4) and an unreadable checked-in shot
-# (exit 5) — are cases 2 to 6. The rest guard the parentheses: the tool's own
+# (exit 5) — are cases 2 to 6. It also holds the step that installs the AU, and the
+# order of the two: the registrar lists installs, not build folders, so a capture
+# handed the build path is the run that failed with "no host format claimed". The rest guard the parentheses: the tool's own
 # mismatch (3) and failure (1) must not be swallowed, the AU and the tool must be
 # named when the build did not leave them, the green path must print the session
 # facts first, and the step must stay in the `editor` job, where a red packaging
@@ -76,7 +78,18 @@ if ! ruby -ryaml -e '
     File.write(ARGV[2], (step["if"] || "").to_s)
     File.write(ARGV[3], job.to_s)
     File.write(ARGV[4], carriers.join(","))
-' "$root/.github/workflows/clean-package.yml" "$work/body.sh" "$work/if.txt" "$work/job.txt" "$work/jobs.txt" 2> "$work/read.err"; then
+    # The step that installs the AU, and where it sits: the capture loads the copy
+    # the registrar knows, so a run that did not install one first would be back
+    # to "no host format claimed" with nothing failing before it.
+    spec = y["jobs"][job]
+    install = spec["steps"].find { |s| s["name"].to_s =~ /AU this run built is the one macOS loads/ }
+    abort("no step named for installing the AU") if install.nil?
+    File.write(ARGV[5], install["run"].to_s)
+    File.write(ARGV[6], (install["if"] || "").to_s)
+    before = spec["steps"].index(install) < spec["steps"].index(step)
+    File.write(ARGV[7], before ? "before" : "after")
+' "$root/.github/workflows/clean-package.yml" "$work/body.sh" "$work/if.txt" "$work/job.txt" "$work/jobs.txt" \
+    "$work/install-body.sh" "$work/install-if.txt" "$work/order.txt" 2> "$work/read.err"; then
     fail "the capture step could not be read from clean-package.yml: $(tr '\n' '|' < "$work/read.err")"
     summary
     exit 1
@@ -100,12 +113,25 @@ expect "the step is unconditional apart from always()" "always()" "$(cat "$work/
 hasnt "the body has no continue-on-error of its own" "continue-on-error" "$(cat "$work/body.sh")"
 hasnt "the body never ends a run as a pass on its own" $'\nexit 0' "$(cat "$work/body.sh")"
 
+# The registrar lists installs, not build folders, so the capture can only load a
+# copy that was installed — and that step has to run first.
+install_body="$(cat "$work/install-body.sh")"
+has "the AU is installed with the tree's own installer" "bash tools/install-plugins.sh" "$install_body"
+has "into the folder the registrar reads" \
+    'dest="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"' "$install_body"
+hasnt "and the build folder is not what the capture is handed" \
+    'au=native/build/' "$(cat "$work/body.sh")"
+has "the capture loads the installed copy" \
+    'au="$HOME/Library/Audio/Plug-Ins/Components/VoxAtl.component"' "$(cat "$work/body.sh")"
+expect "the install step runs before the capture" "before" "$(cat "$work/order.txt")"
+expect "and it is unconditional too" "always()" "$(cat "$work/install-if.txt")"
+
 # The step names the tool and the AU by the paths the editor job builds them at;
 # the copy here rewrites those two paths to the stubs and leaves every other line
 # exactly as it runs.
-mkdir -p "$work/bin-dir" "$work/path" "$work/au/VoxAtl.component"
+installed="$work/home/Library/Audio/Plug-Ins/Components/VoxAtl.component"
+mkdir -p "$work/bin-dir" "$work/path" "$installed"
 sed -e "s#^bin=native/build/.*#bin=$work/bin-dir/plugin_editor_capture#" \
-    -e "s#^au=native/build/.*#au=$work/au/VoxAtl.component#" \
     -e "s#editor-band1\\.png#$work/editor-band1.png#g" \
     "$work/body.sh" > "$work/step.sh"
 if grep -q 'native/build/' "$work/step.sh"; then
@@ -135,7 +161,7 @@ chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/bin-
 
 run_step() { # run_step <owner> <server> <tool exit> -> step_rc and step_out
     step_out="$(PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" TOOL_EXIT="$3" \
-        RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
+        HOME="$work/home" RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
     step_rc=$?
 }
 
@@ -197,12 +223,12 @@ run_step runner yes 1
 expect "the tool's capture failure fails the step" 1 "$step_rc"
 has "and carries the tool's status" "(exit 1)" "$step_out"
 
-# 9. No AU where the editor job leaves it: the step says the build did not make
-#    one, rather than blaming the display.
-rmdir "$work/au/VoxAtl.component"
+# 9. No AU where the install step leaves it: the step says nothing was installed,
+#    rather than blaming the display.
+rmdir "$installed"
 run_step runner yes 0
 expect "a missing AU fails the step" 1 "$step_rc"
-has "and says the AU was not built" "::error::the run did not build the AU at $work/au/VoxAtl.component" "$step_out"
+has "and says the AU was not installed" "::error::the run did not install the AU at $installed" "$step_out"
 
 # 10. No tool at the path: the step names the target that was not built.
 mv "$work/bin-dir/plugin_editor_capture" "$work/bin-dir/gone"
