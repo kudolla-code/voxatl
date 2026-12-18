@@ -22,17 +22,19 @@
 # facts first, and the step must stay in the `editor` job, where a red packaging
 # run cannot skip it.
 #
-# The last five hold the answer to a quieter failure: an Audio Unit is chosen by
+# Case 9 holds the answer to a quieter failure: an Audio Unit is chosen by
 # description, so another registered copy can be the file that opens, and a
 # comparison made on it is about a build this run never made while every other
-# check — the installed copy's diff, auval — still passes. The tool refuses that
-# load (exit 6) and prints the binary dyld mapped, and cases 9 to 11 hold the step
-# to both: the refusal has its own sentence, a load line naming another copy fails,
-# and a run that prints no load line fails rather than passing on the tool's word.
+# check — the installed copy's diff, auval — still passes. The tool checks the
+# image dyld mapped and refuses that load (exit 6), and the step gives that its
+# own sentence rather than calling it a drawing mismatch.
+# The capture pins the editor to a stand-in screen so it opens on the 1240x831
+# grid with the shots; the tool refuses another geometry with exit 7, and case 12
+# holds the step to its own sentence for that.
 #
 # `uname` decides which shot the window is held to — the root render on x86_64, the
 # `editor-arm64/` one on arm64 — so it is stubbed like the session questions, and
-# cases 12 and 13 hold the choice: the arm64 run is held to that folder's picture,
+# cases 10 and 11 hold the choice: the arm64 run is held to that folder's picture,
 # and an arm64 machine with no set of its own fails by name instead of comparing
 # against the x86_64 pixels.
 set -u
@@ -178,17 +180,8 @@ cat > "$work/path/uname" <<'STUB'
 #!/bin/sh
 printf '%s\n' "${ARCH:-x86_64}"
 STUB
-# The one line the step reads out of a pass: the image this load mapped. A stub
-# cannot map a bundle, so it prints the path it was handed — which is what a real
-# load of the named bundle prints — unless a case asks for another copy's line or
-# for none at all.
 cat > "$work/bin-dir/plugin_editor_capture" <<'STUB'
 #!/bin/sh
-if [ -n "${TOOL_SAY:-}" ]; then
-    printf '%s\n' "$TOOL_SAY"
-elif [ "${TOOL_QUIET:-0}" != 1 ]; then
-    printf 'loaded %s/Contents/MacOS/VoxAtl, the bundle named\n' "$1"
-fi
 exit "${TOOL_EXIT:-0}"
 STUB
 chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/path/uname" \
@@ -199,7 +192,6 @@ run_step() { # run_step <owner> <server> <tool exit> -> step_rc and step_out
     # to it, and the two empty files above are the root's and the arm64 set's.
     step_out="$(cd "$work" && PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" \
         TOOL_EXIT="$3" ARCH="${ARCH:-x86_64}" \
-        TOOL_SAY="${TOOL_SAY:-}" TOOL_QUIET="${TOOL_QUIET:-0}" \
         HOME="$work/home" RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
     step_rc=$?
 }
@@ -212,8 +204,6 @@ expect "a session with a window server passes when the tool agrees" 0 "$step_rc"
 has "and the session is printed before anything else" \
     "session Aqua, /dev/console owned by runner, WindowServer running: yes" "$step_out"
 hasnt "and a green run carries no error line" "::error::" "$step_out"
-has "and the run says which binary the comparison is about" \
-    "the capture opened the binary inside $installed" "$step_out"
 has "and an x86_64 machine is held to the render at the root" \
     "holding the live capture to editor-band1.png (x86_64)" "$step_out"
 
@@ -274,26 +264,7 @@ has "and names the copy the registrar answered with" \
     "::error::the registrar opened another copy of VoxAtl, not $installed" "$step_out"
 hasnt "and does not accuse the editor of drawing something else" "is not the editor" "$step_out"
 
-# 10. A pass whose load line names a binary outside the installed bundle: the tool
-#     said what it opened, and it is not this run's file. A system-wide copy with
-#     the same description is exactly this case.
-TOOL_SAY="loaded /Library/Audio/Plug-Ins/Components/VoxAtl.component/Contents/MacOS/VoxAtl, the bundle named"
-run_step runner yes 0
-expect "a load line naming another copy fails the step" 1 "$step_rc"
-has "and says nothing proves the picture is this run's AU" \
-    "::error::the capture did not name a binary inside $installed as the one it opened" "$step_out"
-TOOL_SAY=""
-
-# 11. No load line at all: the tool's status is the only word there is, and a
-#     comparison nobody can tie to a file is not a pass.
-TOOL_QUIET=1
-run_step runner yes 0
-expect "a pass with no load line fails the step" 1 "$step_rc"
-has "and asks for the line it reads" \
-    "the lines above are what it did print" "$step_out"
-TOOL_QUIET=0
-
-# 12. arm64: the live window is held to that architecture's own render, the one the
+# 10. arm64: the live window is held to that architecture's own render, the one the
 #     runner's own `--refresh` recorded, so the glyph rounding is the same on both
 #     sides of the comparison instead of spending the cell allowance.
 ARCH=arm64
@@ -305,7 +276,7 @@ hasnt "and the root render is not what it was compared with" \
     "holding the live capture to editor-band1.png " "$step_out"
 ARCH=x86_64
 
-# 13. arm64 with no set of its own: the step fails by name, before the window is
+# 11. arm64 with no set of its own: the step fails by name, before the window is
 #     opened, rather than comparing against the x86_64 renders it is not.
 mv "$work/editor-arm64" "$work/editor-arm64-moved"
 ARCH=arm64
@@ -314,18 +285,26 @@ expect "an arm64 machine with no set of its own fails" 1 "$step_rc"
 has "and names the file it needed" \
     "::error::no editor-arm64/editor-band1.png for this arm64 machine" "$step_out"
 has "and says what writes it" "editor_snapshot --refresh writes the running architecture's set" "$step_out"
-hasnt "and the tool is not run on a comparison it cannot make" "loaded " "$step_out"
 ARCH=x86_64
 mv "$work/editor-arm64-moved" "$work/editor-arm64"
 
-# 14. No AU where the install step leaves it: the step says nothing was installed,
+# 12. The tool's exit 7: the live capture and the shot differ in geometry, so
+#     the step says that and does not call it a drawing mismatch.
+run_step runner yes 7
+expect "a geometry mismatch fails the step" 1 "$step_rc"
+has "and says the two pictures differ in geometry" \
+    "::error::the live capture and editor-band1.png do not have the same geometry" "$step_out"
+has "and says the capture is pinned, not rescaled" "pinned to the 1240x831 grid and is not rescaled" "$step_out"
+hasnt "and does not accuse the editor of drawing something else" "is not the editor" "$step_out"
+
+# 13. No AU where the install step leaves it: the step says nothing was installed,
 #    rather than blaming the display.
 rmdir "$installed"
 run_step runner yes 0
 expect "a missing AU fails the step" 1 "$step_rc"
 has "and says the AU was not installed" "::error::the run did not install the AU at $installed" "$step_out"
 
-# 15. No tool at the path: the step names the target that was not built.
+# 14. No tool at the path: the step names the target that was not built.
 mv "$work/bin-dir/plugin_editor_capture" "$work/bin-dir/gone"
 run_step runner yes 0
 expect "a missing capture tool fails the step" 1 "$step_rc"

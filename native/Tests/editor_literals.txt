@@ -18,6 +18,7 @@
 # and rebuilds those immediates too.
 
 VOXATL_CAPTIONS
+%dx%d
 sans
 AUTO-PITCH
 SPECTRUM / ANALYSER
@@ -62,6 +63,7 @@ VoxAtl
 settings
 Application Support
 VOXATL_EDITOR_SETTINGS
+VOXATL_STANDIN_SCREEN
 editorWidth
 editor.log
   tick 

@@ -34,13 +34,9 @@ public:
     /* what the LOG chip writes out, built without touching a clipboard so it can
        be read in a session that has no pasteboard */
     juce::String clipboardReport(int* logLines = nullptr) const;
-    /* The screen the window is fitted to. A build machine has no display at all,
-       and the audit still has to check the fitting, so it can stand one in: the
-       arithmetic that picks the opening size is the same code either way. */
-    static void setStandInScreen(juce::Rectangle<int> userArea,
-                                 juce::Rectangle<int> totalArea, double scale);
-    static void clearStandInScreen();
-    /* the usable area the editor would fit itself to, empty when there is none */
+    /* the usable area the editor would fit itself to, empty when there is none;
+       VOXATL_STANDIN_SCREEN=WxH stands a screen in for the render and live capture
+       tools, so both fit the window to the same geometry */
     static juce::Rectangle<int> fittingScreen();
     /* the wordmark's microcopy, version included — the exact string the header
        draws — the width it needs in the header's own font, and the box it is

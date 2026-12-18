@@ -19,27 +19,26 @@
    With a checked-in shot the capture is compared against it, because the image
    the documentation shows is an offscreen render of the sources while the file
    users open draws through a native view: nothing else in the tree compares the
-   two. The editor opens at whatever size the screen allows — the same rack,
-   uniformly scaled (1143x766 against a 1240x831 shot here) — so the capture is
-   brought to the shot's size and compared there. Resampling moves every antialiased
-   edge, so the rule is on a grid of cell means rather than on the offscreen
-   comparison's two steps per channel; `kCellVisible` is that number.
+   two. The editor must open on the 1240x831 grid the shots are rendered at, not
+   at whatever size the host's screen allows: the capture stands in the same
+   pinned screen the render tool uses, so every run compares the same geometry.
+   The capture is written at the view's point size (not its backing pixels), and
+   a picture of another size is refused, not rescaled. The rule is on a grid of
+   cell means rather than on the offscreen comparison's two steps per channel;
+   `kCellVisible` is that number.
 
    The bundle is only a name for what to open. macOS reaches an Audio Unit by
    description, not by path, so the registrar answers with whichever installed
-   copy declares that id: a system-wide copy, or one an earlier install left, is
-   what loads. This process can see what it really opened, because dyld names the
-   image it mapped, and a picture of some other build proves nothing. So the
-   image this instantiation added has to be the named bundle's own binary, and a
-   load that resolved elsewhere is refused — the same rule `host_test` makes on
-   the code it measures.
+   copy declares that id. This process can see what it opened, because dyld names
+   every image it mapped: the image this load added must be the named bundle's
+   own binary, or the tool refuses the load with exit 6 — the same rule
+   `host_test` makes on the code it measures.
 
    Exit: 0 matched, 1 could not capture, 2 usage, 3 did not match, 4 no display,
-   5 the checked-in shot cannot be read, 6 the description resolved to another
-   copy. A missing or unreadable shot is its own status: it means nothing was
-   compared, so the step can blame the file rather than the editor. Exit 6 is the
-   same kind of refusal: the editor was not looked at, because the file that drew
-   it is not the one named. */
+   5 the checked-in shot cannot be read, 6 the load resolved to another copy, 7
+   the geometry differs (the editor did not open on the 1240x831 grid, or the
+   live and checked-in shots have different sizes). A refusal never compares a
+   rescaled picture, so nothing is blamed on the drawing. */
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -47,9 +46,19 @@
 
 #include <mach-o/dyld.h>
 
-#include <vector>
+#include <cmath>
+#include <cstdlib>
 
 namespace {
+
+/* The screen the live capture pins its editor to, in the same WxH units
+   editor_snapshot's stand-in takes. 1440x900 usable is tall enough for the
+   rack to fit the whole grid: widestOnScreen() returns 1262, so the editor's
+   opening width is its own 1240 and the window opens 1240x831 on every machine,
+   the geometry of the checked-in shots. Without it a runner's smaller screen
+   opens the editor at 954x639, which the capture refuses instead of comparing. */
+constexpr int kPinnedScreenW = 1440, kPinnedScreenH = 900;
+constexpr int kGridW = 1240, kGridH = 831;
 
 /* A capture that is one flat colour means the plug-in's view did not draw into
    the cached representation; better to say so than to save a black rectangle. */
@@ -81,33 +90,31 @@ bool captureWithAppKit(juce::Component& component, const juce::File& out, juce::
 
     NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (png == nil) return false;
-    if (![png writeToFile:@(out.getFullPathName().toRawUTF8()) atomically:YES]) return false;
-
+    const int pointW = (int) std::lround(rect.size.width);
+    const int pointH = (int) std::lround(rect.size.height);
+    const auto encoded = juce::MemoryBlock(png.bytes, png.length);
+    auto image = juce::ImageFileFormat::loadFrom(encoded.getData(), encoded.getSize());
+    if (!image.isValid()) return false;
     how = "cacheDisplay " + juce::String((int) [rep pixelsWide]) + "x"
           + juce::String((int) [rep pixelsHigh]);
+    // AppKit caches at the display's backing scale: 2x on a Retina Mac, 1x on
+    // the runner. The shots are 1x points, so the capture is written at the
+    // view's point size; both runs then hold up the same geometry rather than
+    // a Retina capture being rescaled by a different factor from the runner's.
+    if (image.getWidth() != pointW || image.getHeight() != pointH) {
+        image = image.rescaled(pointW, pointH, juce::Graphics::highResamplingQuality);
+        how += " -> " + juce::String(pointW) + "x" + juce::String(pointH) + " points";
+    }
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    juce::PNGImageFormat writer;
+    if (!stream.openedOk() || !writer.writeImageToStream(image, stream)) return false;
     return true;
 }
 
-/* The files a bundle keeps its code in, in the same order the tooling looks:
-   Contents/MacOS when it holds anything, then Contents, then the bundle itself.
-   Kept in step with Tools/editor_stamp.py's `binaries` and host_test's copy,
-   because all three answer the same question about the same bundle. */
-std::vector<juce::File> bundleBinaries(const juce::File& bundle) {
-    std::vector<juce::File> found;
-    for (const char* inner : { "Contents/MacOS", "Contents" }) {
-        const auto dir = bundle.getChildFile(inner);
-        if (! dir.isDirectory()) continue;
-        for (const auto& entry : juce::RangedDirectoryIterator(dir, false, "*",
-                                                              juce::File::findFiles))
-            found.push_back(entry.getFile());
-        if (! found.empty()) return found;
-    }
-    return found;
-}
-
 /* Every image of this bundle's name dyld has mapped, in load order. Snapshot it
-   around createPluginInstance: the difference is the image this instantiation
-   opened, so a copy that was already mapped cannot answer for it. */
+   before the load: the difference is the image this instantiation opened, so a
+   copy that was already mapped cannot answer for it. */
 juce::StringArray imagesNamed(const juce::String& bundleName) {
     juce::StringArray out;
     const uint32_t images = _dyld_image_count();
@@ -120,53 +127,36 @@ juce::StringArray imagesNamed(const juce::String& bundleName) {
     return out;
 }
 
-/* The code that was opened instead of the bundle named, or empty when the bundle
-   is what loaded. With nothing new mapped the instance reused code that was
-   already there, and the only proof left is that the named bundle's own binary is
-   among the images — a twin elsewhere is a different path and does not answer. */
-juce::String whatWasLoadedInsteadOf(const juce::File& bundle, const juce::StringArray& before,
-                                    const juce::StringArray& after) {
-    const auto binaries = bundleBinaries(bundle);
-    auto belongsToBundle = [&binaries](const juce::String& path) {
-        const juce::File image(path);
-        for (const auto& binary : binaries)
-            if (image == binary) return true;
-        return false;
-    };
-
-    juce::StringArray added;
-    for (const auto& path : after)
-        if (! before.contains(path)) added.add(path);
-
-    if (! added.isEmpty()) {
-        juce::StringArray foreign;
-        for (const auto& path : added)
-            if (! belongsToBundle(path)) foreign.add(path);
-        if (foreign.isEmpty()) return {};
-        return foreign.joinIntoString(", ");
+/* The binary this load mapped from the named bundle, or empty with `problem` set
+   to what the load mapped instead. A pass therefore names the file that drew the
+   picture, not just the path it was asked for. */
+juce::String loadedBinaryOrProblem(const juce::File& bundle, const juce::StringArray& before,
+                                   juce::String& problem) {
+    const auto macos = bundle.getChildFile("Contents").getChildFile("MacOS");
+    juce::String loaded;
+    juce::StringArray foreign;
+    for (const auto& path : imagesNamed(bundle.getFileName())) {
+        if (before.contains(path)) continue;
+        if (juce::File(path).getParentDirectory() == macos) loaded = path;
+        else foreign.add(path);
     }
-
-    if (after.isEmpty()) return "no VoxAtl code is loaded in this process";
-    for (const auto& path : after)
-        if (belongsToBundle(path)) return {};
-    return after.joinIntoString(", ");
-}
-
-/* The binary this load mapped, for the line the step reads: a pass has to name
-   the file that drew the picture, not just the path it was asked for. */
-juce::String loadedBinaryOf(const juce::File& bundle) {
-    const auto binaries = bundleBinaries(bundle);
-    for (const auto& path : imagesNamed(bundle.getFileName()))
-        for (const auto& binary : binaries)
-            if (juce::File(path) == binary) return path;
-    return {};
+    if (! foreign.isEmpty()) {
+        problem = "this load mapped " + foreign.joinIntoString(", ") + " instead";
+        return {};
+    }
+    if (loaded.isEmpty()) {
+        problem = "this load mapped no binary from the named bundle ("
+                  + bundle.getFullPathName() + ")";
+        return {};
+    }
+    return loaded;
 }
 
 /* The step a reader can see, and the number of cells allowed past it. A cell of
    the sixteenth-by-sixteenth grid is judged on one number — its mean — because the
    antialiasing a resample moves is an edge effect, and averaging it into a cell
    leaves the arrangement of panels and their colours, which is what a shot is of.
-   Measured on this tree's bundle: the right shot leaves every cell within 6, a
+   Measured on this tree's bundle: the right shot leaves every cell within 5, a
    different window state at the same size puts 14 past it, a picture of something
    else hundreds. */
 constexpr int kCellVisible = 24;
@@ -184,11 +174,9 @@ struct Held {
 
 Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
     Held h;
-    const auto scaled = (live.getWidth() == shot.getWidth() && live.getHeight() == shot.getHeight())
-                            ? live
-                            : live.rescaled(shot.getWidth(), shot.getHeight(),
-                                            juce::Graphics::highResamplingQuality);
-    const juce::Image::BitmapData a(scaled, juce::Image::BitmapData::readOnly);
+    // reportHeld refuses differing sizes before this runs, so both pictures are
+    // on the same grid and there is no full-picture rescale to hide a difference.
+    const juce::Image::BitmapData a(live, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData b(shot, juce::Image::BitmapData::readOnly);
     h.total = (long long) a.width * a.height;
     long long moved = 0;
@@ -205,7 +193,7 @@ Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
     h.meanStep = h.total == 0 ? 0.0 : double(moved) / double(h.total);
 
     const int gw = std::max(1, shot.getWidth() / 16), gh = std::max(1, shot.getHeight() / 16);
-    const juce::Image gridLive = scaled.rescaled(gw, gh, juce::Graphics::highResamplingQuality);
+    const juce::Image gridLive = live.rescaled(gw, gh, juce::Graphics::highResamplingQuality);
     const juce::Image gridShot = shot.rescaled(gw, gh, juce::Graphics::highResamplingQuality);
     const juce::Image::BitmapData ga(gridLive, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData gb(gridShot, juce::Image::BitmapData::readOnly);
@@ -226,6 +214,15 @@ Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
    file: one sentence a reader can act on, plus the status the step reads. */
 int reportHeld(const juce::Image& live, const juce::Image& shot, const juce::File& shotFile,
                const juce::File& capture) {
+    if (live.getWidth() != shot.getWidth() || live.getHeight() != shot.getHeight()) {
+        std::fprintf(stderr,
+                     "%s: the live capture is %dx%d and the checked-in shot is %dx%d, "
+                     "so their geometry differs and nothing was compared; the capture "
+                     "does not rescale to hide a size difference\n",
+                     shotFile.getFileName().toRawUTF8(), live.getWidth(), live.getHeight(),
+                     shot.getWidth(), shot.getHeight());
+        return 7;
+    }
     const auto h = holdAgainst(live, shot);
     const double share = h.total == 0 ? 100.0 : 100.0 * double(h.differing) / double(h.total);
     if (h.cellsOff <= kCellsAllowed) {
@@ -306,40 +303,50 @@ public:
             return;
         }
 
+        // Pin the screen the loaded AU fits its editor to, and point the editor's
+        // settings at a scratch file so a remembered width cannot move the
+        // opening off the grid either. The screen is the editor's own
+        // VOXATL_STANDIN_SCREEN hook, the same one editor_snapshot uses.
+        const auto pinnedScreen = juce::String(kPinnedScreenW) + "x" + juce::String(kPinnedScreenH);
+        ::setenv("VOXATL_STANDIN_SCREEN", pinnedScreen.toRawUTF8(), 1);
+        scratchDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                         .getChildFile("voxatl-capture-settings-"
+                                       + juce::String(juce::Random::getSystemRandom().nextInt()));
+        scratchDir.createDirectory();
+        ::setenv("VOXATL_EDITOR_SETTINGS",
+                 scratchDir.getChildFile("VoxAtl.settings").getFullPathName().toRawUTF8(), 1);
+
         juce::AudioPluginFormatManager formats;
         formats.addDefaultFormats();
 
-        juce::String error;
+        const auto imagesBefore = imagesNamed(bundle.getFileName());
+        juce::String error, formatName, loaded;
         for (int i = 0; i < formats.getNumFormats(); ++i) {
             auto* format = formats.getFormat(i);
             if (!format->fileMightContainThisPluginType(bundle.getFullPathName())) continue;
             juce::OwnedArray<juce::PluginDescription> types;
             format->findAllTypesForFile(types, bundle.getFullPathName());
             if (types.isEmpty()) continue;
-            const auto imagesBefore = imagesNamed(bundle.getFileName());
             instance = formats.createPluginInstance(*types[0], 48000.0, 512, error);
-            const auto imagesAfter = imagesNamed(bundle.getFileName());
             if (instance == nullptr) {
                 std::fprintf(stderr, "%s: instantiate failed: %s\n", format->getName().toRawUTF8(),
                              error.toRawUTF8());
                 finish(1);
                 return;
             }
-            // The description resolved to some file, and the picture below is of
-            // that editor: another registered copy answers for the same id, so the
-            // load is checked before anything is drawn rather than after a
-            // comparison that would be about another build.
-            if (const auto instead = whatWasLoadedInsteadOf(bundle, imagesBefore, imagesAfter);
-                instead.isNotEmpty()) {
-                std::fprintf(stderr,
-                             "%s: the registrar opened %s instead, so nothing here is a "
-                             "picture of this bundle; macOS picks an Audio Unit by "
-                             "description, and that file is the copy it knows\n",
-                             bundle.getFullPathName().toRawUTF8(), instead.toRawUTF8());
+            // Another registered copy answers for the same id, so the load is
+            // checked before anything is drawn rather than after a comparison
+            // that would be about another build.
+            juce::String problem;
+            loaded = loadedBinaryOrProblem(bundle, imagesBefore, problem);
+            if (loaded.isEmpty()) {
+                std::fprintf(stderr, "%s: %s, so nothing here is a picture of this "
+                                     "bundle; macOS resolves a plug-in by description, "
+                                     "not by path, and that copy is the one it knows\n",
+                             bundle.getFullPathName().toRawUTF8(), problem.toRawUTF8());
                 finish(6);
                 return;
             }
-            loaded = loadedBinaryOf(bundle);
             formatName = format->getName();
             break;
         }
@@ -367,12 +374,21 @@ public:
         window->setVisible(true);
         window->toFront(true);
 
-        std::printf("loaded %s, the bundle named\n",
-                    (loaded.isNotEmpty() ? loaded : bundle.getFullPathName()).toRawUTF8());
+        std::printf("loaded %s, the bundle named\n", loaded.toRawUTF8());
         std::printf("%s: editor %dx%d, %d child components\n", formatName.toRawUTF8(),
                     editor->getWidth(), editor->getHeight(),
                     (int) editor->getNumChildComponents());
-
+        if (editor->getWidth() != kGridW || editor->getHeight() != kGridH) {
+            std::fprintf(stderr,
+                         "the editor opened at %dx%d, not the pinned %dx%d grid the "
+                         "checked-in shots use, so the capture would compare another "
+                         "geometry\n",
+                         editor->getWidth(), editor->getHeight(), kGridW, kGridH);
+            finish(7);
+            return;
+        }
+        std::printf("pinned opening %dx%d with the %dx%d stand-in screen\n",
+                    editor->getWidth(), editor->getHeight(), kPinnedScreenW, kPinnedScreenH);
 
         // the plug-in finishes attaching its view and starting its timer asynchronously
         juce::Timer::callAfterDelay(2200, [this] {
@@ -415,6 +431,7 @@ public:
         window.reset();
         editor.reset();
         instance.reset();
+        if (scratchDir != juce::File {}) scratchDir.deleteRecursively();
     }
 
 private:
@@ -434,9 +451,8 @@ private:
     std::unique_ptr<juce::DocumentWindow> window;
     juce::File out;
     juce::File held;
+    juce::File scratchDir;
     juce::Image shot;
-    juce::String formatName;
-    juce::String loaded;
 };
 
 } // namespace

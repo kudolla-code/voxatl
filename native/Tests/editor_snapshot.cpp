@@ -699,8 +699,11 @@ int main(int argc, char** argv) {
             usingStandIn = true;
         }
         if (usingStandIn) {
-            VoxAtlAudioProcessorEditor::setStandInScreen({ 0, 0, standInW, standInH },
-                                                         { 0, 0, standInW + 72, standInH + 167 }, 2.0);
+            // The editor reads the stand-in from the environment too, so the
+            // opened size is the same in this tool and in the live capture that
+            // loads the built AU in another process.
+            const auto screen = std::to_string(standInW) + "x" + std::to_string(standInH);
+            ::setenv("VOXATL_STANDIN_SCREEN", screen.c_str(), 1);
             std::printf("screen: standing in %dx%d usable (%s)\n", standInW, standInH, standInReason);
         }
     }
@@ -2078,38 +2081,28 @@ int main(int argc, char** argv) {
                 report(name.toStdString() + " is a checked-in editor screenshot no render writes, so nothing keeps it honest");
         }
 
-        // ---- the two sets are two pictures of one editor: the same sixteen names,
-        // each at the same size. A refresh records only the architecture it runs on,
-        // so a reviewed change refreshed on one machine leaves the other set as the
-        // old picture, and the machine that reads that set reports sixteen problems
-        // with nothing saying they are one change missing on the other side. The
-        // names and the sizes are what one set can be held to without the other
-        // machine's rasteriser, and a changed window size is what moves them.
-        // editor-audio.png is the one shot whose size is the screen's — it is the
-        // whole rack at the size the window fits to — so a difference there is
-        // reported, not counted: a machine's screen decides it, and a layout change
-        // moves both sides.
-        const juce::String otherArch = shotArch == "x86_64" ? juce::String("arm64")
-                                                            : juce::String("x86_64");
-        const juce::File otherSet = otherArch == "x86_64"
-                                        ? shotDir
-                                        : shotDir.getChildFile("editor-" + otherArch);
+        // ---- the two sets have to hold the same names at the same sizes. A
+        // refresh records only the running architecture's set, so a missing name
+        // or a resized window left behind in the other set is caught here; the
+        // pixels still belong to each architecture's own verify.
+        // editor-audio.png is the exception: its size follows the screen.
+        const juce::File otherSet = shotArch == "x86_64"
+                                        ? shotDir.getChildFile("editor-arm64")
+                                        : shotDir;
         auto setLabel = [&shotDir](const juce::File& set) {
             return set == shotDir ? juce::String("the root's set") : set.getFileName() + "/";
         };
         if (!shotSet.isDirectory()) {
-            // The running machine's own set is missing, and the one failure above
-            // already says which folder to record.
+            // The running machine's own set is missing; the failure above names it.
         } else if (!otherSet.isDirectory()) {
             std::printf("sets: %s is not in the tree, so its names and sizes cannot be compared"
                         " with %s\n",
                         setLabel(otherSet).toRawUTF8(), setLabel(shotSet).toRawUTF8());
         } else {
             juce::StringArray names;
-            for (const auto& file : shotSet.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
-                names.addIfNotAlreadyThere(file.getFileName());
-            for (const auto& file : otherSet.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
-                names.addIfNotAlreadyThere(file.getFileName());
+            for (const auto& set : { shotSet, otherSet })
+                for (const auto& file : set.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
+                    names.addIfNotAlreadyThere(file.getFileName());
             names.sort(true);
             for (const auto& name : names) {
                 const auto mine = shotSet.getChildFile(name);
@@ -2119,8 +2112,8 @@ int main(int argc, char** argv) {
                                 " the same pictures; record the missing one on a machine of"
                                 " that architecture with `editor_snapshot --refresh`\n",
                                 name.toRawUTF8(),
-                                (mine.existsAsFile() ? setLabel(shotSet) : setLabel(otherSet)).toRawUTF8(),
-                                (mine.existsAsFile() ? setLabel(otherSet) : setLabel(shotSet)).toRawUTF8());
+                                setLabel(mine.existsAsFile() ? shotSet : otherSet).toRawUTF8(),
+                                setLabel(mine.existsAsFile() ? otherSet : shotSet).toRawUTF8());
                     ++setProblems;
                     continue;
                 }
@@ -2129,16 +2122,15 @@ int main(int argc, char** argv) {
                 if (here.isNull() || there.isNull()) {
                     std::printf("  PROBLEM  %s will not decode as a PNG in %s\n",
                                 name.toRawUTF8(),
-                                (here.isNull() ? setLabel(shotSet) : setLabel(otherSet)).toRawUTF8());
+                                setLabel(here.isNull() ? shotSet : otherSet).toRawUTF8());
                     ++setProblems;
                     continue;
                 }
                 if (here.getWidth() == there.getWidth() && here.getHeight() == there.getHeight())
                     continue;
                 if (name == "editor-audio.png") {
-                    std::printf("sets: %s is %dx%d in %s and %dx%d in %s; it is the rack at the"
-                                " size the window fits to, so a screen decides that, and a"
-                                " layout change moves both\n",
+                    std::printf("sets: %s is %dx%d in %s and %dx%d in %s; its size follows the"
+                                " screen, so it is reported rather than counted\n",
                                 name.toRawUTF8(), here.getWidth(), here.getHeight(),
                                 setLabel(shotSet).toRawUTF8(), there.getWidth(),
                                 there.getHeight(), setLabel(otherSet).toRawUTF8());

@@ -7,7 +7,7 @@
 # editor to a checked-in shot with two numbers: a cell of a sixteenth-by-sixteenth
 # grid of means counts as moved when it differs by more than 24 of 255, and at
 # most two cells may be past that. Both were measured on this tree's bundle — the
-# right shot left none (worst 6), another window state at the same size left 14 —
+# right shot left none (worst 5), another window state at the same size left 14 —
 # and a number measured once, on one machine, is a claim rather than a gate. So
 # the tool compares two files when asked, with no bundle and no window:
 #
@@ -18,7 +18,8 @@
 # side of the threshold and the step on it; a change the grid smooths to two
 # moved cells, which is the last that passes; one that reaches three, which does
 # not; a moved region and a picture of something else; and a live capture at half
-# the shot's size, which is the rescale the shipped editor always needs.
+# the shot's size, which is refused as different geometry rather than rescaled
+# away — the capture pins its opening to the shot's own size.
 #
 # A capture in a window needs a display, and a runner may not have one — the rule
 # would then go untested wherever the capture skips. This needs no display, no
@@ -195,13 +196,16 @@ has "and the cells it moved are counted, not the pixels it changed" \
 hold "$work/other.png" "$work/base.png"
 expect "a picture of something else does not match" 3 "$hold_rc"
 
-# 8. A live capture at half the shot's size, which is the rescue the shipped
-#    editor always needs: it opens at whatever size the screen allows, so the
-#    comparison is only useful if the rescale keeps a match a match.
+# 8. A live capture at half the shot's size: the opening is pinned to the shot's
+#    grid, so a picture of another size is a geometry mismatch, not something to
+#    rescale into a pass. Its own status names both sizes and says why.
 hold "$work/half.png" "$work/base.png"
-expect "a live capture at half the shot's size still matches" 0 "$hold_rc"
-has "and the rescale moves no cell past the step" \
-    "held to base.png: 0 of $cells cells differ by a visible step" "$hold_out"
+expect "a live capture at half the shot's size is refused as different geometry" 7 "$hold_rc"
+has "and the refusal names the live size and the shot's" \
+    "the live capture is 128x80 and the checked-in shot is 256x160" "$hold_out"
+has "and says it does not rescale, because the capture is pinned to the shot" \
+    "does not rescale" "$hold_out"
+has "and says nothing was compared" "nothing was compared" "$hold_out"
 
 # 9. The ways in that are not a comparison: hold with one file, hold with three,
 #    a shot that is not a PNG, and a live capture that is not there. Each has its

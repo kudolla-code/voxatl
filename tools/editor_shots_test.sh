@@ -44,6 +44,8 @@ expect() { # expect <what> <expected> <actual>
 work="$(mktemp -d "${TMPDIR:-/tmp}/voxatl-editor-shots.XXXXXX")"
 trap 'keep_logs_if_failed "$failures" "$work"; rm -rf "$work"' EXIT
 
+# A caller's VOXATL_SHOT_FRESH belongs to the first verify only: the later runs here
+# must not overwrite the folder a failing CI job uploads with their own scratch renders.
 # The binary the packaging run builds, or one a configured tree can make; a bare
 # checkout is told which command to run instead of passing on nothing.
 bin="${VOXATL_EDITOR_SNAPSHOT:-}"
@@ -180,7 +182,7 @@ if grep -Eq 'editor-roll\.png: written \([0-9]+x[0-9]+\), no copy was there to c
 else
     fail "a refresh of a missing copy does not say so: $(grep 'editor-roll.png' "$work/refresh.log" | head -2 | tr '\n' '|')"
 fi
-( cd "$work/kept" && "$bin" --verify ) > "$work/recheck.log" 2>&1
+( cd "$work/kept" && VOXATL_SHOT_FRESH= "$bin" --verify ) > "$work/recheck.log" 2>&1
 rc=$?
 expect "the refreshed copies pass the verify that just refused them" 0 "$rc"
 if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/recheck.log"; then
@@ -196,7 +198,7 @@ fi
 mkdir -p "$work/arm"
 cp "$root"/editor-*.png "$work/arm/"
 base_before="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
-VOXATL_SHOT_ARCH=arm64 "$bin" --verify "$work/arm" > "$work/arm-missing.log" 2>&1
+VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-missing.log" 2>&1
 rc=$?
 expect "a machine with no renders of its own fails the verify" 1 "$rc"
 expect "and it is one failure, not one per shot" 1 \
@@ -214,7 +216,7 @@ expect "all 16 renders land in editor-arm64/" 16 \
     "$(ls "$work/arm/editor-arm64"/editor-*.png 2>/dev/null | wc -l | tr -d ' ')"
 base_after="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
 expect "and the other architecture's pictures are untouched" "$base_before" "$base_after"
-VOXATL_SHOT_ARCH=arm64 "$bin" --verify "$work/arm" > "$work/arm-recheck.log" 2>&1
+VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-recheck.log" 2>&1
 rc=$?
 expect "the set just recorded passes the verify that refused it" 0 "$rc"
 if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/arm-recheck.log"; then
@@ -241,7 +243,7 @@ if command -v sips >/dev/null 2>&1; then
     sips --resampleHeightWidth 96 96 "$pair/editor-arm64/editor-eq.png" >/dev/null 2>&1
     # the screen-sized shot, at the other machine's opening size
     sips --resampleHeightWidth 700 1000 "$pair/editor-arm64/editor-audio.png" >/dev/null 2>&1
-    "$bin" --verify "$pair" > "$work/pair.log" 2>&1
+    VOXATL_SHOT_FRESH= "$bin" --verify "$pair" > "$work/pair.log" 2>&1
     rc=$?
     expect "a set that disagrees with the other's names and sizes fails the verify" 1 "$rc"
     expect "and it is one problem per disagreement, not sixteen" 2 \
@@ -269,7 +271,21 @@ if command -v sips >/dev/null 2>&1; then
     rm -rf "$pair" "$(sed -n 's/^the fresh render is in //p' "$work/pair.log")"
 fi
 
-# 6. A flag it does not know is an error rather than a folder, so a typo cannot
+# 6. The stand-in screen is the editor's own hook, and a screen that fits the
+#    whole rack opens the editor on the checked-in shots' 1240x831 grid. This is
+#    the screen the live capture pins too, so both tools compare the same geometry.
+mkdir -p "$work/standin"
+VOXATL_STANDIN_SCREEN=1440x900 "$bin" "$work/standin" > "$work/standin.log" 2>&1
+rc=$?
+expect "a 1440x900 stand-in screen renders the editor" 0 "$rc"
+if grep -Fq 'screen: standing in 1440x900 usable (asked for by VOXATL_STANDIN_SCREEN)' "$work/standin.log" \
+   && grep -Fq 'opened 1240x831 (grid 1240x831)' "$work/standin.log"; then
+    ok "and pins the opening to the 1240x831 grid the checked-in shots use"
+else
+    fail "a 1440x900 stand-in screen did not open the editor on its 1240x831 grid: $(grep -E 'screen:|opened ' "$work/standin.log" | tr '\n' '|')"
+fi
+
+# 7. A flag it does not know is an error rather than a folder, so a typo cannot
 #    quietly render into a directory named after it; and the three ways in are
 #    the only ones, so two modes at once cannot pick the writer for a reader and
 #    a second folder cannot be dropped without a word.

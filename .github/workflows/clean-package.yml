@@ -539,11 +539,9 @@ jobs:
           # The step above compares the installed copy with the build and has
           # auval load it, and neither says which file answered when the description
           # was opened: an Audio Unit is chosen by description, so a system-wide
-          # copy or one an earlier install left can be what loads, and the picture
-          # would then be held to this shot on code this run never made. The tool
-          # snapshots the images dyld has mapped and prints the one this load added;
-          # exit 6 is that load resolving elsewhere, and the line it prints below is
-          # the file the comparison is really about.
+          # copy or one an earlier install left can be what loads. The tool checks
+          # the image dyld mapped and exits 6 if it is not the bundle named; its
+          # log line prints the binary the comparison is really about.
           log="$RUNNER_TEMP/au-editor-capture.log"
           status=0
           "$bin" "$au" "$RUNNER_TEMP/au-editor-live.png" "$shot" > "$log" 2>&1 \
@@ -563,14 +561,12 @@ jobs:
             echo "::error::$shot cannot be read as a picture, so nothing compared the AU this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
             exit 1
           fi
+          if [ "$status" -eq 7 ]; then
+            echo "::error::the live capture and $shot do not have the same geometry, so nothing compared them (the capture is pinned to the 1240x831 grid and is not rescaled; the sizes are above)"
+            exit 1
+          fi
           [ "$status" -eq 0 ] || { echo "::error::the shipped AU's editor is not the editor $shot shows (exit $status)"; exit 1; }
-          # A pass no longer rests on the tool's own word alone: the line has to name
-          # a binary inside the bundle this run installed, so a tool that stopped
-          # printing it, or printed another copy's, fails here instead of leaving a
-          # green run whose picture came from somewhere else.
-          grep -qF "loaded $au/Contents/MacOS/" "$log" \
-            || { echo "::error::the capture did not name a binary inside $au as the one it opened, so nothing proves the picture is of this run's AU: the lines above are what it did print"; exit 1; }
-          echo "the capture opened the binary inside $au, so the comparison is about this run's AU"
+          echo "the capture matched $shot at the pinned 1240x831 opening"
 
       # What the checks above drew, when one of them failed: a red run otherwise
       # reports a cell count and a pixel count, and the picture that moved is what

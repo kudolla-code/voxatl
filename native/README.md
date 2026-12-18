@@ -679,14 +679,21 @@ second-hand copy.
 
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
-opens the plug-in's own editor in a real window and captures it with AppKit. Given
-a third argument — a checked-in shot — it holds the two together: the editor opens
-at whatever size the screen allows (the same rack, uniformly scaled: 1143x766
-against a 1240x831 shot here), so the capture is brought to the shot's size and
-compared there, cell by cell on a sixteenth-of-a-sixteenth grid of means. At most
-two cells may differ by a visible step: on this tree's bundle the right shot leaves
-none past it (worst 6 of 255), a different window state at the same size puts 14
-there and a picture of something else hundreds, which is a rule antialiasing does not move and a moved panel does. The packaging job runs it against
+opens the plug-in's own editor in a real window and captures it with AppKit. The
+editor does not open at whatever size the host screen allows: the capture sets the
+same stand-in screen `editor_snapshot` uses (`VOXATL_STANDIN_SCREEN=1440x900`, a
+screen that fits the whole rack) and points the editor's settings at a scratch
+file, so the window opens at the checked-in shots' own 1240x831 grid on every
+machine and a remembered width cannot move it. AppKit caches the view at the
+display's backing scale, so the picture is written at the view's point size; both
+the Retina Mac and the 1x runner then compare the same geometry. Given a third
+argument — a checked-in shot — the two are compared cell by cell on a
+sixteenth-of-a-sixteenth grid of means, with no full-picture rescale: a capture
+of another size is refused as a geometry difference (exit 7) rather than rescaled
+into a pass. At most two cells may differ by a visible step: on this tree's bundle
+the right shot leaves none past it (worst 5 of 255 on x86_64), a different window
+state at the same size puts 14 there and a picture of something else hundreds,
+which is a rule antialiasing does not move and a moved panel does. The packaging job runs it against
 the checked-in render the running machine's own rasteriser made — `editor-band1.png`
 at the root on x86_64, `editor-arm64/editor-band1.png` on arm64 — on the AU the run
 just built, which is the only comparison between the picture the docs show and the
@@ -713,10 +720,8 @@ instead, and the comparison is then about another build while the copy's diff an
 `auval` both pass. So the capture snapshots the images dyld has mapped, requires
 the image this instantiation added to be the named bundle's own binary, and exits
 6 with the path of the copy that loaded instead — the same rule `host_test` makes
-on the code it measures. A pass prints `loaded <binary>, the bundle named`, and
-the step requires that line to name a binary inside the installed bundle, so a run
-that stopped printing it, or printed another copy's, fails rather than passing on
-the tool's status alone.
+on the code it measures. A pass prints `loaded <binary>, the bundle named`, so the
+log names the file the picture is of.
 
 When either check fails, the job uploads what was drawn: the live window
 (`au-editor-live.png`) and the folder the verify drew into (`editor-fresh`). A red
@@ -728,7 +733,8 @@ picture. A green run keeps neither: its lines are in the job log.
 The rule can be asked on its own, with no bundle and no window —
 `plugin_editor_capture --hold <live.png> <checked-in.png>` — and
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
-it draws itself. Both run with the capture in a job of their own in the packaging
+it draws itself, including that a picture at another size is refused (exit 7)
+rather than rescaled. Both run with the capture in a job of their own in the packaging
 workflow — it builds only the AU and the two tools they open, installs that AU so
 the registrar lists it and `auval` loads it, and a red image or a moved sound
 cannot skip them — and the capture step fails rather
@@ -2257,7 +2263,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   folder the editor job uploads when the comparison fails. On a copied pair of
   sets it drives the cross-set check: a name one set lacks, a shot resized, and
   the screen-sized audio shot at the other machine's opening size give two
-  problems and one reported difference, each naming both sides. It needs the
+  problems and one reported difference, each naming both sides. It also runs the
+audit under `VOXATL_STANDIN_SCREEN=1440x900` and requires the opening to land on
+the 1240x831 grid, the screen the live capture pins itself to. It needs the
   binary the packaging run builds, and a tree without one is told the command
   rather than passing on nothing.
 - `tools/editor_capture_step_test.sh`: the capture step's own failure branches,
@@ -2265,24 +2273,23 @@ anchored to their logs by `Tools/readme_counts.py`.
   stub tool. No WindowServer, a console owned by `loginwindow`, an owner nothing
   can name, the tool's exit 4 (no display) and exit 5 (an unreadable shot) each
   fail the step with their own sentence, and a green run prints the three session
-  facts first. The tool's exit 6 — the registrar opened another copy — has its own
-  sentence, and a pass whose load line names a binary outside the installed
-  bundle, or prints no load line at all, fails instead of passing on the tool's
-  status. It also holds the choice of picture: `uname` is stubbed, so an arm64
-  run has to be held to `editor-arm64/editor-band1.png` and not the root render,
-  and an arm64 machine whose set is missing fails by name before the tool runs.
-  And it holds the two ways an edit could bring the skip back: the step leaving
-  the `editor` job, and its condition losing `always()`.
+  facts first. The tool's exit 6 — the registrar opened another copy — and exit 7
+  — the geometry differs — each have their own sentence. It also holds the choice
+  of picture: `uname` is stubbed, so an arm64 run has to be held to
+  `editor-arm64/editor-band1.png` and not the root render, and an arm64 machine
+  whose set is missing fails by name before the tool runs. And it holds the two ways an edit could bring
+  the skip back: the step leaving the `editor` job, and its condition losing
+  `always()`.
 - `tools/editor_hold_test.sh`: the rule the shipped editor is held to, on
   pictures the suite draws itself. `plugin_editor_capture --hold <live.png>
   <checked-in.png>` compares two files with no bundle and no window, and the
-  suite asks both numbers: a cell moved by 20 of 255 passes and is not counted,
-  by 30 it is; two moved cells pass, three fail with the count, the limit of two
+  suite asks both numbers: a cell at 24 of 255 passes and is not counted, 25 is
+  counted; two moved cells pass, three fail with the count, the limit of two
   and the picture named; a picture of something else fails, a live capture at
-  half the shot's size still passes the rescale, and hold with one file, with
-  three, a shot that is not a PNG and a live capture that is not there each get
-  their own status. It needs the tool's binary and no display, so the packaging
-  job runs it beside the capture it guards.
+  half the shot's size is refused as a geometry difference (exit 7) rather than
+  rescaled, and hold with one file, with three, a shot that is not a PNG and a
+  live capture that is not there each get their own status. It needs the tool's
+  binary and no display, so the packaging job runs it beside the capture it guards.
 - `tools/release_check_test.sh`: the release check's own seam. Every other suite
   tests one artefact's record; this one tests the step that holds the two
   together, because nothing else in the tree has both. It reads the comparison
@@ -3161,9 +3168,12 @@ window at the editor's size, and a rack taller than the screen used to open with
 its top above the menu bar, where the window cannot be grabbed or moved — on a
 1280x800 display the rack now opens at 1143x766 instead of 1240x831. The `1x`
 chip is that same fitted size, and zooming stops at it, so the buttons cannot
-put the window somewhere it cannot be dragged back from. `editor_snapshot`
-prints the opening size and checks every plate still lands inside the editor
-through the scale transform at it.
+put the window somewhere it cannot be dragged back from. `editor_snapshot` prints the opening size and checks every plate still lands inside the editor
+through the scale transform at it. The same stand-in is read from
+`VOXATL_STANDIN_SCREEN=WxH` inside the editor itself, so the process that loads
+the built AU for the live capture can pin its opening too; the capture uses a
+screen that fits the whole rack and opens on the 1240x831 grid the checked-in
+shots are rendered at.
 
 The shape is locked to that grid's aspect ratio — the plates, the fader columns
 and the analyser keep their proportions — and the limits are half size

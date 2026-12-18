@@ -4,6 +4,7 @@
 #include "EditorStamp.h" /* generated: the editor sources' SHA-256 */
 #include "dsp/VoiceChain.h" /* targetLatency: the figure the host is told */
 
+#include <cstdio>  /* sscanf, for the stood-in screen's size */
 #include <cstdlib> /* getenv, for the test's settings-file override */
 #include <fstream> /* the size log is written in binary, so no line-ending translation */
 
@@ -1779,19 +1780,25 @@ namespace {
     bool standInSet = false;
     juce::Rectangle<int> standInUser, standInTotal;
     double standInScale = 1.0;
-}
 
-void VoxAtlAudioProcessorEditor::setStandInScreen(juce::Rectangle<int> userArea,
-                                                  juce::Rectangle<int> totalArea, double scale) {
-    standInSet = true;
-    standInUser = userArea;
-    standInTotal = totalArea;
-    standInScale = scale > 0.0 ? scale : 1.0;
+    /* VOXATL_STANDIN_SCREEN=WxH stands a screen in through the environment, so
+       the render tool and the live capture (which loads the built AU into another
+       process) pin the opening size the same way. */
+    void readStandInScreenFromEnv() {
+        if (standInSet) return;
+        const char* env = std::getenv("VOXATL_STANDIN_SCREEN");
+        if (env == nullptr) return;
+        int w = 0, h = 0;
+        if (std::sscanf(env, "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0) return;
+        standInUser = { 0, 0, w, h };
+        standInTotal = { 0, 0, w + 72, h + 167 };
+        standInScale = 2.0;
+        standInSet = true;
+    }
 }
-
-void VoxAtlAudioProcessorEditor::clearStandInScreen() { standInSet = false; }
 
 juce::Rectangle<int> VoxAtlAudioProcessorEditor::fittingScreen() {
+    readStandInScreenFromEnv();
     if (standInSet) return standInUser;
     const auto& displays = juce::Desktop::getInstance().getDisplays();
     const auto mouse = juce::Desktop::getMousePosition();
@@ -2977,6 +2984,9 @@ void VoxAtlAudioProcessorEditor::logLock(const voxatl::Telemetry& t) {
 }
 
 void VoxAtlAudioProcessorEditor::timerCallback() {
+    // the turn is counted before anything is logged, so a line written on the
+    // first turn carries tick 1 rather than reading as a timer that never ran
+    ++tickCount;
     if (sizeLogPending) {
         sizeLogPending = false;
         logSize();
@@ -2984,7 +2994,6 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     // a heartbeat every 10 s: a heartbeat in the log means the editor's message
     // loop is running, so a host window that looks frozen can be told apart from
     // an editor that never got a chance to run
-    ++tickCount;
     const double uptime = (juce::Time::getMillisecondCounterHiRes() - openedAt) / 1000.0;
     if (uptime - lastHeartbeat >= 10.0) {
         lastHeartbeat = uptime;
