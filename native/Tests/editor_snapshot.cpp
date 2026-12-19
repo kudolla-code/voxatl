@@ -2321,6 +2321,32 @@ int main(int argc, char** argv) {
                     ++setProblems;
                     continue;
                 }
+                // editor-audio.png is a live audio state fitted to the screen,
+                // so it can differ between machines in both size and a small
+                // readout; each architecture's exact verify still compares it
+                // with its own copy. Report any difference here, do not count it.
+                if (name == "editor-audio.png") {
+                    if (here.getWidth() != there.getWidth() || here.getHeight() != there.getHeight()) {
+                        std::printf("sets: %s is %dx%d in %s and %dx%d in %s; its size follows the"
+                                    " screen, so it is reported rather than counted\n",
+                                    name.toRawUTF8(), here.getWidth(), here.getHeight(),
+                                    setLabel(shotSet).toRawUTF8(), there.getWidth(),
+                                    there.getHeight(), setLabel(otherSet).toRawUTF8());
+                    } else {
+                        const auto d = diffSetShots(here, there);
+                        const double share = d.total == 0 ? 0.0 : double(d.changed) / double(d.total);
+                        if (d.worst > kSetPixelTolerance || share > kSetChangedShare) {
+                            std::printf("sets: %s differs between the root's set and editor-arm64/"
+                                        " in its audio state: worst %d of 255 (limit %d), %lld of"
+                                        " %lld px past %d (%.2f%%, limit %.2f%%), reported rather"
+                                        " than counted\n",
+                                        name.toRawUTF8(), d.worst, kSetPixelTolerance, d.changed,
+                                        d.total, kShotTolerance, 100.0 * share,
+                                        100.0 * kSetChangedShare);
+                        }
+                    }
+                    continue;
+                }
                 if (here.getWidth() == there.getWidth() && here.getHeight() == there.getHeight()) {
                     const auto d = diffSetShots(here, there);
                     const double share = d.total == 0 ? 0.0 : double(d.changed) / double(d.total);
@@ -2335,14 +2361,6 @@ int main(int argc, char** argv) {
                                     100.0 * kSetChangedShare);
                         ++setProblems;
                     }
-                    continue;
-                }
-                if (name == "editor-audio.png") {
-                    std::printf("sets: %s is %dx%d in %s and %dx%d in %s; its size follows the"
-                                " screen, so it is reported rather than counted\n",
-                                name.toRawUTF8(), here.getWidth(), here.getHeight(),
-                                setLabel(shotSet).toRawUTF8(), there.getWidth(),
-                                there.getHeight(), setLabel(otherSet).toRawUTF8());
                     continue;
                 }
                 std::printf("  PROBLEM  %s is %dx%d in %s and %dx%d in %s, so the two sets are"

@@ -655,16 +655,18 @@ machine leaves the other set as the old picture, and the machine that reads it
 reports sixteen problems with nothing saying they are one change missing on the
 other side. The names and sizes catch a changed opening; the tolerant pixel check
 catches a same-size change that a refresh left behind. Across this tree's sets
-the largest difference between the architectures is 5 of 255 at any pixel (glyph
-rounding), and at most about 1.0% of pixels differ past the exact verify's 2-step
-tolerance, so the cross-set check allows up to 8 of 255 at any pixel and at most
-2% of pixels past 2. A visible change above 8 fails anywhere; a broad small shift
-below 8 still fails by its share. Each architecture's own verify stays pixel for
-pixel with the usual 2-step allowance, so the tolerant check does not weaken it.
-The audio shot is the exception: it is the whole rack at the size the window fits
-to, so a screen decides that size — 1226x822 at the root and 954x639 in
-`editor-arm64/` here — and its size difference is reported rather than counted;
-its pixels are skipped because the two pictures are different geometries. A tree
+the largest difference between the architectures on those shots is 5 of 255 at
+any pixel (glyph rounding), and at most about 1.0% of pixels differ past the
+exact verify's 2-step tolerance, so the cross-set check allows up to 8 of 255 at
+any pixel and at most 2% of pixels past 2. A visible change above 8 fails
+anywhere; a broad small shift below 8 still fails by its share. Each
+architecture's own verify stays pixel for pixel with the usual 2-step allowance,
+so the tolerant check does not weaken it. The audio shot is the exception: it is
+the whole rack at the size the window fits to and shows a live audio state. The
+suite pins both sets to the capture's 1440x900 stand-in, so both audio shots are
+1240x831, and any size or pixel difference in `editor-audio.png` is reported
+rather than counted; each architecture's own exact verify still compares it with
+its own copy. A tree
 that carries one set prints a line saying there is no second set to compare with;
 the machine that needs the other one still fails, naming the folder.
 The analyser shot gets no allowance either: its trace is eased per timer
