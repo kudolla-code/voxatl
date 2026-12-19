@@ -43,6 +43,7 @@ on:
       # the run just built: a refreshed picture has to wake the job that verifies
       # it.
       - "editor-*.png"
+      - "editor-arm64/**"
       - ".gitignore"
   workflow_dispatch:
 

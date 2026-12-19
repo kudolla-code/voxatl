@@ -26,9 +26,8 @@
 # 8-step limit, and a broad 3-step shift stays under that limit but moves too large
 # a share of the pixels, so both halves of the cross-set pixel rule are asked.
 # An arm64 set's provenance.txt is written by a refresh; verify checks its macOS
-# version/build before the pixel comparison, so a mismatch is one clear message
-# instead of sixteen unexplained pixel failures, and reports a runner image
-# difference when the macOS matches.
+# version/build and runner image before the pixel comparison, so a mismatch is
+# one clear message instead of sixteen unexplained pixel failures.
 #
 # It needs a built `editor_snapshot`: the packaging run builds one, and a tree
 # with native/build configured gets one made here. A bare checkout has neither,
@@ -247,9 +246,8 @@ fi
 
 # 4b. An arm64 set records the macOS version/build and runner image that drew
 #     it. A refresh writes provenance.txt beside the PNGs, and a verify whose
-#     recorded macOS differs from this machine reports that once instead of
-#     sixteen pixel failures; a runner image difference with the same macOS is
-#     reported but does not hide the pixel comparison.
+#     recorded macOS or runner image differs from this machine reports that once
+#     instead of sixteen pixel failures.
 prov="$work/arm/editor-arm64/provenance.txt"
 if [ -f "$prov" ]; then
     ok "an arm64 refresh writes provenance.txt beside the renders"
@@ -320,22 +318,34 @@ else
 fi
 rm -rf "$provenance_missing" "$work/provenance-missing-fresh"
 
+current_runner="$(sed -n 's/^runner image: //p' "$prov")"
+current_runner_version="$(sed -n 's/^runner image version: //p' "$prov")"
 provenance_image="$work/provenance-image"
 mkdir -p "$provenance_image"
 cp "$root"/editor-*.png "$provenance_image/"
 cp -R "$work/arm/editor-arm64" "$provenance_image/editor-arm64"
-sed 's/^runner image version: .*/runner image version: 19990101.0000.1/' \
+sed -e 's/^runner image: .*/runner image: macos-old/' \
+    -e 's/^runner image version: .*/runner image version: 19990101.0000.1/' \
     "$provenance_image/editor-arm64/provenance.txt" > "$work/provenance-image.txt" \
     && mv "$work/provenance-image.txt" "$provenance_image/editor-arm64/provenance.txt"
 VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-image-fresh" \
     "$bin" --verify "$provenance_image" > "$work/provenance-image.log" 2>&1
 rc=$?
-expect "a runner image difference with the same macOS still compares the pixels" 0 "$rc"
-if grep -Eq 'runner image [^ ]+ 19990101\.0000\.1; this run is runner image' "$work/provenance-image.log" \
-   && grep -Fq 'with the same macOS, so the pictures are still compared' "$work/provenance-image.log"; then
-    ok "and names the recorded and current runner images"
+expect "a recorded runner image that differs fails the verify" 1 "$rc"
+expect "and it is one clear problem, not sixteen pixel failures" 1 \
+    "$(grep -c '^  PROBLEM' "$work/provenance-image.log" || true)"
+if grep -Fq 'provenance.txt records runner image macos-old 19990101.0000.1' "$work/provenance-image.log" \
+   && grep -Fq "but this run is runner image $current_runner $current_runner_version" "$work/provenance-image.log" \
+   && grep -Fq 'refresh them with `editor_snapshot --refresh`' "$work/provenance-image.log"; then
+    ok "the message names the recorded and current runner images and how to refresh"
 else
-    fail "a runner image difference is not reported clearly: $(grep 'provenance:' "$work/provenance-image.log" | tr '\n' '|')"
+    fail "a runner image mismatch does not name both runner images and the refresh command: $(grep 'PROBLEM' "$work/provenance-image.log" | head -2 | tr '\n' '|')"
+fi
+if grep -Fq 'shots: not compared pixel for pixel because provenance.txt does not match this run' "$work/provenance-image.log" \
+   && ! grep -Eq '^  PROBLEM  editor-[a-z0-9]+\.png ' "$work/provenance-image.log"; then
+    ok "and the sixteen pixel comparisons are skipped rather than reported as editor failures"
+else
+    fail "a runner image mismatch still reports per-shot pixel failures: $(grep 'PROBLEM' "$work/provenance-image.log" | head -4 | tr '\n' '|')"
 fi
 rm -rf "$provenance_image" "$work/provenance-image-fresh"
 

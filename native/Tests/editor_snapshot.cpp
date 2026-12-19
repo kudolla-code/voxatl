@@ -31,8 +31,8 @@
    stale while the exact check still holds each set to its own pixels.
    An arm64 set also carries `provenance.txt`, written by `--refresh`, naming the
    macOS version/build and runner image that drew it; a verify checks that before
-   the pixel comparison so an OS update produces one clear message instead of
-   sixteen unexplained pixel failures.
+   the pixel comparison so an OS or runner image change produces one clear message
+   instead of sixteen unexplained pixel failures.
    VOXATL_SHOT_ARCH asks the binary about another architecture's folder, for the
    tests. */
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -289,9 +289,9 @@ void audit(juce::Component& root, const char* title) {
 std::vector<juce::String> writtenShots;
 
 /* The machine and runner image that drew an arm64 set. AppKit's glyph rounding
-   follows the macOS build, so a new OS can turn every checked-in arm64 shot
-   stale at once; the metadata lets verify say that instead of printing sixteen
-   pixel counts that look like an editor change. */
+   can change with the macOS build or runner image, so a new machine can turn
+   every checked-in arm64 shot stale at once; the metadata lets verify say that
+   instead of printing sixteen pixel counts that look like an editor change. */
 struct Provenance {
     juce::String osVersion, osBuild, image, imageVersion;
 };
@@ -2188,10 +2188,10 @@ int main(int argc, char** argv) {
                    + shotDir.getFullPathName().toStdString() + ", so nothing recorded on "
                    + shotArch + " is checked in for this run to compare with; record it on an "
                    + shotArch + " Mac with `editor_snapshot --refresh`");
-        // An OS update changes AppKit's glyph rounding, which would turn all
-        // sixteen shots into pixel problems with no hint that one update caused
-        // them. Check the recorded provenance first and, on a mismatch, report
-        // it once and leave the fresh render un-compared.
+        // An OS or runner image update can change AppKit's glyph rounding, which
+        // would turn all sixteen shots into pixel problems with no hint that one
+        // update caused them. Check the recorded provenance first and, on a
+        // mismatch, report it once and leave the fresh render un-compared.
         bool provenanceBlocked = false;
         if (!noSet && shotArch != "x86_64") {
             const auto provFile = shotSet.getChildFile("provenance.txt");
@@ -2224,11 +2224,15 @@ int main(int argc, char** argv) {
                 provenanceBlocked = true;
             } else if (recordedImage != current.image
                        || recordedImageVersion != current.imageVersion) {
-                std::printf("provenance: %s records macOS %s (%s) on runner image %s %s; this run is"
-                            " runner image %s %s with the same macOS, so the pictures are still compared\n",
-                            label.toRawUTF8(), recordedVersion.toRawUTF8(), recordedBuild.toRawUTF8(),
-                            recordedImage.toRawUTF8(), recordedImageVersion.toRawUTF8(),
-                            current.image.toRawUTF8(), current.imageVersion.toRawUTF8());
+                report(label.toStdString() + " records runner image "
+                       + recordedImage.toStdString() + " " + recordedImageVersion.toStdString()
+                       + " (macOS " + recordedVersion.toStdString() + " (" + recordedBuild.toStdString() + ")),"
+                       + " but this run is runner image " + current.image.toStdString() + " "
+                       + current.imageVersion.toStdString()
+                       + "; a runner image change can change glyph rendering, so the shots were not"
+                       " compared pixel for pixel; refresh them with `editor_snapshot --refresh` after"
+                       " looking at the fresh render");
+                provenanceBlocked = true;
             } else {
                 std::printf("provenance: %s matches this run (macOS %s (%s), runner image %s %s)\n",
                             label.toRawUTF8(), current.osVersion.toRawUTF8(),

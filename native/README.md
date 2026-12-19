@@ -692,15 +692,14 @@ with the macOS version and build (from `SystemVersion.plist`) and the GitHub
 runner image name and version (from `/Users/runner/imagedata.json` on a hosted
 runner, else `ImageOS`/`ImageVersion`, else `local`/`none`). The checked-in
 `editor-arm64/` records macOS 15.8.3 (24H241) on runner image `macos-15-arm64`
-version `20261207.0585.1`. `--verify` checks the recorded macOS version and
-build before comparing pixels: a missing or different value fails once, names
-the recorded and current macOS and runner images, and skips the sixteen pixel
-comparisons, so an OS update reads as one stale-provenance message rather than
-sixteen unexplained pixel failures. A runner image version change with the same
-macOS is reported in the provenance line but the pixels are still compared;
-refreshing the set on the new runner records it again. The suite drives a
-matching provenance, a changed macOS version, a missing `provenance.txt` and a
-runner-image-only change on a copied arm64 set.
+version `20261207.0585.1`. `--verify` checks the recorded macOS version,
+build, runner image and runner image version before comparing pixels: a missing
+or different value fails once, names the recorded and current macOS and runner
+images, and skips the sixteen pixel comparisons, so an OS or runner image update
+reads as one stale-provenance message rather than sixteen unexplained pixel
+failures; refreshing the set on the new runner records it again. The suite
+drives a matching provenance, a changed macOS version, a missing
+`provenance.txt` and a changed runner image on copied arm64 sets.
 
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
@@ -2304,9 +2303,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   to draw writes all sixteen renders there and names that folder, which is the
   folder the editor job uploads when the comparison fails. An arm64 refresh also
   writes `provenance.txt` naming the macOS version/build and runner image; the
-  suite checks that file, a changed macOS version failing as one clear problem
-  with no per-shot pixel failures, a missing file failing by name, and a
-  runner-image-only change reported while the pixels are still compared. On a copied pair of
+  suite checks that file, a changed macOS version or runner image failing as one
+  clear problem with no per-shot pixel failures, and a missing file failing by
+  name. On a copied pair of
   sets it drives the cross-set check: a name one set lacks, a shot resized, and
   a resampled audio shot give two problems and one reported difference, each
   naming both sides. It pins the same `VOXATL_STANDIN_SCREEN=1440x900` screen as
