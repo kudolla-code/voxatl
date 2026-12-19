@@ -25,8 +25,16 @@
    another architecture's live in an `editor-<arch>` folder beside them, and a
    machine whose folder is missing fails once, naming the folder and the command
    that records it, rather than sixteen times like an editor change.
-   `--refresh` writes only the running architecture's set. VOXATL_SHOT_ARCH asks
-   the binary about another architecture's folder, for the tests. */
+   `--refresh` writes only the running architecture's set. A verify also compares
+   the two sets with a tolerance wide enough for that glyph rounding, so a
+   pixel-only change refreshed on one architecture cannot leave the other set
+   stale while the exact check still holds each set to its own pixels.
+   An arm64 set also carries `provenance.txt`, written by `--refresh`, naming the
+   macOS version/build and runner image that drew it; a verify checks that before
+   the pixel comparison so an OS update produces one clear message instead of
+   sixteen unexplained pixel failures.
+   VOXATL_SHOT_ARCH asks the binary about another architecture's folder, for the
+   tests. */
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -280,6 +288,85 @@ void audit(juce::Component& root, const char* title) {
    draws it rather than in a second list that has to be kept in step. */
 std::vector<juce::String> writtenShots;
 
+/* The machine and runner image that drew an arm64 set. AppKit's glyph rounding
+   follows the macOS build, so a new OS can turn every checked-in arm64 shot
+   stale at once; the metadata lets verify say that instead of printing sixteen
+   pixel counts that look like an editor change. */
+struct Provenance {
+    juce::String osVersion, osBuild, image, imageVersion;
+};
+
+juce::String plistString(const juce::String& plist, const juce::String& key) {
+    const auto tag = "<key>" + key + "</key>";
+    const auto at = plist.indexOf(tag);
+    if (at < 0) return {};
+    const auto open = plist.indexOf(at + tag.length(), "<string>");
+    if (open < 0) return {};
+    const auto start = open + 8;
+    const auto close = plist.indexOf(start, "</string>");
+    if (close < 0) return {};
+    return plist.substring(start, close).trim();
+}
+
+juce::String imageDataField(const juce::String& data, const juce::String& label) {
+    const auto key = label + ": ";
+    const auto at = data.indexOf(key);
+    if (at < 0) return {};
+    auto value = data.substring(at + key.length());
+    for (int i = 0; i < value.length(); ++i) {
+        const auto c = value[i];
+        if (c == '\\' || c == '"' || c == '\n' || c == '\r') {
+            value = value.substring(0, i);
+            break;
+        }
+    }
+    return value.trim();
+}
+
+Provenance currentProvenance() {
+    Provenance p;
+    const auto plist = juce::File("/System/Library/CoreServices/SystemVersion.plist").loadFileAsString();
+    p.osVersion = plistString(plist, "ProductVersion");
+    p.osBuild = plistString(plist, "ProductBuildVersion");
+    if (p.osBuild.isEmpty()) p.osBuild = plistString(plist, "BuildVersion");
+    if (p.osVersion.isEmpty()) {
+        const auto name = juce::SystemStats::getOperatingSystemName();
+        p.osVersion = name.fromLastOccurrenceOf(" ", false, false).trim();
+    }
+    if (p.osBuild.isEmpty()) p.osBuild = "unknown";
+
+    juce::String imageData;
+    const auto homeImageData = juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+                                   .getChildFile("imagedata.json");
+    for (const auto& file : { juce::File("/Users/runner/imagedata.json"), homeImageData }) {
+        if (!file.existsAsFile()) continue;
+        imageData = file.loadFileAsString();
+        if (imageData.isNotEmpty()) break;
+    }
+    p.image = imageDataField(imageData, "Image");
+    p.imageVersion = imageDataField(imageData, "Version");
+    const auto envOs = juce::SystemStats::getEnvironmentVariable("ImageOS", {});
+    const auto envVersion = juce::SystemStats::getEnvironmentVariable("ImageVersion", {});
+    if (p.image.isEmpty())
+        p.image = envOs.isNotEmpty() ? envOs : (envVersion.isNotEmpty() ? "unknown" : "local");
+    if (p.imageVersion.isEmpty())
+        p.imageVersion = envVersion.isNotEmpty() ? envVersion : "none";
+    return p;
+}
+
+std::map<juce::String, juce::String> readProvenance(const juce::File& file) {
+    std::map<juce::String, juce::String> values;
+    if (!file.existsAsFile()) return values;
+    for (const auto& raw : juce::StringArray::fromLines(file.loadFileAsString())) {
+        const auto line = raw.trim();
+        if (line.isEmpty() || line.startsWith("#")) continue;
+        const auto colon = line.indexOfChar(':');
+        if (colon <= 0) continue;
+        values[line.substring(0, colon).trim()] = line.substring(colon + 1).trim();
+    }
+    return values;
+}
+
 /* Defined below with the verify's comparison, which counts the same pixels: the
    writer asks it what it is about to replace. */
 std::string shotChange(const juce::Image& fresh, const juce::Image& kept);
@@ -327,6 +414,21 @@ void snapshot(juce::Component& editor, const juce::File& file,
    is free to compress the same picture two ways. */
 constexpr int kShotTolerance = 2;
 
+/* The two sets were rendered on different architectures, so their pixels are close
+   but not equal where AppKit rounds glyph edges. Across this tree's sixteen shots
+   the largest step between the sets is 5 of 255, and the largest share of pixels
+   past the exact verify's 2-step tolerance is about 1.0%. A refreshed pixel-only
+   change is a real editor change, not rounding: allow up to 8 of 255 on any one
+   pixel and at most 2% of pixels past 2. A visible change past 8 fails anywhere;
+   a broad small shift fails by share, even when every pixel stays under 8. */
+constexpr int kSetPixelTolerance = 8;
+constexpr double kSetChangedShare = 0.02;
+
+struct SetDiff {
+    long long changed = 0, total = 0;
+    int worst = 0;
+};
+
 /* The count behind both the verify's refusal and the refresh's report: the pixel
    loop is the expensive part of either, and the two differ only in how they say
    it. A size change is not a count at all, so it is carried as the only fact
@@ -362,6 +464,28 @@ ShotDiff diffShots(const juce::Image& fresh, const juce::Image& kept) {
                 ++d.differing;
                 d.worst = std::max(d.worst, step);
             }
+        }
+    return d;
+}
+
+/* The same count between the two architectures' checked-in sets, for the tolerant
+   cross-set check. The size is checked before this is called; here every pixel is
+   counted, not only the ones past the exact tolerance, because the share of the
+   picture that moved is the second half of the rule. */
+SetDiff diffSetShots(const juce::Image& here, const juce::Image& there) {
+    SetDiff d;
+    const juce::Image::BitmapData a(here, juce::Image::BitmapData::readOnly);
+    const juce::Image::BitmapData b(there, juce::Image::BitmapData::readOnly);
+    d.total = (long long) a.width * a.height;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const auto pa = a.getPixelColour(x, y), pb = b.getPixelColour(x, y);
+            const int step = std::max({ std::abs(int(pa.getRed())   - int(pb.getRed())),
+                                        std::abs(int(pa.getGreen()) - int(pb.getGreen())),
+                                        std::abs(int(pa.getBlue())  - int(pb.getBlue())),
+                                        std::abs(int(pa.getAlpha()) - int(pb.getAlpha())) });
+            d.worst = std::max(d.worst, step);
+            if (step > kShotTolerance) ++d.changed;
         }
     return d;
 }
@@ -2015,6 +2139,27 @@ int main(int argc, char** argv) {
                        + std::to_string(left) + " px the last one was left at");
         }
     }
+    // The arm64 set records the machine and runner image that drew it. Do this
+    // after the snapshots, so the file only lands beside pictures this run wrote,
+    // and before the verification branch below, where it is checked.
+    if (refresh && shotArch != "x86_64") {
+        const auto p = currentProvenance();
+        const auto file = shotSet.getChildFile("provenance.txt");
+        const auto text = "# Written by `editor_snapshot --refresh`; checked by `editor_snapshot --verify`.\n"
+                          "macOS version: " + p.osVersion + "\n"
+                          "macOS build: " + p.osBuild + "\n"
+                          "runner image: " + p.image + "\n"
+                          "runner image version: " + p.imageVersion + "\n";
+        if (file.replaceWithText(text, false, false, "\n")) {
+            std::printf("\nprovenance %s: macOS %s (%s), runner image %s %s\n",
+                        file.getFullPathName().toRawUTF8(), p.osVersion.toRawUTF8(),
+                        p.osBuild.toRawUTF8(), p.image.toRawUTF8(), p.imageVersion.toRawUTF8());
+        } else {
+            report("could not write " + file.getFullPathName().toStdString()
+                   + " with the macOS version and runner image that drew this set");
+        }
+    }
+
     ::unsetenv("VOXATL_EDITOR_SETTINGS");
     scratchSettings.deleteFile();
     scratchDir.deleteRecursively();
@@ -2043,8 +2188,56 @@ int main(int argc, char** argv) {
                    + shotDir.getFullPathName().toStdString() + ", so nothing recorded on "
                    + shotArch + " is checked in for this run to compare with; record it on an "
                    + shotArch + " Mac with `editor_snapshot --refresh`");
+        // An OS update changes AppKit's glyph rounding, which would turn all
+        // sixteen shots into pixel problems with no hint that one update caused
+        // them. Check the recorded provenance first and, on a mismatch, report
+        // it once and leave the fresh render un-compared.
+        bool provenanceBlocked = false;
+        if (!noSet && shotArch != "x86_64") {
+            const auto provFile = shotSet.getChildFile("provenance.txt");
+            auto recorded = readProvenance(provFile);
+            const auto current = currentProvenance();
+            const auto recordedVersion = recorded["macOS version"];
+            const auto recordedBuild = recorded["macOS build"];
+            const auto recordedImage = recorded["runner image"];
+            const auto recordedImageVersion = recorded["runner image version"];
+            const auto label = shotSet.getFileName() + "/provenance.txt";
+            if (!provFile.existsAsFile()) {
+                report(label.toStdString() + " is missing, so this set does not record the macOS version"
+                       " and runner image that made it; record it on this machine with `editor_snapshot --refresh`");
+                provenanceBlocked = true;
+            } else if (recordedVersion.isEmpty() || recordedBuild.isEmpty()
+                       || recordedImage.isEmpty() || recordedImageVersion.isEmpty()) {
+                report(label.toStdString() + " does not record macOS version, macOS build, runner image and"
+                       " runner image version; record it on this machine with `editor_snapshot --refresh`");
+                provenanceBlocked = true;
+            } else if (recordedVersion != current.osVersion || recordedBuild != current.osBuild) {
+                report(label.toStdString() + " records macOS " + recordedVersion.toStdString()
+                       + " (" + recordedBuild.toStdString() + ") on runner image "
+                       + recordedImage.toStdString() + " " + recordedImageVersion.toStdString()
+                       + ", but this run is macOS " + current.osVersion.toStdString()
+                       + " (" + current.osBuild.toStdString() + ") on runner image "
+                       + current.image.toStdString() + " " + current.imageVersion.toStdString()
+                       + "; an OS update changes glyph rendering, so the shots were not compared pixel"
+                       " for pixel; refresh them with `editor_snapshot --refresh` after looking at the"
+                       " fresh render");
+                provenanceBlocked = true;
+            } else if (recordedImage != current.image
+                       || recordedImageVersion != current.imageVersion) {
+                std::printf("provenance: %s records macOS %s (%s) on runner image %s %s; this run is"
+                            " runner image %s %s with the same macOS, so the pictures are still compared\n",
+                            label.toRawUTF8(), recordedVersion.toRawUTF8(), recordedBuild.toRawUTF8(),
+                            recordedImage.toRawUTF8(), recordedImageVersion.toRawUTF8(),
+                            current.image.toRawUTF8(), current.imageVersion.toRawUTF8());
+            } else {
+                std::printf("provenance: %s matches this run (macOS %s (%s), runner image %s %s)\n",
+                            label.toRawUTF8(), current.osVersion.toRawUTF8(),
+                            current.osBuild.toRawUTF8(), current.image.toRawUTF8(),
+                            current.imageVersion.toRawUTF8());
+            }
+        }
         for (const auto& name : writtenShots) {
-            if (noSet) break;
+            if (noSet || provenanceBlocked) break;
             const auto fresh = outDir.getChildFile(name);
             const auto kept = shotSet.getChildFile(name);
             if (!kept.existsAsFile()) {
@@ -2081,11 +2274,13 @@ int main(int argc, char** argv) {
                 report(name.toStdString() + " is a checked-in editor screenshot no render writes, so nothing keeps it honest");
         }
 
-        // ---- the two sets have to hold the same names at the same sizes. A
-        // refresh records only the running architecture's set, so a missing name
-        // or a resized window left behind in the other set is caught here; the
-        // pixels still belong to each architecture's own verify.
-        // editor-audio.png is the exception: its size follows the screen.
+        // ---- the two sets have to hold the same names, the same sizes, and
+        // pictures of the same editor within glyph rounding. A refresh records
+        // only the running architecture's set, so a missing name, a resized
+        // window, or a pixel-only change left behind in the other set is caught
+        // here; each architecture's exact verify still holds its own set pixel
+        // for pixel. editor-audio.png is the exception: its size follows the
+        // screen, so its size difference is reported and its pixels are skipped.
         const juce::File otherSet = shotArch == "x86_64"
                                         ? shotDir.getChildFile("editor-arm64")
                                         : shotDir;
@@ -2126,8 +2321,22 @@ int main(int argc, char** argv) {
                     ++setProblems;
                     continue;
                 }
-                if (here.getWidth() == there.getWidth() && here.getHeight() == there.getHeight())
+                if (here.getWidth() == there.getWidth() && here.getHeight() == there.getHeight()) {
+                    const auto d = diffSetShots(here, there);
+                    const double share = d.total == 0 ? 0.0 : double(d.changed) / double(d.total);
+                    if (d.worst > kSetPixelTolerance || share > kSetChangedShare) {
+                        std::printf("  PROBLEM  %s differs between the root's set and editor-arm64/"
+                                    " beyond glyph rounding: worst %d of 255 (limit %d), %lld of"
+                                    " %lld px past %d (%.2f%%, limit %.2f%%); a refresh records one"
+                                    " architecture's set, so record the stale set on that"
+                                    " architecture with `editor_snapshot --refresh`\n",
+                                    name.toRawUTF8(), d.worst, kSetPixelTolerance, d.changed,
+                                    d.total, kShotTolerance, 100.0 * share,
+                                    100.0 * kSetChangedShare);
+                        ++setProblems;
+                    }
                     continue;
+                }
                 if (name == "editor-audio.png") {
                     std::printf("sets: %s is %dx%d in %s and %dx%d in %s; its size follows the"
                                 " screen, so it is reported rather than counted\n",
@@ -2149,8 +2358,11 @@ int main(int argc, char** argv) {
                         setLabel(otherSet).toRawUTF8(), setProblems);
         }
 
-        std::printf("shots: %d of %d checked-in image(s) match the editor\n",
-                    matched, int(writtenShots.size()));
+        if (provenanceBlocked)
+            std::printf("shots: not compared pixel for pixel because provenance.txt does not match this run\n");
+        else
+            std::printf("shots: %d of %d checked-in image(s) match the editor\n",
+                        matched, int(writtenShots.size()));
         if (problems == 0 && setProblems == 0) {
             outDir.deleteRecursively();
         } else {
@@ -2166,6 +2378,6 @@ int main(int argc, char** argv) {
 
     std::printf("\n%d layout problem(s)\n", problems);
     if (setProblems > 0)
-        std::printf("%d problem(s) between the two sets' names and sizes\n", setProblems);
+        std::printf("%d problem(s) between the two sets' names, sizes and pixels\n", setProblems);
     return problems == 0 && setProblems == 0 ? 0 : 1;
 }

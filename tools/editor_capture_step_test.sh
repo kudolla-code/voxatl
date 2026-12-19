@@ -3,14 +3,16 @@
 #
 #     bash tools/editor_capture_step_test.sh        (exit 0 = every check passed)
 #
-# The step that holds the shipped AU's editor to editor-band1.png once skipped
-# itself when there was no display or session, and a skip is a green run with no
-# check in it. It now fails instead, naming what was missing. That promise is the
-# whole of the step's value, and it lives in a workflow file that a later edit can
-# undo without any test noticing: this suite reads the body out of
+# The step that holds the shipped AU and VST3 editors to editor-band1.png once
+# skipped itself when there was no display or session, and a skip is a green run
+# with no check in it. It now fails instead, naming what was missing. That promise
+# is the whole of the step's value, and it lives in a workflow file that a later
+# edit can undo without any test noticing: this suite reads the body out of
 # clean-package.yml, runs it against stubbed `launchctl`, `pgrep` and `stat` and a
 # stub in place of the capture tool, and holds it to the sentence and the status
-# each way out must produce.
+# each way out must produce. It also holds the editor job's build step to both
+# VoxAtl_AU and VoxAtl_VST3, and the capture to calling the tool for both bundles
+# with their own logs and pictures.
 #
 # The four branches it was written for — no WindowServer, no login at the console,
 # no display for the process (the tool's exit 4) and an unreadable checked-in shot
@@ -31,6 +33,12 @@
 # The capture pins the editor to a stand-in screen so it opens on the 1240x831
 # grid with the shots; the tool refuses another geometry with exit 7, and case 12
 # holds the step to its own sentence for that.
+#
+# The editor job runs once on each architecture: macos-15 (arm64) keeps the name
+# `editor`, and macos-15-intel is the `editor-intel` entry. Both carry the same
+# steps, so the checks below drive one body on both `uname` answers, and the
+# matrix itself is read too: dropping either runner or giving both runs the same
+# failure-picture artifact name would lose one of the architecture checks.
 #
 # `uname` decides which shot the window is held to — the root render on x86_64, the
 # `editor-arm64/` one on arm64 — so it is stubbed like the session questions, and
@@ -104,8 +112,29 @@ if ! ruby -ryaml -e '
     File.write(ARGV[6], (install["if"] || "").to_s)
     before = spec["steps"].index(install) < spec["steps"].index(step)
     File.write(ARGV[7], before ? "before" : "after")
+    # Both architectures are one matrix job: the same step body runs on
+    # macos-15 (arm64) and macos-15-intel (x86_64), so each checked-in set and
+    # each live capture is verified on the machine whose rasteriser made it.
+    matrix = spec["strategy"].is_a?(Hash) ? spec["strategy"]["matrix"] : nil
+    entries = matrix.is_a?(Hash) && matrix["include"].is_a?(Array) ? matrix["include"] : []
+    File.write(ARGV[8], entries.map { |e| e.is_a?(Hash) ? e["runner"].to_s : "" }.join("\n") + "\n")
+    File.write(ARGV[9], entries.map { |e| e.is_a?(Hash) ? e["job_name"].to_s : "" }.join("\n") + "\n")
+    File.write(ARGV[10], (spec["runs-on"] || "").to_s)
+    File.write(ARGV[11], (spec["name"] || "").to_s)
+    uploads = spec["steps"].select do |s|
+      s.is_a?(Hash) && s["uses"].to_s.start_with?("actions/upload-artifact") &&
+        s["if"].to_s.strip == "failure() || cancelled()"
+    end
+    abort("no failure-picture upload step in the editor job") if uploads.empty?
+    File.write(ARGV[12], uploads.map { |s| (s["with"].is_a?(Hash) ? s["with"]["name"] : "").to_s }.join("\n") + "\n")
+    File.write(ARGV[13], (uploads.first["with"].is_a?(Hash) ? uploads.first["with"]["path"] : "").to_s)
+    build = spec["steps"].find { |s| s["name"].to_s =~ /build the AU/ }
+    abort("no editor build step") if build.nil? || !build["run"].is_a?(String)
+    File.write(ARGV[14], build["run"])
 ' "$root/.github/workflows/clean-package.yml" "$work/body.sh" "$work/if.txt" "$work/job.txt" "$work/jobs.txt" \
-    "$work/install-body.sh" "$work/install-if.txt" "$work/order.txt" 2> "$work/read.err"; then
+    "$work/install-body.sh" "$work/install-if.txt" "$work/order.txt" \
+    "$work/runners.txt" "$work/names.txt" "$work/runson.txt" "$work/job-name.txt" \
+    "$work/pictures.txt" "$work/upload-paths.txt" "$work/build-body.txt" 2> "$work/read.err"; then
     fail "the capture step could not be read from clean-package.yml: $(tr '\n' '|' < "$work/read.err")"
     summary
     exit 1
@@ -125,6 +154,39 @@ case "$(cat "$work/jobs.txt")" in
     editor) ok "no other job carries it, so there is one body to test" ;;
     *) fail "the capture step is carried by jobs '$(cat "$work/jobs.txt")', not by editor alone" ;;
 esac
+# The editor job's two arms: the arm64 run keeps the plain name and the Intel
+# run sits beside it on macos-15-intel, both spawned from the same step body.
+expect "the editor job runs once on macos-15 and once on macos-15-intel" \
+    $'macos-15\nmacos-15-intel' "$(cat "$work/runners.txt")"
+expect "the arm64 entry stays editor and the Intel entry is editor-intel" \
+    $'editor\neditor-intel' "$(cat "$work/names.txt")"
+expect "the job name comes from the matrix" '${{ matrix.job_name }}' "$(cat "$work/job-name.txt")"
+expect "the runner comes from the matrix" '${{ matrix.runner }}' "$(cat "$work/runson.txt")"
+pictures="$(cat "$work/pictures.txt")"
+case "$pictures" in
+    *'${{ matrix.runner }}'*)
+        ok "the failure pictures name the runner, so two failed runs do not collide"
+        ;;
+    *) fail "the failure pictures do not name the matrix runner (got: $(printf '%s' "$pictures" | tr '\n' '|'))" ;;
+esac
+# The failure upload is the only evidence left when a runner goes away: it has to
+# keep the capture log and the highlighted difference, not just the live picture.
+upload_paths="$(cat "$work/upload-paths.txt")"
+has "the failure upload keeps the AU capture log" \
+    "au-editor-capture.log" "$upload_paths"
+has "and the AU highlighted difference image" \
+    "au-editor-diff.png" "$upload_paths"
+has "and the AU live window" \
+    "au-editor-live.png" "$upload_paths"
+has "and the VST3 capture log" \
+    "vst3-editor-capture.log" "$upload_paths"
+has "and the VST3 highlighted difference image" \
+    "vst3-editor-diff.png" "$upload_paths"
+has "and the VST3 live window" \
+    "vst3-editor-live.png" "$upload_paths"
+build_body="$(cat "$work/build-body.txt")"
+has "the editor job builds the AU target" "VoxAtl_AU" "$build_body"
+has "and the VST3 target the second capture opens" "VoxAtl_VST3" "$build_body"
 expect "the step is unconditional apart from always()" "always()" "$(cat "$work/if.txt")"
 hasnt "the body has no continue-on-error of its own" "continue-on-error" "$(cat "$work/body.sh")"
 hasnt "the body never ends a run as a pass on its own" $'\nexit 0' "$(cat "$work/body.sh")"
@@ -148,9 +210,14 @@ expect "and it is unconditional too" "always()" "$(cat "$work/install-if.txt")"
 # directory the runner gives a step, so the step runs in this folder and the two
 # shots — the root's and the arm64 set's — are the empty files below.
 installed="$work/home/Library/Audio/Plug-Ins/Components/VoxAtl.component"
-mkdir -p "$work/bin-dir" "$work/path" "$installed" "$work/editor-arm64"
+vst3_fixture="$work/fixture-vst3/VoxAtl.vst3"
+mkdir -p "$work/bin-dir" "$work/path" "$installed" "$work/editor-arm64" \
+    "$vst3_fixture"
 sed -e "s#^bin=native/build/.*#bin=$work/bin-dir/plugin_editor_capture#" \
+    -e "s#^vst3=native/build/.*#vst3=$vst3_fixture#" \
     "$work/body.sh" > "$work/step.sh"
+has "the capture step loads the VST3 from its build bundle" \
+    "vst3=native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3" "$(cat "$work/body.sh")"
 if grep -q 'native/build/' "$work/step.sh"; then
     fail "the step still names native/build/ after the rewrite, so the stubs are not what it runs"
 else
@@ -182,6 +249,8 @@ printf '%s\n' "${ARCH:-x86_64}"
 STUB
 cat > "$work/bin-dir/plugin_editor_capture" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" >> "${TOOL_ARGS:-/dev/null}"
+printf 'tool says %s\n' "${TOOL_EXIT:-0}"
 exit "${TOOL_EXIT:-0}"
 STUB
 chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/path/uname" \
@@ -190,8 +259,9 @@ chmod +x "$work/path/launchctl" "$work/path/pgrep" "$work/path/stat" "$work/path
 run_step() { # run_step <owner> <server> <tool exit> -> step_rc and step_out
     # In $work, as a runner runs a step in the checkout: the shot is named relative
     # to it, and the two empty files above are the root's and the arm64 set's.
+    : > "$work/tool-args.txt"
     step_out="$(cd "$work" && PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" \
-        TOOL_EXIT="$3" ARCH="${ARCH:-x86_64}" \
+        TOOL_EXIT="$3" TOOL_ARGS="$work/tool-args.txt" ARCH="${ARCH:-x86_64}" \
         HOME="$work/home" RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
     step_rc=$?
 }
@@ -206,6 +276,15 @@ has "and the session is printed before anything else" \
 hasnt "and a green run carries no error line" "::error::" "$step_out"
 has "and an x86_64 machine is held to the render at the root" \
     "holding the live capture to editor-band1.png (x86_64)" "$step_out"
+has "and the AU capture matched at the root opening" \
+    "the AU capture matched editor-band1.png at the pinned 1240x831 opening" "$step_out"
+has "and the VST3 capture also matched" \
+    "the VST3 capture matched editor-band1.png at the pinned 1240x831 opening" "$step_out"
+args="$(cat "$work/tool-args.txt")"
+has "the AU call names the installed bundle and its own outputs" \
+    "$installed $work/temp/au-editor-live.png editor-band1.png $work/temp/au-editor-diff.png" "$args"
+has "and the VST3 call names the build bundle and its own outputs" \
+    "$vst3_fixture $work/temp/vst3-editor-live.png editor-band1.png $work/temp/vst3-editor-diff.png" "$args"
 
 # 2. No WindowServer: the runner cannot open a window at all, and the step says
 #    what is missing rather than going green with the comparison untaken.
@@ -260,9 +339,15 @@ has "and carries the tool's status" "(exit 1)" "$step_out"
 #    the editor was never looked at and the step says that, not that it differs.
 run_step runner yes 6
 expect "a load that opened another copy fails the step" 1 "$step_rc"
-has "and names the copy the registrar answered with" \
-    "::error::the registrar opened another copy of VoxAtl, not $installed" "$step_out"
+has "and names the bundle the copy was not" \
+    "::error::the capture opened another copy of VoxAtl, not $installed" "$step_out"
 hasnt "and does not accuse the editor of drawing something else" "is not the editor" "$step_out"
+if grep -Fq 'tool says 6' "$work/temp/au-editor-capture.log" 2>/dev/null \
+   && grep -Fq 'tool says 6' "$work/temp/vst3-editor-capture.log" 2>/dev/null; then
+    ok "and both capture logs keep the tool's exit 6 line"
+else
+    fail "exit 6 did not leave the tool's line in both capture logs"
+fi
 
 # 10. arm64: the live window is held to that architecture's own render, the one the
 #     runner's own `--refresh` recorded, so the glyph rounding is the same on both
@@ -296,15 +381,33 @@ has "and says the two pictures differ in geometry" \
     "::error::the live capture and editor-band1.png do not have the same geometry" "$step_out"
 has "and says the capture is pinned, not rescaled" "pinned to the 1240x831 grid and is not rescaled" "$step_out"
 hasnt "and does not accuse the editor of drawing something else" "is not the editor" "$step_out"
+if [ ! -e "$work/temp/au-editor-live.png" ] && [ ! -e "$work/temp/au-editor-diff.png" ] \
+    && [ ! -e "$work/temp/vst3-editor-live.png" ] && [ ! -e "$work/temp/vst3-editor-diff.png" ]; then
+    ok "an exit 7 run wrote no live picture or difference image for either format"
+else
+    fail "an exit 7 run left a live picture or difference image for the upload"
+fi
+has "and the capture log keeps the tool's own exit 7 line" \
+    "tool says 7" "$(cat "$work/temp/au-editor-capture.log" 2>/dev/null)"
 
-# 13. No AU where the install step leaves it: the step says nothing was installed,
-#    rather than blaming the display.
+# 13. No VST3 where the build leaves it: the step fails by name before either
+#     window opens, so a missing VST3 cannot hide behind a green AU capture.
+mv "$work/fixture-vst3" "$work/fixture-vst3-moved"
+run_step runner yes 0
+expect "a missing VST3 fails the step" 1 "$step_rc"
+has "and names the VST3 it did not find" \
+    "::error::the run did not build the VST3 at $vst3_fixture" "$step_out"
+hasnt "and runs no capture when the VST3 is missing" "tool says" "$step_out"
+mv "$work/fixture-vst3-moved" "$work/fixture-vst3"
+
+# 14. No AU where the install step leaves it: the step says nothing was installed,
+#     rather than blaming the display.
 rmdir "$installed"
 run_step runner yes 0
 expect "a missing AU fails the step" 1 "$step_rc"
 has "and says the AU was not installed" "::error::the run did not install the AU at $installed" "$step_out"
 
-# 14. No tool at the path: the step names the target that was not built.
+# 15. No tool at the path: the step names the target that was not built.
 mv "$work/bin-dir/plugin_editor_capture" "$work/bin-dir/gone"
 run_step runner yes 0
 expect "a missing capture tool fails the step" 1 "$step_rc"

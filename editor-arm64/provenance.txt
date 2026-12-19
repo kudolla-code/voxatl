@@ -1,0 +1,5 @@
+# Written by `editor_snapshot --refresh`; checked by `editor_snapshot --verify`.
+macOS version: 15.8.3
+macOS build: 24H241
+runner image: macos-15-arm64
+runner image version: 20261207.0585.1

@@ -11,7 +11,7 @@
 # and a number measured once, on one machine, is a claim rather than a gate. So
 # the tool compares two files when asked, with no bundle and no window:
 #
-#     plugin_editor_capture --hold <live.png> <checked-in.png>
+#     plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]
 #
 # and this suite drives that mode on pictures whose every cell it sets: a copy of
 # itself; one cell moved by 8, by 24 and by 25 of 255, which are the step either
@@ -126,6 +126,62 @@ write(os.path.join(out, "region.png"),
 write(os.path.join(out, "other.png"), invert=True)
 write(os.path.join(out, "half.png"), w=W // 2, h=H // 2, step=2)
 PY
+cat > "$work/check_diff.py" <<'PY'
+import struct, sys, zlib
+
+path = sys.argv[1]
+data = open(path, "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+pos, idat = 8, b""
+w = h = depth = ctype = None
+while pos < len(data):
+    length = struct.unpack(">I", data[pos:pos + 4])[0]
+    kind = data[pos + 4:pos + 8]
+    chunk = data[pos + 8:pos + 8 + length]
+    pos += 12 + length
+    if kind == b"IHDR":
+        w, h, depth, ctype, _, _, _ = struct.unpack(">IIBBBBB", chunk)
+    elif kind == b"IDAT":
+        idat += chunk
+assert depth == 8 and ctype in (2, 6), f"unexpected PNG format {depth}/{ctype}"
+bpp = 3 if ctype == 2 else 4
+stride = w * bpp
+raw = zlib.decompress(idat)
+rows, prev, p = [], bytearray(stride), 0
+for _ in range(h):
+    ft = raw[p]
+    p += 1
+    row = bytearray(raw[p:p + stride])
+    p += stride
+    for i in range(stride):
+        a = row[i - bpp] if i >= bpp else 0
+        b = prev[i]
+        c = prev[i - bpp] if i >= bpp else 0
+        if ft == 1:
+            row[i] = (row[i] + a) & 255
+        elif ft == 2:
+            row[i] = (row[i] + b) & 255
+        elif ft == 3:
+            row[i] = (row[i] + ((a + b) >> 1)) & 255
+        elif ft == 4:
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+            row[i] = (row[i] + pr) & 255
+        elif ft != 0:
+            raise ValueError(f"bad filter {ft}")
+    rows.append(row)
+    prev = row
+
+def pixel(x, y):
+    return tuple(rows[y][x * bpp:x * bpp + 3])
+
+assert (w, h) == (256, 160), f"size is {w}x{h}"
+changed = pixel(40, 40)
+unchanged = pixel(8, 8)
+assert changed == (255, 0, 0), f"changed cell is {changed}, not bright red"
+assert max(unchanged) <= 60, f"unchanged cell is {unchanged}, not dimmed"
+print(f"{w}x{h} changed {changed}, unchanged {unchanged}")
+PY
 if command -v python3 >/dev/null 2>&1 && python3 "$work/png.py" "$work" > "$work/png.log" 2>&1; then
     ok "the suite's pictures are on disk: a 16x10 grid of one colour per cell"
 else
@@ -215,8 +271,8 @@ has "and says nothing was compared" "nothing was compared" "$hold_out"
 "$bin" --hold "$work/base.png" > "$work/usage.log" 2>&1
 expect "hold with one file is a usage error" 2 "$?"
 has "and the usage names both ways in" "usage: plugin_editor_capture" "$(cat "$work/usage.log")"
-"$bin" --hold "$work/base.png" "$work/base.png" extra > "$work/usage2.log" 2>&1
-expect "hold with one file too many is a usage error" 2 "$?"
+"$bin" --hold "$work/base.png" "$work/base.png" extra another > "$work/usage2.log" 2>&1
+expect "hold with two files too many is a usage error" 2 "$?"
 printf 'not a picture\n' > "$work/notes.txt"
 hold "$work/base.png" "$work/notes.txt"
 expect "a shot that is not a PNG is refused as unreadable, not as a mismatch" 5 "$hold_rc"
@@ -225,6 +281,37 @@ has "and the sentence names the file it could not read" \
 has "and it says nothing was compared" "nothing was compared" "$hold_out"
 hold "$work/missing.png" "$work/base.png"
 expect "a live capture that is not there is a capture failure, not a mismatch" 1 "$hold_rc"
+
+# 10. A mismatch can leave a picture for a person to look at: the same size as
+#     the capture, the live window dimmed and the pixels past the visible step
+#     bright red. A pass and a geometry refusal write no difference file, so a
+#     stale or empty image is not uploaded as if there had been a comparison.
+diff="$work/diff.png"
+"$bin" --hold "$work/three.png" "$work/base.png" "$diff" > "$work/diff.log" 2>&1
+expect "a mismatch with a difference path still fails" 3 "$?"
+has "and says where it wrote the highlighted difference" \
+    "wrote highlighted difference $diff" "$(cat "$work/diff.log")"
+if [ -f "$diff" ] && python3 "$work/check_diff.py" "$diff" > "$work/diff-check.log" 2>&1; then
+    ok "the difference image is the capture's size, red where it changed and dim elsewhere"
+else
+    fail "the difference image is missing or wrong: $(tail -1 "$work/diff-check.log" 2>/dev/null)"
+fi
+pass_diff="$work/pass-diff.png"
+"$bin" --hold "$work/base.png" "$work/base.png" "$pass_diff" > "$work/pass-diff.log" 2>&1
+expect "a pass with a difference path still matches" 0 "$?"
+if [ ! -e "$pass_diff" ]; then
+    ok "a pass writes no difference image"
+else
+    fail "a pass wrote a difference image"
+fi
+geo_diff="$work/geo-diff.png"
+"$bin" --hold "$work/half.png" "$work/base.png" "$geo_diff" > "$work/geo-diff.log" 2>&1
+expect "a geometry refusal with a difference path still exits 7" 7 "$?"
+if [ ! -e "$geo_diff" ]; then
+    ok "a geometry refusal writes no difference image to overlay"
+else
+    fail "a geometry refusal wrote a difference image"
+fi
 
 summary
 [ "$failures" -eq 0 ]

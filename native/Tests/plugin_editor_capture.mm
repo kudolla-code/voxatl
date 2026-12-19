@@ -9,12 +9,17 @@
    pixels. The window belongs to this process, so no screen-recording permission
    is involved (and nothing deprecated is used).
 
-   Usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png>]
-          plugin_editor_capture --hold <live.png> <checked-in.png>
+   Usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]
+          plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]
 
    `--hold` runs the comparison alone, on two files, with no bundle and no window:
    the rule below is what the packaging job's verdict rests on, and this is how a
    machine with no display can ask it (tools/editor_hold_test.sh does).
+
+   On a mismatch (exit 3), the optional difference path receives a same-size
+   picture: the live capture dimmed, with every pixel past kCellVisible painted
+   bright red. A geometry refusal (exit 7) writes no difference image because the
+   two pictures cannot be overlaid.
 
    With a checked-in shot the capture is compared against it, because the image
    the documentation shows is an offscreen render of the sources while the file
@@ -60,6 +65,12 @@ namespace {
 constexpr int kPinnedScreenW = 1440, kPinnedScreenH = 900;
 constexpr int kGridW = 1240, kGridH = 831;
 
+int pixelStep(juce::Colour a, juce::Colour b) {
+    return std::max({ std::abs(int(a.getRed())   - int(b.getRed())),
+                      std::abs(int(a.getGreen()) - int(b.getGreen())),
+                      std::abs(int(a.getBlue())  - int(b.getBlue())) });
+}
+
 /* A capture that is one flat colour means the plug-in's view did not draw into
    the cached representation; better to say so than to save a black rectangle. */
 bool looksBlank(const juce::File& file) {
@@ -71,6 +82,13 @@ bool looksBlank(const juce::File& file) {
         for (int x = 0; x < image.getWidth(); x += 5)
             if (pixels.getPixelColour(x, y) != first) return false;
     return true;
+}
+
+bool writePng(const juce::Image& image, const juce::File& out) {
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    juce::PNGImageFormat writer;
+    return stream.openedOk() && writer.writeImageToStream(image, stream);
 }
 
 bool captureWithAppKit(juce::Component& component, const juce::File& out, juce::String& how) {
@@ -105,11 +123,7 @@ bool captureWithAppKit(juce::Component& component, const juce::File& out, juce::
         image = image.rescaled(pointW, pointH, juce::Graphics::highResamplingQuality);
         how += " -> " + juce::String(pointW) + "x" + juce::String(pointH) + " points";
     }
-    out.deleteFile();
-    juce::FileOutputStream stream(out);
-    juce::PNGImageFormat writer;
-    if (!stream.openedOk() || !writer.writeImageToStream(image, stream)) return false;
-    return true;
+    return writePng(image, out);
 }
 
 /* Every image of this bundle's name dyld has mapped, in load order. Snapshot it
@@ -183,9 +197,7 @@ Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
     for (int y = 0; y < a.height; ++y)
         for (int x = 0; x < a.width; ++x) {
             const auto pa = a.getPixelColour(x, y), pb = b.getPixelColour(x, y);
-            const int step = std::max({ std::abs(int(pa.getRed())   - int(pb.getRed())),
-                                        std::abs(int(pa.getGreen()) - int(pb.getGreen())),
-                                        std::abs(int(pa.getBlue())  - int(pb.getBlue())) });
+            const int step = pixelStep(pa, pb);
             if (step > kCellVisible) ++h.differing;
             h.worst = std::max(h.worst, step);
             moved += step;
@@ -200,9 +212,7 @@ Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
     for (int y = 0; y < gh; ++y)
         for (int x = 0; x < gw; ++x) {
             const auto pa = ga.getPixelColour(x, y), pb = gb.getPixelColour(x, y);
-            const int step = std::max({ std::abs(int(pa.getRed())   - int(pb.getRed())),
-                                        std::abs(int(pa.getGreen()) - int(pb.getGreen())),
-                                        std::abs(int(pa.getBlue())  - int(pb.getBlue())) });
+            const int step = pixelStep(pa, pb);
             ++h.cells;
             if (step > kCellVisible) ++h.cellsOff;
             h.cellWorst = std::max(h.cellWorst, step);
@@ -210,10 +220,34 @@ Held holdAgainst(const juce::Image& live, const juce::Image& shot) {
     return h;
 }
 
+/* A reader's picture of the failure: the live capture dimmed so the window is
+   still recognisable, with the pixels past the visible step painted bright red.
+   The threshold is the same kCellVisible the verdict uses. */
+bool writeHighlightedDiff(const juce::Image& live, const juce::Image& shot, const juce::File& file) {
+    if (live.getWidth() != shot.getWidth() || live.getHeight() != shot.getHeight()) return false;
+    juce::Image diff(juce::Image::ARGB, live.getWidth(), live.getHeight(), true);
+    const juce::Image::BitmapData a(live, juce::Image::BitmapData::readOnly);
+    const juce::Image::BitmapData b(shot, juce::Image::BitmapData::readOnly);
+    const juce::Image::BitmapData d(diff, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const auto pa = a.getPixelColour(x, y), pb = b.getPixelColour(x, y);
+            if (pixelStep(pa, pb) > kCellVisible) {
+                d.setPixelColour(x, y, juce::Colour(0xffff0000));
+            } else {
+                d.setPixelColour(x, y, juce::Colour::fromRGB(
+                    (juce::uint8) ((int(pa.getRed()) * 3) / 10),
+                    (juce::uint8) ((int(pa.getGreen()) * 3) / 10),
+                    (juce::uint8) ((int(pa.getBlue()) * 3) / 10)));
+            }
+        }
+    return writePng(diff, file);
+}
+
 /* The verdict, said the same way whether the picture came from a window or from a
    file: one sentence a reader can act on, plus the status the step reads. */
 int reportHeld(const juce::Image& live, const juce::Image& shot, const juce::File& shotFile,
-               const juce::File& capture) {
+               const juce::File& capture, const juce::File& diffFile) {
     if (live.getWidth() != shot.getWidth() || live.getHeight() != shot.getHeight()) {
         std::fprintf(stderr,
                      "%s: the live capture is %dx%d and the checked-in shot is %dx%d, "
@@ -238,6 +272,13 @@ int reportHeld(const juce::Image& live, const juce::Image& shot, const juce::Fil
                  shotFile.getFileName().toRawUTF8(), h.cellsOff, h.cells, h.cellWorst,
                  kCellsAllowed, h.differing, h.total, share, h.meanStep,
                  capture.getFullPathName().toRawUTF8());
+    if (diffFile != juce::File {}) {
+        if (writeHighlightedDiff(live, shot, diffFile))
+            std::printf("wrote highlighted difference %s\n", diffFile.getFullPathName().toRawUTF8());
+        else
+            std::fprintf(stderr, "the highlighted difference could not be written to %s\n",
+                         diffFile.getFullPathName().toRawUTF8());
+    }
     return 3;
 }
 
@@ -248,7 +289,7 @@ public:
 
     void initialise(const juce::String&) override {
         const auto args = juce::StringArray::fromTokens(getCommandLineParameters(), true);
-        if (args.size() < 2 || args.size() > 3) {
+        if (args.size() < 2 || args.size() > 4) {
             printUsage();
             finish(2);
             return;
@@ -259,12 +300,13 @@ public:
         // measured on one machine has to be asked again. One file is a usage
         // error rather than a read of an argument that is not there.
         if (args[0] == "--hold") {
-            if (args.size() != 3) {
+            if (args.size() < 3 || args.size() > 4) {
                 printUsage();
                 finish(2);
                 return;
             }
             const juce::File liveFile { args[1] }, shotFile { args[2] };
+            const juce::File diffFile { args.size() == 4 ? args[3] : juce::String {} };
             const auto shotImage = juce::ImageFileFormat::loadFrom(shotFile);
             if (shotImage.isNull()) {
                 std::fprintf(stderr, "%s is not a PNG the capture can be held to, so "
@@ -280,13 +322,13 @@ public:
                 finish(1);
                 return;
             }
-            finish(reportHeld(liveImage, shotImage, shotFile, liveFile));
+            finish(reportHeld(liveImage, shotImage, shotFile, liveFile, diffFile));
             return;
         }
 
         const juce::File bundle { args[0] };
         out = juce::File { args[1] };
-        if (args.size() == 3) {
+        if (args.size() >= 3) {
             held = juce::File { args[2] };
             shot = juce::ImageFileFormat::loadFrom(held);
             if (shot.isNull()) {
@@ -297,6 +339,7 @@ public:
                 return;
             }
         }
+        if (args.size() == 4) diffOut = juce::File { args[3] };
         if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
             std::fprintf(stderr, "no display: a plug-in's editor cannot be opened here\n");
             finish(4);
@@ -423,7 +466,7 @@ public:
                 finish(1);
                 return;
             }
-            finish(reportHeld(live, shot, held, out));
+            finish(reportHeld(live, shot, held, out, diffOut));
         });
     }
 
@@ -437,8 +480,8 @@ public:
 private:
     static void printUsage() {
         std::fprintf(stderr,
-                     "usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png>]\n"
-                     "       plugin_editor_capture --hold <live.png> <checked-in.png>\n");
+                     "usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]\n"
+                     "       plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]\n");
     }
 
     void finish(int code) {
@@ -451,6 +494,7 @@ private:
     std::unique_ptr<juce::DocumentWindow> window;
     juce::File out;
     juce::File held;
+    juce::File diffOut;
     juce::File scratchDir;
     juce::Image shot;
 };

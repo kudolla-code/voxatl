@@ -21,7 +21,14 @@
 # so a reviewed change refreshed on one machine leaves the other set as the old
 # picture, and that machine then reports sixteen problems with no hint. A copied
 # pair with a missing name, a resized shot and the screen-sized audio shot at the
-# other machine's size drives what that check says.
+# other machine's size drives what that check says. Another copied pair damages
+# the set this machine does not read: a rotated shot has pixels past the tolerant
+# 8-step limit, and a broad 3-step shift stays under that limit but moves too large
+# a share of the pixels, so both halves of the cross-set pixel rule are asked.
+# An arm64 set's provenance.txt is written by a refresh; verify checks its macOS
+# version/build before the pixel comparison, so a mismatch is one clear message
+# instead of sixteen unexplained pixel failures, and reports a runner image
+# difference when the macOS matches.
 #
 # It needs a built `editor_snapshot`: the packaging run builds one, and a tree
 # with native/build configured gets one made here. A bare checkout has neither,
@@ -72,7 +79,7 @@ fi
 #    after is the other half: a verify renders into a scratch folder, so a run
 #    that wrote into the folder it was asking about would pass while making the
 #    answer true.
-before="$( cd "$root" && shasum editor-*.png editor-arm64/*.png 2>/dev/null | shasum | cut -d' ' -f1 )"
+before="$( cd "$root" && shasum editor-*.png editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
 "$bin" --verify "$root" > "$work/verified.log" 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/verified.log"; then
@@ -80,7 +87,7 @@ if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the ed
 else
     fail "the checked-in screenshots do not match the editor (exit $rc): $(grep -E 'PROBLEM|shots:' "$work/verified.log" | head -4 | tr '\n' '|')"
 fi
-after="$( cd "$root" && shasum editor-*.png editor-arm64/*.png 2>/dev/null | shasum | cut -d' ' -f1 )"
+after="$( cd "$root" && shasum editor-*.png editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
 if [ "$before" = "$after" ]; then
     ok "a verify leaves the folder it is checking untouched"
 else
@@ -225,6 +232,100 @@ else
     fail "the recorded set does not count 16 of 16: $(grep 'shots:' "$work/arm-recheck.log" | tail -1)"
 fi
 
+# 4b. An arm64 set records the macOS version/build and runner image that drew
+#     it. A refresh writes provenance.txt beside the PNGs, and a verify whose
+#     recorded macOS differs from this machine reports that once instead of
+#     sixteen pixel failures; a runner image difference with the same macOS is
+#     reported but does not hide the pixel comparison.
+prov="$work/arm/editor-arm64/provenance.txt"
+if [ -f "$prov" ]; then
+    ok "an arm64 refresh writes provenance.txt beside the renders"
+else
+    fail "an arm64 refresh wrote no provenance.txt"
+fi
+expect "provenance records the macOS version that made the set" \
+    "macOS version: $(sw_vers -productVersion)" "$(grep -m1 '^macOS version: ' "$prov" 2>/dev/null)"
+if grep -Eq '^macOS build: .+' "$prov" 2>/dev/null \
+   && grep -Eq '^runner image: .+' "$prov" 2>/dev/null \
+   && grep -Eq '^runner image version: .+' "$prov" 2>/dev/null; then
+    ok "and names the macOS build and runner image with its version"
+else
+    fail "provenance does not name the macOS build and runner image: $(tr '\n' '|' < "$prov" 2>/dev/null)"
+fi
+if grep -Fq "provenance: editor-arm64/provenance.txt matches this run" "$work/arm-recheck.log"; then
+    ok "a matching verify says the recorded provenance matches this run"
+else
+    fail "a matching verify does not report matching provenance: $(grep 'provenance:' "$work/arm-recheck.log" | tr '\n' '|')"
+fi
+
+os_now="$(sw_vers -productVersion)"
+build_now="$(sw_vers -buildVersion)"
+provenance_old="$work/provenance-old"
+mkdir -p "$provenance_old"
+cp "$root"/editor-*.png "$provenance_old/"
+cp -R "$work/arm/editor-arm64" "$provenance_old/editor-arm64"
+sed 's/^macOS version: .*/macOS version: 14.0/; s/^macOS build: .*/macOS build: 23A000/' \
+    "$provenance_old/editor-arm64/provenance.txt" > "$work/provenance-edited.txt" \
+    && mv "$work/provenance-edited.txt" "$provenance_old/editor-arm64/provenance.txt"
+VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-fresh" \
+    "$bin" --verify "$provenance_old" > "$work/provenance-old.log" 2>&1
+rc=$?
+expect "a recorded macOS version that differs fails the verify" 1 "$rc"
+expect "and it is one clear problem, not sixteen pixel failures" 1 \
+    "$(grep -c '^  PROBLEM' "$work/provenance-old.log" || true)"
+if grep -Fq 'provenance.txt records macOS 14.0 (23A000)' "$work/provenance-old.log" \
+   && grep -Fq "but this run is macOS $os_now ($build_now)" "$work/provenance-old.log" \
+   && grep -Fq 'refresh them with `editor_snapshot --refresh`' "$work/provenance-old.log"; then
+    ok "the message names the recorded and current macOS versions and how to refresh"
+else
+    fail "an OS provenance mismatch does not name both macOS versions and the refresh command: $(grep 'PROBLEM' "$work/provenance-old.log" | head -2 | tr '\n' '|')"
+fi
+if grep -Fq 'shots: not compared pixel for pixel because provenance.txt does not match this run' "$work/provenance-old.log" \
+   && ! grep -Eq '^  PROBLEM  editor-[a-z0-9]+\.png ' "$work/provenance-old.log"; then
+    ok "and the sixteen pixel comparisons are skipped rather than reported as editor failures"
+else
+    fail "an OS provenance mismatch still reports per-shot pixel failures: $(grep 'PROBLEM' "$work/provenance-old.log" | head -4 | tr '\n' '|')"
+fi
+rm -rf "$provenance_old" "$work/provenance-fresh"
+
+provenance_missing="$work/provenance-missing"
+mkdir -p "$provenance_missing"
+cp "$root"/editor-*.png "$provenance_missing/"
+cp -R "$work/arm/editor-arm64" "$provenance_missing/editor-arm64"
+rm -f "$provenance_missing/editor-arm64/provenance.txt"
+VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-missing-fresh" \
+    "$bin" --verify "$provenance_missing" > "$work/provenance-missing.log" 2>&1
+rc=$?
+expect "an arm64 set with no provenance.txt fails the verify" 1 "$rc"
+expect "and it is one problem naming the missing record" 1 \
+    "$(grep -c '^  PROBLEM' "$work/provenance-missing.log" || true)"
+if grep -Fq 'editor-arm64/provenance.txt is missing' "$work/provenance-missing.log" \
+   && grep -Fq 'record it on this machine with `editor_snapshot --refresh`' "$work/provenance-missing.log"; then
+    ok "and says which provenance file is missing and how to write it"
+else
+    fail "missing provenance is not named with the refresh command: $(grep 'PROBLEM' "$work/provenance-missing.log" | head -2 | tr '\n' '|')"
+fi
+rm -rf "$provenance_missing" "$work/provenance-missing-fresh"
+
+provenance_image="$work/provenance-image"
+mkdir -p "$provenance_image"
+cp "$root"/editor-*.png "$provenance_image/"
+cp -R "$work/arm/editor-arm64" "$provenance_image/editor-arm64"
+sed 's/^runner image version: .*/runner image version: 19990101.0000.1/' \
+    "$provenance_image/editor-arm64/provenance.txt" > "$work/provenance-image.txt" \
+    && mv "$work/provenance-image.txt" "$provenance_image/editor-arm64/provenance.txt"
+VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-image-fresh" \
+    "$bin" --verify "$provenance_image" > "$work/provenance-image.log" 2>&1
+rc=$?
+expect "a runner image difference with the same macOS still compares the pixels" 0 "$rc"
+if grep -Eq 'runner image [^ ]+ 19990101\.0000\.1; this run is runner image' "$work/provenance-image.log" \
+   && grep -Fq 'with the same macOS, so the pictures are still compared' "$work/provenance-image.log"; then
+    ok "and names the recorded and current runner images"
+else
+    fail "a runner image difference is not reported clearly: $(grep 'provenance:' "$work/provenance-image.log" | tr '\n' '|')"
+fi
+rm -rf "$provenance_image" "$work/provenance-image-fresh"
+
 # 5. The two sets have to be two pictures of one editor: the same sixteen names,
 #    each at the same size. A refresh records only the architecture it runs on, so
 #    a reviewed change refreshed on one machine leaves the other set as the old
@@ -237,38 +338,163 @@ if command -v sips >/dev/null 2>&1; then
     mkdir -p "$pair"
     cp "$root"/editor-*.png "$pair/"
     cp -R "$root/editor-arm64" "$pair/editor-arm64"
+    # Damage the set this machine does not read, so the verify's own-architecture
+    # comparison stays green and only the cross-set check answers.
+    case "$(uname -m)" in
+        arm64)
+            own_label="editor-arm64/"
+            other_label="the root's set"
+            other_dir="$pair"
+            own_audio="954x639"
+            ;;
+        *)
+            own_label="the root's set"
+            other_label="editor-arm64/"
+            other_dir="$pair/editor-arm64"
+            own_audio="1226x822"
+            ;;
+    esac
     # a name one set has and the other does not
-    rm -f "$pair/editor-arm64/editor-mark.png"
+    rm -f "$other_dir/editor-mark.png"
     # a picture at another size, which is what a changed window size does
-    sips --resampleHeightWidth 96 96 "$pair/editor-arm64/editor-eq.png" >/dev/null 2>&1
+    sips --resampleHeightWidth 96 96 "$other_dir/editor-eq.png" >/dev/null 2>&1
     # the screen-sized shot, at the other machine's opening size
-    sips --resampleHeightWidth 700 1000 "$pair/editor-arm64/editor-audio.png" >/dev/null 2>&1
+    sips --resampleHeightWidth 700 1000 "$other_dir/editor-audio.png" >/dev/null 2>&1
     VOXATL_SHOT_FRESH= "$bin" --verify "$pair" > "$work/pair.log" 2>&1
     rc=$?
     expect "a set that disagrees with the other's names and sizes fails the verify" 1 "$rc"
     expect "and it is one problem per disagreement, not sixteen" 2 \
         "$(grep -c '^  PROBLEM' "$work/pair.log" || true)"
-    if grep -Fq "PROBLEM  editor-mark.png is in the root's set and not in editor-arm64/" "$work/pair.log"; then
+    if grep -Fq "PROBLEM  editor-mark.png is in $own_label and not in $other_label" "$work/pair.log"; then
         ok "a name only one set has is named, with the side it is missing from"
     else
         fail "a name missing from one set is not named by both sides: $(grep 'PROBLEM' "$work/pair.log" | head -2 | tr '\n' '|')"
     fi
-    if grep -Fq "PROBLEM  editor-eq.png is 2424x504 in the root's set and 96x96 in editor-arm64/" "$work/pair.log"; then
+    if grep -Fq "PROBLEM  editor-eq.png is 2424x504 in $own_label and 96x96 in $other_label" "$work/pair.log"; then
         ok "a size that moved names both sizes, so the copy that is out of date is clear"
     else
         fail "a size that moved does not name both sizes: $(grep 'PROBLEM  editor-eq' "$work/pair.log" | tr '\n' '|')"
     fi
-    if grep -Fq "sets: editor-audio.png is 1226x822 in the root's set and 1000x700 in editor-arm64/" "$work/pair.log"; then
+    if grep -Fq "sets: editor-audio.png is $own_audio in $own_label and 1000x700 in $other_label" "$work/pair.log"; then
         ok "the screen-sized shot's difference is reported, not counted as a problem"
     else
         fail "the audio shot's size difference is not reported: $(grep 'editor-audio' "$work/pair.log" | tr '\n' '|')"
     fi
-    if grep -Fq "sets: 16 name(s) in the root's set and editor-arm64/, 2 problem(s) between them" "$work/pair.log"; then
+    if grep -Fq "sets: 16 name(s) in $own_label and $other_label, 2 problem(s) between them" "$work/pair.log"; then
         ok "and the count says what the two sets hold and what is wrong between them"
     else
         fail "the set summary is not 16 names and 2 problems: $(grep '^sets:' "$work/pair.log" | tr '\n' '|')"
     fi
     rm -rf "$pair" "$(sed -n 's/^the fresh render is in //p' "$work/pair.log")"
+
+    # 5b. A same-size pixel change in the other set: the running machine's own
+    #     verify stays green, but the tolerant cross-set pixel check refuses it.
+    pixel_pair="$work/pixel-pair"
+    mkdir -p "$pixel_pair"
+    cp "$root"/editor-*.png "$pixel_pair/"
+    cp -R "$root/editor-arm64" "$pixel_pair/editor-arm64"
+    case "$(uname -m)" in
+        arm64) pixel_target="$pixel_pair/editor-eq.png" ;;
+        *) pixel_target="$pixel_pair/editor-arm64/editor-eq.png" ;;
+    esac
+    sips -r 180 "$pixel_target" --out "$work/pixel-turned.png" >/dev/null 2>&1 \
+        && mv "$work/pixel-turned.png" "$pixel_target"
+    VOXATL_SHOT_FRESH= "$bin" --verify "$pixel_pair" > "$work/pixel-pair.log" 2>&1
+    rc=$?
+    expect "a same-size pixel change in one set fails the cross-set check" 1 "$rc"
+    expect "and it is one problem, not an own-architecture mismatch" 1 \
+        "$(grep -c '^  PROBLEM' "$work/pixel-pair.log" || true)"
+    if grep -Eq "PROBLEM  editor-eq\\.png differs between the root's set and editor-arm64/ beyond glyph rounding: worst [0-9]+ of 255 \\(limit 8\\), [0-9]+ of [0-9]+ px past 2 \\([0-9.]+%, limit 2\\.00%\\)" "$work/pixel-pair.log"; then
+        ok "the changed file and both tolerance limits are named"
+    else
+        fail "the rotated shot is not named with both tolerance limits: $(grep 'PROBLEM  editor-eq' "$work/pixel-pair.log" | tr '\n' '|')"
+    fi
+    if grep -Fq '1 problem(s) between them' "$work/pixel-pair.log"; then
+        ok "and the set summary counts it as one problem"
+    else
+        fail "the pixel problem is not in the set summary: $(grep '^sets:' "$work/pixel-pair.log" | tr '\n' '|')"
+    fi
+    rm -rf "$pixel_pair" "$(sed -n 's/^the fresh render is in //p' "$work/pixel-pair.log")"
+
+    # 5c. The tolerant rule has two halves: a broad small shift stays under the
+    #     8-step pixel limit but moves too large a share past the exact 2-step
+    #     tolerance, so it still fails.
+    cat > "$work/shift_png.py" <<'PY'
+import struct, sys, zlib
+path = sys.argv[1]
+data = open(path, 'rb').read()
+assert data[:8] == b'\x89PNG\r\n\x1a\n'
+pos, idat = 8, b''
+while pos < len(data):
+    n = struct.unpack('>I', data[pos:pos + 4])[0]
+    kind = data[pos + 4:pos + 8]
+    chunk = data[pos + 8:pos + 8 + n]
+    pos += 12 + n
+    if kind == b'IHDR':
+        w, h, depth, ctype, _, _, inter = struct.unpack('>IIBBBBB', chunk)
+    elif kind == b'IDAT':
+        idat += chunk
+assert depth == 8 and ctype in (2, 6) and inter == 0
+bpp = 3 if ctype == 2 else 4
+raw = zlib.decompress(idat)
+stride = w * bpp
+rows, prev, p = [], bytearray(stride), 0
+for _ in range(h):
+    ft = raw[p]; p += 1
+    row = bytearray(raw[p:p + stride]); p += stride
+    for i in range(stride):
+        a = row[i - bpp] if i >= bpp else 0
+        b = prev[i]; c = prev[i - bpp] if i >= bpp else 0
+        if ft == 1:
+            row[i] = (row[i] + a) & 255
+        elif ft == 2:
+            row[i] = (row[i] + b) & 255
+        elif ft == 3:
+            row[i] = (row[i] + ((a + b) >> 1)) & 255
+        elif ft == 4:
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            row[i] = (row[i] + (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 255
+        elif ft != 0:
+            raise ValueError(ft)
+    rows.append(row); prev = row
+out = bytearray()
+for row in rows:
+    out.append(0)
+    for i in range(0, len(row), bpp):
+        out.extend(min(255, row[i + k] + 3) for k in range(3))
+        if bpp == 4:
+            out.append(row[i + 3])
+def chunk(kind, body):
+    return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xffffffff)
+ihdr = struct.pack('>IIBBBBB', w, h, 8, ctype, 0, 0, 0)
+open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr)
+                     + chunk(b'IDAT', zlib.compress(bytes(out), 9)) + chunk(b'IEND', b''))
+PY
+    subtle_pair="$work/subtle-pair"
+    mkdir -p "$subtle_pair"
+    cp "$root"/editor-*.png "$subtle_pair/"
+    cp -R "$root/editor-arm64" "$subtle_pair/editor-arm64"
+    case "$(uname -m)" in
+        arm64) subtle_target="$subtle_pair/editor-mark.png" ;;
+        *) subtle_target="$subtle_pair/editor-arm64/editor-mark.png" ;;
+    esac
+    if command -v python3 >/dev/null 2>&1 \
+        && python3 "$work/shift_png.py" "$subtle_target" > "$work/shift.log" 2>&1; then
+        ok "the suite made a broad 3-step change in one same-size shot"
+    else
+        fail "the subtle change could not be made: $(tail -1 "$work/shift.log" 2>/dev/null)"
+    fi
+    VOXATL_SHOT_FRESH= "$bin" --verify "$subtle_pair" > "$work/subtle-pair.log" 2>&1
+    rc=$?
+    expect "a broad small change under the pixel limit still fails by its share" 1 "$rc"
+    expect "and it is one problem, not an own-architecture mismatch" 1 \
+        "$(grep -c '^  PROBLEM' "$work/subtle-pair.log" || true)"
+    if grep -Eq "PROBLEM  editor-mark\\.png differs between the root's set and editor-arm64/ beyond glyph rounding: worst [0-8] of 255 \\(limit 8\\), [0-9]+ of [0-9]+ px past 2 \\([0-9.]+%, limit 2\\.00%\\)" "$work/subtle-pair.log"; then
+        ok "the small shift is named under the 8-step limit, with the share over 2%"
+    else
+        fail "the small shift is not named as a share problem: $(grep 'PROBLEM  editor-mark' "$work/subtle-pair.log" | tr '\n' '|')"
+    fi
+    rm -rf "$subtle_pair" "$(sed -n 's/^the fresh render is in //p' "$work/subtle-pair.log")"
 fi
 
 # 6. The stand-in screen is the editor's own hook, and a screen that fits the
