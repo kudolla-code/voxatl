@@ -39,6 +39,12 @@ set -u
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$root/tools/keep-logs.sh"
 
+# The audio shot is the rack at the width it fits to its screen, so it follows
+# the display unless the screen is pinned. Stand in the same 1440x900 screen the
+# live capture uses: every runner then renders the checked-in 1240x831 audio
+# shot instead of a size that changes with the machine.
+export VOXATL_STANDIN_SCREEN="${VOXATL_STANDIN_SCREEN:-1440x900}"
+
 checks=0
 failures=0
 ok()   { checks=$((checks + 1)); printf 'ok    %s\n' "$1"; }
@@ -110,7 +116,8 @@ kept_set="$work/kept"
 case "$(uname -m)" in
     arm64) kept_set="$work/kept/editor-arm64"
            mkdir -p "$kept_set"
-           cp "$root"/editor-arm64/*.png "$kept_set/";;
+           cp "$root"/editor-arm64/*.png "$kept_set/"
+           cp "$root/editor-arm64/provenance.txt" "$kept_set/";;
 esac
 if command -v sips >/dev/null 2>&1; then
     sips -r 180 "$kept_set/editor-eq.png" --out "$work/turned.png" >/dev/null 2>&1 \
@@ -173,6 +180,12 @@ rm -rf "$fresh_named"
 rc=$?
 expect "a refresh writes the checked-in copies" 0 "$rc"
 expect "all 16 shots are written back" 16 "$(ls "$kept_set"/editor-*.png | wc -l | tr -d ' ')"
+# A refresh writes only the running architecture's set. On arm64 the root copy
+# in this fixture is the other set; bring it up to the refreshed arm64 pictures
+# so the recheck tests the refresh instead of the fixture's old damaged pair.
+if [ "$(uname -m)" = arm64 ]; then
+    cp "$kept_set"/editor-*.png "$work/kept/"
+fi
 # The write says what it replaced: the share of the picture, not just a count,
 # because that is the number a reviewer reads to decide whether this was the
 # change they meant. The turned-over copy is the case that matters — its size is
@@ -340,18 +353,17 @@ if command -v sips >/dev/null 2>&1; then
     cp -R "$root/editor-arm64" "$pair/editor-arm64"
     # Damage the set this machine does not read, so the verify's own-architecture
     # comparison stays green and only the cross-set check answers.
+    own_audio="1240x831"
     case "$(uname -m)" in
         arm64)
             own_label="editor-arm64/"
             other_label="the root's set"
             other_dir="$pair"
-            own_audio="954x639"
             ;;
         *)
             own_label="the root's set"
             other_label="editor-arm64/"
             other_dir="$pair/editor-arm64"
-            own_audio="1226x822"
             ;;
     esac
     # a name one set has and the other does not

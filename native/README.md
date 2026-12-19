@@ -2306,13 +2306,15 @@ anchored to their logs by `Tools/readme_counts.py`.
   with no per-shot pixel failures, a missing file failing by name, and a
   runner-image-only change reported while the pixels are still compared. On a copied pair of
   sets it drives the cross-set check: a name one set lacks, a shot resized, and
-  the screen-sized audio shot at the other machine's opening size give two
-  problems and one reported difference, each naming both sides. It also damages
+  a resampled audio shot give two problems and one reported difference, each
+  naming both sides. It pins the same `VOXATL_STANDIN_SCREEN=1440x900` screen as
+  the live capture, so the screen-fitted audio shot renders at 1240x831 on any
+  runner instead of following the runner's display. It also damages
   one same-size shot in the set the running machine does not read — a rotation
   moves pixels above the 8-step limit, and a small shift of 3 per channel stays
   under that limit but moves too large a share — and requires each to fail,
   naming the shot as stale between the root's set and `editor-arm64/`. It also runs the
-audit under `VOXATL_STANDIN_SCREEN=1440x900` and requires the opening to land on
+audit under that stand-in screen and requires the opening to land on
 the 1240x831 grid, the screen the live capture pins itself to. It needs the
   binary the packaging run builds, and a tree without one is told the command
   rather than passing on nothing.
