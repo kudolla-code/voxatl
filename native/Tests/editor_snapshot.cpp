@@ -308,63 +308,36 @@ juce::String plistString(const juce::String& plist, const juce::String& key) {
     return plist.substring(start, close).trim();
 }
 
-juce::String imageDataField(const juce::String& data, const juce::String& label) {
-    const auto key = label + ": ";
-    const auto at = data.indexOf(key);
-    if (at < 0) return {};
-    auto value = data.substring(at + key.length());
-    for (int i = 0; i < value.length(); ++i) {
-        const auto c = value[i];
-        if (c == '\\' || c == '"' || c == '\n' || c == '\r') {
-            value = value.substring(0, i);
-            break;
-        }
-    }
-    return value.trim();
-}
-
 Provenance currentProvenance() {
     Provenance p;
     const auto plist = juce::File("/System/Library/CoreServices/SystemVersion.plist").loadFileAsString();
     p.osVersion = plistString(plist, "ProductVersion");
     p.osBuild = plistString(plist, "ProductBuildVersion");
-    if (p.osBuild.isEmpty()) p.osBuild = plistString(plist, "BuildVersion");
-    if (p.osVersion.isEmpty()) {
-        const auto name = juce::SystemStats::getOperatingSystemName();
-        p.osVersion = name.fromLastOccurrenceOf(" ", false, false).trim();
-    }
-    if (p.osBuild.isEmpty()) p.osBuild = "unknown";
-
-    juce::String imageData;
-    const auto homeImageData = juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-                                   .getChildFile("imagedata.json");
-    for (const auto& file : { juce::File("/Users/runner/imagedata.json"), homeImageData }) {
-        if (!file.existsAsFile()) continue;
-        imageData = file.loadFileAsString();
-        if (imageData.isNotEmpty()) break;
-    }
-    p.image = imageDataField(imageData, "Image");
-    p.imageVersion = imageDataField(imageData, "Version");
-    const auto envOs = juce::SystemStats::getEnvironmentVariable("ImageOS", {});
-    const auto envVersion = juce::SystemStats::getEnvironmentVariable("ImageVersion", {});
-    if (p.image.isEmpty())
-        p.image = envOs.isNotEmpty() ? envOs : (envVersion.isNotEmpty() ? "unknown" : "local");
-    if (p.imageVersion.isEmpty())
-        p.imageVersion = envVersion.isNotEmpty() ? envVersion : "none";
+    const auto imageData = juce::JSON::parse(
+        juce::File("/Users/runner/imagedata.json").loadFileAsString());
+    p.image = imageData.getProperty("Image", "").toString();
+    p.imageVersion = imageData.getProperty("Version", "").toString();
+    if (p.image.isEmpty()) p.image = "local";
+    if (p.imageVersion.isEmpty()) p.imageVersion = "none";
     return p;
 }
 
-std::map<juce::String, juce::String> readProvenance(const juce::File& file) {
-    std::map<juce::String, juce::String> values;
-    if (!file.existsAsFile()) return values;
+Provenance readProvenance(const juce::File& file) {
+    Provenance p;
+    if (!file.existsAsFile()) return p;
     for (const auto& raw : juce::StringArray::fromLines(file.loadFileAsString())) {
         const auto line = raw.trim();
         if (line.isEmpty() || line.startsWith("#")) continue;
         const auto colon = line.indexOfChar(':');
         if (colon <= 0) continue;
-        values[line.substring(0, colon).trim()] = line.substring(colon + 1).trim();
+        const auto key = line.substring(0, colon).trim();
+        const auto value = line.substring(colon + 1).trim();
+        if (key == "macOS version") p.osVersion = value;
+        else if (key == "macOS build") p.osBuild = value;
+        else if (key == "runner image") p.image = value;
+        else if (key == "runner image version") p.imageVersion = value;
     }
-    return values;
+    return p;
 }
 
 /* Defined below with the verify's comparison, which counts the same pixels: the
@@ -2195,43 +2168,30 @@ int main(int argc, char** argv) {
         bool provenanceBlocked = false;
         if (!noSet && shotArch != "x86_64") {
             const auto provFile = shotSet.getChildFile("provenance.txt");
-            auto recorded = readProvenance(provFile);
+            const auto recorded = readProvenance(provFile);
             const auto current = currentProvenance();
-            const auto recordedVersion = recorded["macOS version"];
-            const auto recordedBuild = recorded["macOS build"];
-            const auto recordedImage = recorded["runner image"];
-            const auto recordedImageVersion = recorded["runner image version"];
             const auto label = shotSet.getFileName() + "/provenance.txt";
             if (!provFile.existsAsFile()) {
                 report(label.toStdString() + " is missing, so this set does not record the macOS version"
                        " and runner image that made it; record it on this machine with `editor_snapshot --refresh`");
                 provenanceBlocked = true;
-            } else if (recordedVersion.isEmpty() || recordedBuild.isEmpty()
-                       || recordedImage.isEmpty() || recordedImageVersion.isEmpty()) {
+            } else if (recorded.osVersion.isEmpty() || recorded.osBuild.isEmpty()
+                       || recorded.image.isEmpty() || recorded.imageVersion.isEmpty()) {
                 report(label.toStdString() + " does not record macOS version, macOS build, runner image and"
                        " runner image version; record it on this machine with `editor_snapshot --refresh`");
                 provenanceBlocked = true;
-            } else if (recordedVersion != current.osVersion || recordedBuild != current.osBuild) {
-                report(label.toStdString() + " records macOS " + recordedVersion.toStdString()
-                       + " (" + recordedBuild.toStdString() + ") on runner image "
-                       + recordedImage.toStdString() + " " + recordedImageVersion.toStdString()
+            } else if (recorded.osVersion != current.osVersion || recorded.osBuild != current.osBuild
+                       || recorded.image != current.image
+                       || recorded.imageVersion != current.imageVersion) {
+                report(label.toStdString() + " records macOS " + recorded.osVersion.toStdString()
+                       + " (" + recorded.osBuild.toStdString() + ") on runner image "
+                       + recorded.image.toStdString() + " " + recorded.imageVersion.toStdString()
                        + ", but this run is macOS " + current.osVersion.toStdString()
                        + " (" + current.osBuild.toStdString() + ") on runner image "
                        + current.image.toStdString() + " " + current.imageVersion.toStdString()
-                       + "; an OS update changes glyph rendering, so the shots were not compared pixel"
-                       " for pixel; refresh them with `editor_snapshot --refresh` after looking at the"
-                       " fresh render");
-                provenanceBlocked = true;
-            } else if (recordedImage != current.image
-                       || recordedImageVersion != current.imageVersion) {
-                report(label.toStdString() + " records runner image "
-                       + recordedImage.toStdString() + " " + recordedImageVersion.toStdString()
-                       + " (macOS " + recordedVersion.toStdString() + " (" + recordedBuild.toStdString() + ")),"
-                       + " but this run is runner image " + current.image.toStdString() + " "
-                       + current.imageVersion.toStdString()
-                       + "; a runner image change can change glyph rendering, so the shots were not"
-                       " compared pixel for pixel; refresh them with `editor_snapshot --refresh` after"
-                       " looking at the fresh render");
+                       + "; an OS or runner image change can change glyph rendering, so the shots"
+                       " were not compared pixel for pixel; refresh them with `editor_snapshot --refresh`"
+                       " after looking at the fresh render");
                 provenanceBlocked = true;
             } else {
                 std::printf("provenance: %s matches this run (macOS %s (%s), runner image %s %s)\n",

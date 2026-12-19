@@ -334,8 +334,8 @@ rc=$?
 expect "a recorded runner image that differs fails the verify" 1 "$rc"
 expect "and it is one clear problem, not sixteen pixel failures" 1 \
     "$(grep -c '^  PROBLEM' "$work/provenance-image.log" || true)"
-if grep -Fq 'provenance.txt records runner image macos-old 19990101.0000.1' "$work/provenance-image.log" \
-   && grep -Fq "but this run is runner image $current_runner $current_runner_version" "$work/provenance-image.log" \
+if grep -Fq "provenance.txt records macOS $os_now ($build_now) on runner image macos-old 19990101.0000.1" "$work/provenance-image.log" \
+   && grep -Fq "but this run is macOS $os_now ($build_now) on runner image $current_runner $current_runner_version;" "$work/provenance-image.log" \
    && grep -Fq 'refresh them with `editor_snapshot --refresh`' "$work/provenance-image.log"; then
     ok "the message names the recorded and current runner images and how to refresh"
 else

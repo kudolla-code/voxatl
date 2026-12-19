@@ -690,16 +690,16 @@ second-hand copy.
 An arm64 set also carries `provenance.txt` beside its PNGs. `--refresh` writes it
 with the macOS version and build (from `SystemVersion.plist`) and the GitHub
 runner image name and version (from `/Users/runner/imagedata.json` on a hosted
-runner, else `ImageOS`/`ImageVersion`, else `local`/`none`). The checked-in
-`editor-arm64/` records macOS 15.8.3 (24H241) on runner image `macos-15-arm64`
-version `20261207.0585.1`. `--verify` checks the recorded macOS version,
-build, runner image and runner image version before comparing pixels: a missing
-or different value fails once, names the recorded and current macOS and runner
-images, and skips the sixteen pixel comparisons, so an OS or runner image update
-reads as one stale-provenance message rather than sixteen unexplained pixel
-failures; refreshing the set on the new runner records it again. The suite
-drives a matching provenance, a changed macOS version, a missing
-`provenance.txt` and a changed runner image on copied arm64 sets.
+runner, else `local`/`none`). The checked-in `editor-arm64/` records macOS 15.8.3
+(24H241) on runner image `macos-15-arm64` version `20261207.0585.1`. `--verify`
+checks the recorded macOS version, build, runner image and runner image version
+before comparing pixels: a missing or different value fails once, names the
+recorded and current macOS and runner images, and skips the sixteen pixel
+comparisons, so an OS or runner image update reads as one stale-provenance
+message rather than sixteen unexplained pixel failures; refreshing the set on
+the new runner records it again. The suite drives a matching provenance, a
+changed macOS version, a missing `provenance.txt` and a changed runner image on
+copied arm64 sets.
 
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
