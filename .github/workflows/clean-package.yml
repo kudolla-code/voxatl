@@ -58,7 +58,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # "Clean" is the claim this job exists to check, so it is stated first: no
       # seeded stage, no build tree, no fetched JUCE, nothing modified. A checkout
@@ -193,7 +193,7 @@ jobs:
           commit="$(bash tools/juce_pin.sh)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v4
         with:
           # Fetched, not vendored: .gitignore carries this path, so the clean-tree
           # assertions above and below do not see what the restore put there.
@@ -296,7 +296,7 @@ jobs:
       # manifest is thrown away with it.
       - name: the record and the run's log, when it failed or was cancelled
         if: failure() || cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: clean-package-record
           path: |
@@ -316,7 +316,7 @@ jobs:
       # reason above: the 143 stop is the manifest nobody else has a copy of.
       - name: the logs the run's messages point at, when it failed or was cancelled
         if: failure() || cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: clean-package-logs
           path: dist/logs
@@ -348,7 +348,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # First, and before any build: this reads the capture step out of this file
       # and drives its failure branches against a stubbed session, so a red run
@@ -372,7 +372,7 @@ jobs:
           set -euo pipefail
           echo "commit=$(bash tools/juce_pin.sh)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v4
         with:
           path: native/third_party/JUCE
           key: juce-${{ steps.juce.outputs.commit }}
@@ -417,7 +417,7 @@ jobs:
 
       - if: always()
         name: the arm64 renders, for whoever commits them
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: editor-arm64
           path: ${{ runner.temp }}/recorded/editor-arm64
@@ -628,7 +628,7 @@ jobs:
       # to upload and the failed step already says why.
       - if: failure() || cancelled()
         name: the pictures the editor checks drew, when they failed
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           # The runner names differ, so two failed matrix runs do not try to upload
           # to one artifact name, which upload-artifact v4 refuses.
