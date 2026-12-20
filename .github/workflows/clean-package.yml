@@ -43,6 +43,7 @@ on:
       # the run just built: a refreshed picture has to wake the job that verifies
       # it.
       - "editor-*.png"
+      - "editor-provenance.txt"
       - "editor-arm64/**"
       - ".gitignore"
   workflow_dispatch:
@@ -334,8 +335,11 @@ jobs:
   # Both entries run the same steps: `editor` on macos-15 is arm64 and verifies
   # editor-arm64/ and the arm64 live capture, while `editor-intel` on
   # macos-15-intel is x86_64 and verifies the root renders and holds the live
-  # capture to editor-band1.png. fail-fast is off because these are independent
-  # architecture checks: a red machine should not cancel the other one's run.
+  # capture to editor-band1.png. Each entry names the architecture it expects,
+  # and a step before the build fails when `uname -m` answers anything else, so
+  # a runner that moved to another architecture cannot pass on the wrong
+  # renders. fail-fast is off because these are independent architecture
+  # checks: a red machine should not cancel the other one's run.
   editor:
     name: ${{ matrix.job_name }}
     strategy:
@@ -344,12 +348,29 @@ jobs:
         include:
           - job_name: editor
             runner: macos-15
+            arch: arm64
           - job_name: editor-intel
             runner: macos-15-intel
+            arch: x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      # A runner label is a request, not a promise. If it points at another
+      # architecture, the checked-in renders and the live capture would be
+      # compared on the wrong machine, so fail before anything is built.
+      - name: the runner has the architecture this job expects
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          if [ "$arch" != "$EXPECTED_ARCH" ]; then
+            echo "::error::this job expects $EXPECTED_ARCH, but this runner is $arch; the editor checks must run on the architecture whose renders they verify"
+            exit 1
+          fi
+          echo "runner architecture $arch matches the expected $EXPECTED_ARCH"
 
       # First, and before any build: this reads the capture step out of this file
       # and drives its failure branches against a stubbed session, so a red run
@@ -440,6 +461,9 @@ jobs:
           # is told where to draw so the job can upload what it drew instead of a
           # pixel count alone. A failed step keeps the folder; a green one uploads
           # nothing.
+          for p in editor-provenance.txt editor-arm64/provenance.txt; do
+            [ -f "$p" ] || { echo "::error::the checked-in provenance $p is missing, so the matching set cannot be verified"; exit 1; }
+          done
           export VOXATL_SHOT_FRESH="$RUNNER_TEMP/editor-fresh"
           rm -rf "$VOXATL_SHOT_FRESH"
           bash tools/editor_shots_test.sh
@@ -528,7 +552,15 @@ jobs:
           vst3_diff="$RUNNER_TEMP/vst3-editor-diff.png"
           au_live="$RUNNER_TEMP/au-editor-live.png"
           vst3_live="$RUNNER_TEMP/vst3-editor-live.png"
-          rm -f "$au_log" "$vst3_log" "$au_live" "$au_diff" "$vst3_live" "$vst3_diff"
+          au_resized_live="$RUNNER_TEMP/au-editor-resized.png"
+          vst3_resized_live="$RUNNER_TEMP/vst3-editor-resized.png"
+          au_resized_diff="$RUNNER_TEMP/au-editor-resized-diff.png"
+          vst3_resized_diff="$RUNNER_TEMP/vst3-editor-resized-diff.png"
+          cross_log="$RUNNER_TEMP/au-vst3-resized-compare.log"
+          cross_diff="$RUNNER_TEMP/au-vst3-resized-diff.png"
+          rm -f "$au_log" "$vst3_log" "$au_live" "$au_diff" "$vst3_live" "$vst3_diff" \
+            "$au_resized_live" "$vst3_resized_live" "$au_resized_diff" "$vst3_resized_diff" \
+            "$cross_log" "$cross_diff"
           fail_capture() {
             printf '::error::%s\n' "$*"
             exit 1
@@ -556,19 +588,25 @@ jobs:
           vst3=native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3
           [ -d "$au" ] || fail_capture "the run did not install the AU at $au, so there is nothing for the capture to load"
           [ -d "$vst3" ] || fail_capture "the run did not build the VST3 at $vst3, so there is nothing for the capture to load"
-          # The picture the live window is held to is the one this machine's own
+          # The pictures the live window is held to are the ones this machine's own
           # renderer made: AppKit rounds glyph edges differently on arm64, so the
           # x86_64 render at the root differs from what an arm64 Mac paints before
           # the editor is considered at all, and that difference was spending the
           # two cells the rule leaves for a real change. The sixteen renders are a
           # set per architecture already, so the arm64 runner is held to
           # editor-arm64/, and a machine with no set of its own fails here by name
-          # rather than comparing against the other one's pixels.
+          # rather than comparing against the other one's pixels. Both the opening
+          # editor and the resized editor are held to their own checked-in render.
           arch="$(uname -m)"
           shot="editor-band1.png"
-          [ "$arch" = "x86_64" ] || shot="editor-$arch/$shot"
+          resized_shot="editor-scaled.png"
+          [ "$arch" = "x86_64" ] || {
+            shot="editor-$arch/$shot"
+            resized_shot="editor-$arch/$resized_shot"
+          }
           [ -f "$shot" ] || fail_capture "no $shot for this $arch machine: the live capture is held to the picture that machine's own renderer made, so nothing was compared with the AU or VST3 this run built (editor_snapshot --refresh writes the running architecture's set)"
-          echo "holding the live capture to $shot ($arch)"
+          [ -f "$resized_shot" ] || fail_capture "no $resized_shot for this $arch machine: the resized capture is held to the picture that machine's own renderer made, so nothing compared the resized AU or VST3 this run built (editor_snapshot --refresh writes the running architecture's set)"
+          echo "holding the live capture to $shot at 1240x831 and $resized_shot at 620x415 ($arch)"
           # The step above compares the installed copy with the build and has
           # auval load it, and neither says which file answered when the description
           # was opened: an Audio Unit is chosen by description, so a system-wide
@@ -577,19 +615,22 @@ jobs:
           # the tool checks the image dyld mapped for both formats and exits 6 if it
           # is not the bundle named. Each format's log prints the binary it opened.
           errors=0
-          check_capture() { # check_capture <format> <bundle> <log> <live> <diff>
+          check_capture() { # check_capture <format> <bundle> <log> <live> <diff> <resized-live> <resized-diff>
             format="$1"
             bundle="$2"
             log="$3"
             live="$4"
             diff="$5"
+            resized_live="$6"
+            resized_diff="$7"
             status=0
-            "$bin" "$bundle" "$live" "$shot" "$diff" > "$log" 2>&1 \
+            "$bin" "$bundle" "$live" "$shot" "$diff" \
+              "$resized_live" "$resized_shot" "$resized_diff" > "$log" 2>&1 \
               || status=$?
             cat "$log"
             message=""
             if [ "$status" -eq 0 ]; then
-              echo "the $format capture matched $shot at the pinned 1240x831 opening"
+              echo "the $format capture matched $shot at the pinned 1240x831 opening and $resized_shot at the resized 620x415 editor"
               return 0
             fi
             case "$status" in
@@ -597,36 +638,49 @@ jobs:
                 message="the capture opened another copy of VoxAtl, not $bundle, so nothing in the window was the bundle this run built; the copy it opened is named above. Remove the other install or make this run's copy the one it loads."
                 ;;
               4)
-                message="no display for this process: the shipped $format's editor cannot be opened, so nothing compared it with $shot (the session above is not one a window can join)"
+                message="no display for this process: the shipped $format's editor cannot be opened, so nothing compared it with the checked-in shots (the session above is not one a window can join)"
                 ;;
               5)
                 # An unreadable shot is not a mismatch: nothing was compared, so
                 # the file is what failed and the editor is not accused of drawing
                 # something else.
-                message="$shot cannot be read as a picture, so nothing compared the $format this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
+                message="a checked-in shot cannot be read as a picture, so nothing compared the $format this run built with it — the checked-in shot is what failed, not the editor (the line above names the file)"
                 ;;
               7)
-                message="the live capture and $shot do not have the same geometry, so nothing compared them (the capture is pinned to the 1240x831 grid and is not rescaled; the sizes are above)"
+                message="the live capture and a checked-in shot do not have the same geometry, so nothing compared them (the opening is pinned to the 1240x831 grid and the resized editor to 620x415, and neither is rescaled; the sizes and shot are above)"
                 ;;
               *)
-                message="the shipped $format's editor is not the editor $shot shows (exit $status)"
+                message="the shipped $format's editor is not the editor the checked-in shots show (exit $status)"
                 ;;
             esac
             printf '::error::%s\n' "$message"
             errors=$((errors + 1))
           }
-          check_capture AU "$au" "$au_log" "$au_live" "$au_diff"
-          check_capture VST3 "$vst3" "$vst3_log" "$vst3_live" "$vst3_diff"
+          check_capture AU "$au" "$au_log" "$au_live" "$au_diff" "$au_resized_live" "$au_resized_diff"
+          check_capture VST3 "$vst3" "$vst3_log" "$vst3_live" "$vst3_diff" "$vst3_resized_live" "$vst3_resized_diff"
+          if [ "$errors" -eq 0 ]; then
+            cross_status=0
+            "$bin" --hold "$au_resized_live" "$vst3_resized_live" "$cross_diff" > "$cross_log" 2>&1 \
+              || cross_status=$?
+            cat "$cross_log"
+            if [ "$cross_status" -eq 0 ]; then
+              echo "the AU and VST3 resized captures matched each other at 620x415"
+            else
+              printf '::error::%s\n' "the AU and VST3 resized captures do not match at 620x415 (exit $cross_status); each format matched its checked-in shot, so the two formats paint different resized editors"
+              errors=$((errors + 1))
+            fi
+          fi
           [ "$errors" -eq 0 ] || exit 1
 
       # What the checks above drew and wrote, when one of them failed: a red run
       # otherwise reports a cell count and a pixel count, and the picture that moved
       # is what someone has to look at. Each format has its own live window,
-      # highlighted difference, and capture log; a log written by the tool is kept
-      # even on exit 6 or 7, where no live picture or difference was written. The
-      # renders the verify drew are the folder it was told to draw into. `ignore`
-      # rather than `warn`, because a run that failed before either drew has nothing
-      # to upload and the failed step already says why.
+      # highlighted difference, and capture log, for both the opening and resized
+      # captures; a log written by the tool is kept even on exit 6 or 7, where no
+      # live picture or difference was written. The renders the verify drew are the
+      # folder it was told to draw into. `ignore` rather than `warn`, because a run
+      # that failed before either drew has nothing to upload and the failed step
+      # already says why.
       - if: failure() || cancelled()
         name: the pictures the editor checks drew, when they failed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
@@ -638,8 +692,14 @@ jobs:
             ${{ runner.temp }}/au-editor-capture.log
             ${{ runner.temp }}/au-editor-live.png
             ${{ runner.temp }}/au-editor-diff.png
+            ${{ runner.temp }}/au-editor-resized.png
+            ${{ runner.temp }}/au-editor-resized-diff.png
             ${{ runner.temp }}/vst3-editor-capture.log
             ${{ runner.temp }}/vst3-editor-live.png
             ${{ runner.temp }}/vst3-editor-diff.png
+            ${{ runner.temp }}/vst3-editor-resized.png
+            ${{ runner.temp }}/vst3-editor-resized-diff.png
+            ${{ runner.temp }}/au-vst3-resized-compare.log
+            ${{ runner.temp }}/au-vst3-resized-diff.png
             ${{ runner.temp }}/editor-fresh
           if-no-files-found: ignore

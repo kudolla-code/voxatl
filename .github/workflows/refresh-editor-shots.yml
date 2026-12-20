@@ -1,0 +1,200 @@
+name: refresh editor screenshots
+
+# The supported way to refresh both reference screenshot sets and their
+# provenance when the editor, macOS or a GitHub runner image changes. Dispatch it
+# on main. It is the only workflow allowed to write: it runs only on
+# workflow_dispatch, pushes a branch with both refreshed sets and opens a pull
+# request, so a person reviews the pictures before they replace the checked-in
+# ones and nobody has to copy artifacts by hand. Each architecture job renders
+# and verifies its own set on the real runner that draws it before uploading it.
+# GitHub does not start pull-request checks for a PR opened with the workflow
+# token; close and reopen the PR when the normal checks should run on it.
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: refresh-editor-shots
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: refresh-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: main
+
+      - name: the runner has the architecture this job expects
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          if [ "$arch" != "$EXPECTED_ARCH" ]; then
+            echo "::error::this job expects $EXPECTED_ARCH, but this runner is $arch; a refresh must run on the architecture whose renders it writes"
+            exit 1
+          fi
+          echo "runner architecture $arch matches the expected $EXPECTED_ARCH"
+
+      - name: the tools the run needs
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/pkg"
+          "$RUNNER_TEMP/pkg/bin/python3" -m pip install --quiet --upgrade pip cmake
+          echo "$RUNNER_TEMP/pkg/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pkg/bin/python3" -m cmake --version
+
+      - name: the commit the JUCE clone has to be at
+        id: juce
+        run: |
+          set -euo pipefail
+          echo "commit=$(bash tools/juce_pin.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4
+        with:
+          path: native/third_party/JUCE
+          key: "juce-${{ steps.juce.outputs.commit }}"
+
+      - name: build editor_snapshot
+        run: |
+          set -euo pipefail
+          bash native/bootstrap.sh
+          python3 -m cmake -B native/build -S native -DCMAKE_BUILD_TYPE=Release
+          python3 -m cmake --build native/build --target editor_snapshot -j "$(sysctl -n hw.ncpu)"
+
+      - name: refresh and verify this architecture's set
+        run: |
+          set -euo pipefail
+          bin=native/build/editor_snapshot_artefacts/Release/editor_snapshot
+          [ -x "$bin" ] || { echo "::error::the run did not build editor_snapshot"; exit 1; }
+          export VOXATL_STANDIN_SCREEN=1440x900
+          stage="$RUNNER_TEMP/editor-refresh"
+          rm -rf "$stage"
+          "$bin" --refresh "$stage"
+          # The scratch folder holds only this architecture's set, so verify checks
+          # the sixteen refreshed pictures and provenance against a fresh render
+          # without a second checked-in set to compare across architectures.
+          log="$RUNNER_TEMP/editor-refresh-verify.log"
+          VOXATL_SHOT_FRESH= "$bin" --verify "$stage" > "$log" 2>&1
+          cat "$log"
+          grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$log"
+
+      - name: the refreshed set for the proposing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: editor-refresh-${{ matrix.arch }}
+          path: ${{ runner.temp }}/editor-refresh
+          if-no-files-found: error
+
+  propose:
+    name: propose the refreshed shots
+    needs: refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: editor-refresh-x86_64
+          path: artifacts/x86_64
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: editor-refresh-arm64
+          path: artifacts/arm64
+
+      - name: check both sets and apply them to main
+        id: apply
+        run: |
+          set -euo pipefail
+          x86=artifacts/x86_64
+          arm=artifacts/arm64/editor-arm64
+          [ -d "$x86" ] || { echo "::error::the x86_64 artifact is missing"; exit 1; }
+          [ -d "$arm" ] || { echo "::error::the arm64 artifact is missing its editor-arm64 folder"; exit 1; }
+          shopt -s nullglob
+          x86_pngs=( "$x86"/editor-*.png )
+          arm_pngs=( "$arm"/editor-*.png )
+          if [ "${#x86_pngs[@]}" != 16 ]; then
+            echo "::error::$x86 holds ${#x86_pngs[@]} screenshot(s), not 16"
+            exit 1
+          fi
+          if [ "${#arm_pngs[@]}" != 16 ]; then
+            echo "::error::$arm holds ${#arm_pngs[@]} screenshot(s), not 16"
+            exit 1
+          fi
+          x86_names="$(printf '%s\n' "${x86_pngs[@]##*/}" | sort)"
+          arm_names="$(printf '%s\n' "${arm_pngs[@]##*/}" | sort)"
+          if [ "$x86_names" != "$arm_names" ]; then
+            echo "::error::the two refreshed artifacts hold different screenshot names, so they are not one pair"
+            exit 1
+          fi
+          for p in "$x86/editor-provenance.txt" "$arm/provenance.txt"; do
+            [ -f "$p" ] || { echo "::error::the refreshed set has no provenance at $p"; exit 1; }
+            for key in "macOS version" "macOS build" "runner image" "runner image version"; do
+              if ! grep -Eq "^${key}: .+" "$p"; then
+                echo "::error::$p does not record '$key'"
+                exit 1
+              fi
+            done
+          done
+          rm -f editor-*.png editor-provenance.txt
+          cp "$x86"/editor-*.png .
+          cp "$x86/editor-provenance.txt" .
+          rm -rf editor-arm64
+          cp -R "$arm" editor-arm64
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- editor-*.png editor-provenance.txt editor-arm64
+          if git diff --cached --quiet; then
+            echo "the checked-in screenshots and provenance already match both real runners"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "Refreshed by workflow dispatch: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Both sets were rendered and verified on their own architecture by this run."
+            echo
+            echo "x86_64 (editor-provenance.txt):"
+            sed 's/^/  /' editor-provenance.txt
+            echo
+            echo "arm64 (editor-arm64/provenance.txt):"
+            sed 's/^/  /' editor-arm64/provenance.txt
+          } > "$RUNNER_TEMP/pr-body.md"
+          branch="refresh-editor-shots-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git checkout -b "$branch"
+          git commit -m "Refresh editor screenshots on both architectures" \
+            -m "Recorded by the refresh-editor-shots workflow dispatch on real arm64 and x86_64 runners. Each set carries the macOS version and runner image that drew it."
+          git push origin "HEAD:refs/heads/$branch"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: open a pull request with both refreshed sets
+        if: steps.apply.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.apply.outputs.branch }}
+        run: |
+          set -euo pipefail
+          gh pr create --base main --head "$BRANCH" \
+            --title "Refresh editor screenshots on both architectures" \
+            --body-file "$RUNNER_TEMP/pr-body.md"

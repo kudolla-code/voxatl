@@ -64,6 +64,7 @@ settings
 Application Support
 VOXATL_EDITOR_SETTINGS
 VOXATL_STANDIN_SCREEN
+VOXATL_EDITOR_RESIZE
 editorWidth
 editor.log
   tick 

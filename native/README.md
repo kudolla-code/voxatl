@@ -687,19 +687,39 @@ it runs `--refresh` into a scratch folder and uploads `editor-arm64` as an
 artifact, so the set comes from the machine that rasterises it rather than from a
 second-hand copy.
 
-An arm64 set also carries `provenance.txt` beside its PNGs. `--refresh` writes it
+Each set also carries its provenance: `editor-provenance.txt` at the root for
+x86_64 and `provenance.txt` inside `editor-arm64/` for arm64. `--refresh` writes it
 with the macOS version and build (from `SystemVersion.plist`) and the GitHub
 runner image name and version (from `/Users/runner/imagedata.json` on a hosted
-runner, else `local`/`none`). The checked-in `editor-arm64/` records macOS 15.8.3
-(24H241) on runner image `macos-15-arm64` version `20261207.0585.1`. `--verify`
-checks the recorded macOS version, build, runner image and runner image version
-before comparing pixels: a missing or different value fails once, names the
-recorded and current macOS and runner images, and skips the sixteen pixel
-comparisons, so an OS or runner image update reads as one stale-provenance
-message rather than sixteen unexplained pixel failures; refreshing the set on
-the new runner records it again. The suite drives a matching provenance, a
-changed macOS version, a missing `provenance.txt` and a changed runner image on
-copied arm64 sets.
+runner, else `local`/`none`). The checked-in root records macOS 15.8.3 (24H241)
+on runner image `macos-15` version `20261215.0925.1`, and `editor-arm64/` records
+macOS 15.8.3 (24H241) on runner image `macos-15-arm64` version `20261207.0585.1`.
+On a GitHub runner, `--verify` checks the recorded macOS version, build, runner
+image and runner image version before comparing pixels: a missing or different
+value fails once, names the recorded and current macOS and runner images, and
+skips the sixteen pixel comparisons, so an OS or runner image update reads as one
+stale-provenance message rather than sixteen unexplained pixel failures. On a
+local machine it still requires the file and all four fields, but does not hold
+the recorded runner's values against a checkout made elsewhere.
+`VOXATL_RUNNER_IMAGE_DATA` points the reader at another `imagedata.json` for the
+suite. The suite drives a matching provenance, a changed macOS version, a missing
+file and a changed runner image on copied arm64 sets, and checks that an x86_64
+root copy with another macOS version fails once by naming `editor-provenance.txt`;
+an x86_64 refresh writes that file beside the root renders.
+
+When the editor, macOS or a runner image changes, the supported refresh is a
+workflow dispatch of `.github/workflows/refresh-editor-shots.yml` on `main`. It
+builds and runs `editor_snapshot --refresh` on real `macos-15` (arm64) and
+`macos-15-intel` (x86_64) runners, verifies each refreshed set on the runner that
+drew it, and uploads the two sets with their provenance. A final job checks that
+the artifacts hold the same sixteen names and complete provenance, applies both
+to a branch and opens a pull request, so nobody copies artifacts by hand. GitHub
+does not start pull-request checks for a PR opened with the workflow token; the
+refresh run's own two architecture jobs verify both sets, and closing and
+reopening the PR starts the usual checks. It is the only workflow allowed to
+write: `tools/gate_wiring_test.sh` holds it to `workflow_dispatch` alone and
+`actions: read`, `contents: write` and `pull-requests: write`. The editor job's older fallback still records an arm64
+set that is not in the tree yet as an artifact for review.
 
 `plugin_editor_capture` is the one check that looks at the *shipped* editor rather
 than at our sources: it loads a built AU or VST3 through JUCE's host formats,
@@ -714,7 +734,13 @@ the Retina Mac and the 1x runner then compare the same geometry. Given a third
 argument — a checked-in shot — the two are compared cell by cell on a
 sixteenth-of-a-sixteenth grid of means, with no full-picture rescale: a capture
 of another size is refused as a geometry difference (exit 7) rather than rescaled
-into a pass. At most two cells may differ by a visible step: on this tree's bundle
+into a pass. The full invocation also takes the resized output and shot: after the
+opening capture is compared, the same live editor is asked to resize itself to the
+rack's 620x415 minimum through `VOXATL_EDITOR_RESIZE=620x415` and captured again,
+and that picture is compared with `editor-scaled.png` by the same rule. The editor
+moves its own host window from that hook, because JUCE's AU v2 wrapper does not
+pass a host-initiated resize to its editor and a VST3 host rounds the locked
+minimum to 620x416. At most two cells may differ by a visible step: on this tree's bundle
 the right shot leaves none past it (worst 5 of 255 on x86_64), a different window
 state at the same size puts 14 there and a picture of something else hundreds,
 which is a rule antialiasing does not move and a moved panel does. The editor job
@@ -722,11 +748,16 @@ runs it once on each architecture — macos-15 is arm64, macos-15-intel is x86_6
 against the checked-in render the running machine's own rasteriser made:
 `editor-band1.png` at the root on x86_64, `editor-arm64/editor-band1.png` on arm64.
 Both entries verify their own checked-in set first, so each architecture has the
-comparison between the picture the docs show and the file users open. On each
+comparison between the picture the docs show and the file users open. Each
+matrix entry names its expected architecture, and a step before the build fails
+when `uname -m` answers anything else, so a runner that moved to another
+architecture cannot pass on the wrong renders. On each
 architecture it runs the capture on both built formats: the installed AU and the
 VST3 at `native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3`, each with its
-own log and live picture. Both formats are checked in the same step, and a
-failure in one does not skip the other. The architecture matters here for the same reason it does in
+own log, opening live picture and resized live picture. Both formats are checked
+against the opening and resized shots in the same step, and a failure in one does
+not skip the other. After both pass, the two resized live captures are compared
+with each other, so the AU and VST3 must paint the same resized editor. The architecture matters here for the same reason it does in
 `--verify`: AppKit rounds glyph edges differently on arm64, so holding an arm64
 window to the x86_64 picture spends the two-cell allowance on that rounding before
 the editor is considered at all. A machine with no set of its own fails by name,
@@ -756,13 +787,17 @@ log names the file the picture is of. The VST3 path is explicit, but its loader
 can still resolve another registered copy, so the same check runs on both
 formats and exit 6 names the format and the bundle it expected.
 
-When either check fails, the job uploads what was drawn and written: both live
-windows (`au-editor-live.png`, `vst3-editor-live.png`), both capture logs
-(`au-editor-capture.log`, `vst3-editor-capture.log`), the highlighted differences
-on a mismatch (`au-editor-diff.png`, `vst3-editor-diff.png`) and the folder the
+When either check fails, the job uploads what was drawn and written: both
+opening live windows (`au-editor-live.png`, `vst3-editor-live.png`), both resized
+live windows (`au-editor-resized.png`, `vst3-editor-resized.png`), both capture
+logs (`au-editor-capture.log`, `vst3-editor-capture.log`), the highlighted
+opening differences on a mismatch (`au-editor-diff.png`, `vst3-editor-diff.png`),
+the resized differences (`au-editor-resized-diff.png`,
+`vst3-editor-resized-diff.png`), the AU/VST3 resized comparison
+(`au-vst3-resized-compare.log`, `au-vst3-resized-diff.png`) and the folder the
 verify drew into (`editor-fresh`). A red run otherwise leaves a cell count against
-`editor-band1.png` and a pixel count against the checked-in copies, and the
-picture that moved is what someone has to look at. The difference image is the
+`editor-band1.png` or `editor-scaled.png` and a pixel count against the
+checked-in copies, and the picture that moved is what someone has to look at. The difference image is the
 same size as the two pictures: the live capture dimmed, with every pixel past the
 visible step painted bright red. It is written only on exit 3; a geometry refusal
 (exit 7) has no overlay to draw, and a load refusal (exit 6) never took a picture.
@@ -789,15 +824,22 @@ and turns the job red instead of leaving the comparison untaken and green.
 a native view that JUCE does not own, so a snapshot of the JUCE component returns
 a flat rectangle — which is why this captures the window's content view instead.
 
+The capture idiom with both sizes is
+`plugin_editor_capture <bundle> <opening.png> <editor-band1.png> <opening-diff.png> <resized.png> <editor-scaled.png> <resized-diff.png>`.
+Without the resized arguments it still captures and compares only the opening size.
+
 ```sh
 native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/Contents/MacOS/plugin_editor_capture \
     ~/Library/Audio/Plug-Ins/Components/VoxAtl.component dist/editor-snapshots/au-editor-live.png \
-    editor-band1.png
+    editor-band1.png dist/editor-snapshots/au-editor-diff.png \
+    dist/editor-snapshots/au-editor-resized.png editor-scaled.png \
+    dist/editor-snapshots/au-editor-resized-diff.png
 ```
 
 The two live captures in `dist/editor-snapshots/` (`au-editor-live.png`,
 `vst3-editor-live.png`) came from the installed bundles and are byte-identical to
-each other, so the two formats really do paint the same editor.
+each other, so the two formats really do paint the same editor. The live capture
+step also compares both resized live captures with each other at 620x415.
 
 `chain_test` drives the chain with generated signals and reads its telemetry
 back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto its nearest
@@ -2301,11 +2343,14 @@ anchored to their logs by `Tools/readme_counts.py`.
   leaves the root's pictures byte for byte, and the set it writes passes the
   verify that refused it. It also holds `VOXATL_SHOT_FRESH`: a verify told where
   to draw writes all sixteen renders there and names that folder, which is the
-  folder the editor job uploads when the comparison fails. An arm64 refresh also
-  writes `provenance.txt` naming the macOS version/build and runner image; the
-  suite checks that file, a changed macOS version or runner image failing as one
-  clear problem with no per-shot pixel failures, and a missing file failing by
-  name. On a copied pair of
+  folder the editor job uploads when the comparison fails. A refresh writes
+  provenance for either set (`editor-provenance.txt` at the root and
+  `provenance.txt` in `editor-arm64/`) naming the macOS version/build and runner
+  image; the suite checks both, reads a fixture in the runner's own
+  `imagedata.json` shape through `VOXATL_RUNNER_IMAGE_DATA`, and holds a changed
+  macOS version or runner image to one clear problem with no per-shot pixel
+  failures, a missing file to its own message, and a local verify to checking
+  presence and completeness without comparing runner values. On a copied pair of
   sets it drives the cross-set check: a name one set lacks, a shot resized, and
   a resampled audio shot give two problems and one reported difference, each
   naming both sides. It pins the same `VOXATL_STANDIN_SCREEN=1440x900` screen as
@@ -2327,21 +2372,37 @@ the 1240x831 grid, the screen the live capture pins itself to. It needs the
   facts first. The tool's exit 6 — the registrar or VST3 loader opened another
   copy — and exit 7 — the geometry differs — each have their own sentence, and
   both still leave the tool's capture log for the upload even though no live
-  picture was written. It also holds the tool's four arguments, including the
-  highlighted-difference path, for both bundles: the installed AU and the built
-  VST3, with separate logs and pictures, and that the build step asks for
-  `VoxAtl_AU` and `VoxAtl_VST3`. The failure upload's paths keep both logs,
-  difference images and live pictures, and a missing VST3 fails the step before
+  picture was written. It also holds the tool's opening and resized arguments,
+  including both highlighted-difference paths, for both bundles: the installed
+  AU and the built VST3, with separate logs and pictures, and that the build step
+  asks for `VoxAtl_AU` and `VoxAtl_VST3`. It holds the final `--hold` call that
+  compares the two resized live captures with each other. The failure upload's
+  paths keep both logs, opening and resized difference images and live pictures,
+  plus the AU/VST3 resized comparison, and a missing VST3 fails the step before
   either window opens. It also holds the choice
-  of picture: `uname` is stubbed, so an x86_64 run has to be held to the root
-  `editor-band1.png`, an arm64 run has to be held to
-  `editor-arm64/editor-band1.png` and not the root render, and an arm64 machine
-  whose set is missing fails by name before the tool runs. It also holds the
+  of pictures: `uname` is stubbed, so an x86_64 run has to be held to the root
+  `editor-band1.png` and `editor-scaled.png`, an arm64 run has to be held to
+  `editor-arm64/editor-band1.png` and `editor-arm64/editor-scaled.png` and not the
+  root renders, and an arm64 machine whose set or resized shot is missing fails by
+  name before the tool runs. It also holds the
   editor job's matrix to both runners (`macos-15` as `editor` and
-  `macos-15-intel` as `editor-intel`), and the failure-picture artifact name to
-  the matrix runner so two failed runs cannot collide. And it holds the two ways an edit could bring
+  `macos-15-intel` as `editor-intel`) and to each entry's expected architecture,
+  drives the architecture check on a match and on both mismatches, and holds the
+  failure-picture artifact name to the matrix runner so two failed runs cannot
+  collide. And it holds the two ways an edit could bring
   the skip back: the step leaving the `editor` job, and its condition losing
   `always()`.
+- `tools/editor_refresh_test.sh`: the screenshot refresh dispatch. It reads
+  `.github/workflows/refresh-editor-shots.yml` and holds its trigger to
+  `workflow_dispatch` alone, its scopes to `actions: read`, `contents: write` and
+  `pull-requests: write`, and its matrix to `macos-15`/`macos-15-intel` with
+  `arm64`/`x86_64`. It runs the architecture guard and the refresh/verify step
+  against a stub snapshot tool on both architectures, checks the artifact upload,
+  and drives the proposing step against a local bare remote: a valid pair replaces
+  both sets, keeps the provenance and pushes a branch for a pull request; an
+  unchanged pair makes no branch; a missing artifact, a short set, different
+  names or incomplete provenance fails before anything is committed. The final
+  `gh pr create` call is driven with a stub.
 - `tools/editor_hold_test.sh`: the rule the shipped editor is held to, on
   pictures the suite draws itself. `plugin_editor_capture --hold <live.png>
   <checked-in.png>` compares two files with no bundle and no window, and the
@@ -3238,7 +3299,10 @@ through the scale transform at it. The same stand-in is read from
 `VOXATL_STANDIN_SCREEN=WxH` inside the editor itself, so the process that loads
 the built AU for the live capture can pin its opening too; the capture uses a
 screen that fits the whole rack and opens on the 1240x831 grid the checked-in
-shots are rendered at.
+shots are rendered at. `VOXATL_EDITOR_RESIZE=WxH` is the live capture's matching
+hook for the resized shot: after the opening view is captured, the editor's timer
+takes that exact size and resizes its own host window, which works for both the
+AU and VST3 wrappers where a host-driven resize does not.
 
 The shape is locked to that grid's aspect ratio — the plates, the fader columns
 and the analyser keep their proportions — and the limits are half size

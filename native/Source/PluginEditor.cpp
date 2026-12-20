@@ -4,8 +4,8 @@
 #include "EditorStamp.h" /* generated: the editor sources' SHA-256 */
 #include "dsp/VoiceChain.h" /* targetLatency: the figure the host is told */
 
-#include <cstdio>  /* sscanf, for the stood-in screen's size */
-#include <cstdlib> /* getenv, for the test's settings-file override */
+#include <cstdio>  /* sscanf, for the stood-in screen and resize hook sizes */
+#include <cstdlib> /* getenv, for the test-only settings and resize hooks */
 #include <fstream> /* the size log is written in binary, so no line-ending translation */
 
 namespace {
@@ -2987,6 +2987,17 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     // the turn is counted before anything is logged, so a line written on the
     // first turn carries tick 1 rather than reading as a timer that never ran
     ++tickCount;
+    // A host cannot drive every resize the same way: JUCE's AU v2 view wrapper
+    // does not pass a host-initiated size change to the editor, and a VST3 host
+    // rounds the locked minimum to 620x416. The live capture asks the editor
+    // itself to take the checked-in resized size through this test-only hook,
+    // after it has captured the opening view.
+    if (const char* request = std::getenv("VOXATL_EDITOR_RESIZE")) {
+        int w = 0, h = 0;
+        if (std::sscanf(request, "%dx%d", &w, &h) == 2 && w > 0 && h > 0
+            && (w != getWidth() || h != getHeight()))
+            setSize(w, h);
+    }
     if (sizeLogPending) {
         sizeLogPending = false;
         logSize();

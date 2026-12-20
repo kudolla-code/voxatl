@@ -10,6 +10,8 @@
    is involved (and nothing deprecated is used).
 
    Usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]
+          plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>
+                                <resized.png> <resized-checked-in.png> <resized-diff.png>
           plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]
 
    `--hold` runs the comparison alone, on two files, with no bundle and no window:
@@ -28,8 +30,12 @@
    at whatever size the host's screen allows: the capture stands in the same
    pinned screen the render tool uses, so every run compares the same geometry.
    The capture is written at the view's point size (not its backing pixels), and
-   a picture of another size is refused, not rescaled. The rule is on a grid of
-   cell means rather than on the offscreen comparison's two steps per channel;
+   a picture of another size is refused, not rescaled. When a resized checked-in
+   shot is also given, the same live editor is asked to resize itself to the
+   rack's 620x415 minimum grid through the editor's VOXATL_EDITOR_RESIZE hook and
+   captured again; both sizes are compared without a rescale, so a resize that
+   broke the layout is named at the size where it happened. The rule is on a grid
+   of cell means rather than on the offscreen comparison's two steps per channel;
    `kCellVisible` is that number.
 
    The bundle is only a name for what to open. macOS reaches an Audio Unit by
@@ -40,10 +46,11 @@
    `host_test` makes on the code it measures.
 
    Exit: 0 matched, 1 could not capture, 2 usage, 3 did not match, 4 no display,
-   5 the checked-in shot cannot be read, 6 the load resolved to another copy, 7
-   the geometry differs (the editor did not open on the 1240x831 grid, or the
-   live and checked-in shots have different sizes). A refusal never compares a
-   rescaled picture, so nothing is blamed on the drawing. */
+   5 a checked-in shot cannot be read, 6 the load resolved to another copy, 7
+   the geometry differs (the editor did not open on the 1240x831 grid, did not
+   resize to 620x415, or the live and checked-in shots have different sizes). A
+   refusal never compares a rescaled picture, so nothing is blamed on the
+   drawing. */
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -64,6 +71,7 @@ namespace {
    opens the editor at 954x639, which the capture refuses instead of comparing. */
 constexpr int kPinnedScreenW = 1440, kPinnedScreenH = 900;
 constexpr int kGridW = 1240, kGridH = 831;
+constexpr int kResizedW = kGridW / 2, kResizedH = kGridH / 2;
 
 int pixelStep(juce::Colour a, juce::Colour b) {
     return std::max({ std::abs(int(a.getRed())   - int(b.getRed())),
@@ -282,6 +290,45 @@ int reportHeld(const juce::Image& live, const juce::Image& shot, const juce::Fil
     return 3;
 }
 
+/* One capture and the optional shot it is held to. The opening and resized
+   captures share this so neither is validated or compared by different rules. */
+struct ShotCheck {
+    juce::File out, held, diff;
+    juce::Image shot;
+
+    bool load(const char* what) {
+        shot = juce::ImageFileFormat::loadFrom(held);
+        if (!shot.isNull()) return true;
+        std::fprintf(stderr, "%s is not a PNG the %s can be held to, so nothing was compared\n",
+                     held.getFullPathName().toRawUTF8(), what);
+        return false;
+    }
+};
+
+int captureState(juce::Component& component, const ShotCheck& check, const juce::String& size) {
+    juce::String how;
+    if (!captureWithAppKit(component, check.out, how)) {
+        std::fprintf(stderr, "capture failed at %s\n", size.toRawUTF8());
+        return 1;
+    }
+    if (looksBlank(check.out)) {
+        std::fprintf(stderr, "capture at %s is a flat colour: the plug-in's view did not draw\n",
+                     size.toRawUTF8());
+        std::printf("wrote %s  (%s, blank)\n", check.out.getFullPathName().toRawUTF8(),
+                    how.toRawUTF8());
+        return 1;
+    }
+    std::printf("wrote %s  (%s)\n", check.out.getFullPathName().toRawUTF8(), how.toRawUTF8());
+    if (check.held == juce::File {}) return 0;
+    const auto live = juce::ImageFileFormat::loadFrom(check.out);
+    if (live.isNull()) {
+        std::fprintf(stderr, "the capture at %s will not load back, so it cannot be held to %s\n",
+                     size.toRawUTF8(), check.held.getFileName().toRawUTF8());
+        return 1;
+    }
+    return reportHeld(live, check.shot, check.held, check.out, check.diff);
+}
+
 class CaptureApp : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override { return "plugin_editor_capture"; }
@@ -289,7 +336,7 @@ public:
 
     void initialise(const juce::String&) override {
         const auto args = juce::StringArray::fromTokens(getCommandLineParameters(), true);
-        if (args.size() < 2 || args.size() > 4) {
+        if (args.size() < 2 || args.size() > 7) {
             printUsage();
             finish(2);
             return;
@@ -326,20 +373,32 @@ public:
             return;
         }
 
+        if (args.size() == 5 || args.size() == 6) {
+            printUsage();
+            finish(2);
+            return;
+        }
+
         const juce::File bundle { args[0] };
-        out = juce::File { args[1] };
+        const bool checkResized = args.size() == 7;
+        opened.out = juce::File { args[1] };
         if (args.size() >= 3) {
-            held = juce::File { args[2] };
-            shot = juce::ImageFileFormat::loadFrom(held);
-            if (shot.isNull()) {
-                std::fprintf(stderr, "%s is not a PNG the capture can be held to, so "
-                                     "nothing was compared\n",
-                             held.getFullPathName().toRawUTF8());
+            opened.held = juce::File { args[2] };
+            if (!opened.load("capture")) {
                 finish(5);
                 return;
             }
         }
-        if (args.size() == 4) diffOut = juce::File { args[3] };
+        if (args.size() >= 4) opened.diff = juce::File { args[3] };
+        if (checkResized) {
+            resized.out = juce::File { args[4] };
+            resized.held = juce::File { args[5] };
+            resized.diff = juce::File { args[6] };
+            if (!resized.load("resized capture")) {
+                finish(5);
+                return;
+            }
+        }
         if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
             std::fprintf(stderr, "no display: a plug-in's editor cannot be opened here\n");
             finish(4);
@@ -434,39 +493,45 @@ public:
                     editor->getWidth(), editor->getHeight(), kPinnedScreenW, kPinnedScreenH);
 
         // the plug-in finishes attaching its view and starting its timer asynchronously
-        juce::Timer::callAfterDelay(2200, [this] {
+        const juce::String openingSize = juce::String(kGridW) + "x" + juce::String(kGridH);
+        const juce::String resizedSize = juce::String(kResizedW) + "x" + juce::String(kResizedH);
+        juce::Timer::callAfterDelay(2200, [this, checkResized, openingSize, resizedSize] {
             if (editor == nullptr) {
                 finish(1);
                 return;
             }
 
-            juce::String how;
-            if (!captureWithAppKit(*editor, out, how)) {
-                std::fprintf(stderr, "capture failed\n");
-                finish(1);
+            const int openedStatus = captureState(*editor, opened, openingSize);
+            if (!checkResized) {
+                finish(openedStatus);
                 return;
             }
-            if (looksBlank(out)) {
-                std::fprintf(stderr, "capture is a flat colour: the plug-in's view did not draw\n");
-                std::printf("wrote %s  (%s, blank)\n", out.getFullPathName().toRawUTF8(),
-                            how.toRawUTF8());
-                finish(1);
-                return;
-            }
-            std::printf("wrote %s  (%s)\n", out.getFullPathName().toRawUTF8(), how.toRawUTF8());
 
-            if (held == juce::File {}) {
-                finish(0);
-                return;
-            }
-            const auto live = juce::ImageFileFormat::loadFrom(out);
-            if (live.isNull()) {
-                std::fprintf(stderr, "the capture will not load back, so it cannot be held to %s\n",
-                             held.getFileName().toRawUTF8());
-                finish(1);
-                return;
-            }
-            finish(reportHeld(live, shot, held, out, diffOut));
+            // Ask the same live editor to resize itself, rather than opening it
+            // again at another remembered width: the editor's own timer takes
+            // the size from VOXATL_EDITOR_RESIZE and moves its host window with
+            // it, which works through both the AU and VST3 wrappers.
+            ::setenv("VOXATL_EDITOR_RESIZE", resizedSize.toRawUTF8(), 1);
+            juce::Timer::callAfterDelay(1200, [this, openedStatus, resizedSize] {
+                if (editor == nullptr) {
+                    finish(1);
+                    return;
+                }
+                if (editor->getWidth() != kResizedW || editor->getHeight() != kResizedH) {
+                    std::fprintf(stderr,
+                                 "the editor resized to %dx%d, not the pinned %dx%d scaled "
+                                 "grid the checked-in resized shot uses, so the capture "
+                                 "would compare another geometry\n",
+                                 editor->getWidth(), editor->getHeight(), kResizedW, kResizedH);
+                    finish(7);
+                    return;
+                }
+                std::printf("resized editor %dx%d\n", editor->getWidth(), editor->getHeight());
+                if (window != nullptr)
+                    window->centreWithSize(editor->getWidth(), editor->getHeight());
+                const int resizedStatus = captureState(*editor, resized, resizedSize);
+                finish(openedStatus != 0 ? openedStatus : resizedStatus);
+            });
         });
     }
 
@@ -481,6 +546,8 @@ private:
     static void printUsage() {
         std::fprintf(stderr,
                      "usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]\n"
+                     "       plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>\n"
+                     "                             <resized.png> <resized-checked-in.png> <resized-diff.png>\n"
                      "       plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]\n");
     }
 
@@ -492,11 +559,8 @@ private:
     std::unique_ptr<juce::AudioPluginInstance> instance;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::unique_ptr<juce::DocumentWindow> window;
-    juce::File out;
-    juce::File held;
-    juce::File diffOut;
+    ShotCheck opened, resized;
     juce::File scratchDir;
-    juce::Image shot;
 };
 
 } // namespace

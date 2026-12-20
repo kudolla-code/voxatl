@@ -29,12 +29,16 @@
    the two sets with a tolerance wide enough for that glyph rounding, so a
    pixel-only change refreshed on one architecture cannot leave the other set
    stale while the exact check still holds each set to its own pixels.
-   An arm64 set also carries `provenance.txt`, written by `--refresh`, naming the
-   macOS version/build and runner image that drew it; a verify checks that before
-   the pixel comparison so an OS or runner image change produces one clear message
-   instead of sixteen unexplained pixel failures.
-   VOXATL_SHOT_ARCH asks the binary about another architecture's folder, for the
-   tests. */
+   Each set also carries its provenance, written by `--refresh`: `editor-provenance.txt`
+   at the root for x86_64 and `provenance.txt` inside `editor-<arch>/` for another
+   architecture, naming the macOS version/build and runner image that drew it. A
+   verify checks that before the pixel comparison so an OS or runner image change
+   produces one clear message instead of sixteen unexplained pixel failures; on a
+   machine with no GitHub runner image (`local`) it checks the file is present and
+   complete but does not compare the runner's values.
+   VOXATL_SHOT_ARCH asks the binary about another architecture's folder, and
+   VOXATL_RUNNER_IMAGE_DATA points currentProvenance at another imagedata.json, for
+   the tests. */
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -288,10 +292,10 @@ void audit(juce::Component& root, const char* title) {
    draws it rather than in a second list that has to be kept in step. */
 std::vector<juce::String> writtenShots;
 
-/* The machine and runner image that drew an arm64 set. AppKit's glyph rounding
-   can change with the macOS build or runner image, so a new machine can turn
-   every checked-in arm64 shot stale at once; the metadata lets verify say that
-   instead of printing sixteen pixel counts that look like an editor change. */
+/* The machine and runner image that drew a set. AppKit's glyph rounding can
+   change with the macOS build or runner image, so a new machine can turn every
+   checked-in shot stale at once; the metadata lets verify say that instead of
+   printing sixteen pixel counts that look like an editor change. */
 struct Provenance {
     juce::String osVersion, osBuild, image, imageVersion;
 };
@@ -313,10 +317,23 @@ Provenance currentProvenance() {
     const auto plist = juce::File("/System/Library/CoreServices/SystemVersion.plist").loadFileAsString();
     p.osVersion = plistString(plist, "ProductVersion");
     p.osBuild = plistString(plist, "ProductBuildVersion");
-    const auto imageData = juce::JSON::parse(
-        juce::File("/Users/runner/imagedata.json").loadFileAsString());
-    p.image = imageData.getProperty("Image", "").toString();
-    p.imageVersion = imageData.getProperty("Version", "").toString();
+    juce::File imageDataFile("/Users/runner/imagedata.json");
+    if (const char* overridden = std::getenv("VOXATL_RUNNER_IMAGE_DATA"))
+        if (*overridden != '\0') imageDataFile = juce::File(overridden);
+    // The runner writes an array of groups, each with a detail string; the Runner
+    // Image detail carries `Image: <label>` and `Version: <version>` on its lines.
+    const auto imageData = juce::JSON::parse(imageDataFile.loadFileAsString());
+    if (const auto* groups = imageData.getArray()) {
+        for (const auto& group : *groups) {
+            if (group.getProperty("group", "").toString() != "Runner Image") continue;
+            for (const auto& raw : juce::StringArray::fromLines(
+                     group.getProperty("detail", "").toString())) {
+                const auto line = raw.trim();
+                if (line.startsWith("Image: ")) p.image = line.substring(7).trim();
+                else if (line.startsWith("Version: ")) p.imageVersion = line.substring(9).trim();
+            }
+        }
+    }
     if (p.image.isEmpty()) p.image = "local";
     if (p.imageVersion.isEmpty()) p.imageVersion = "none";
     return p;
@@ -338,6 +355,54 @@ Provenance readProvenance(const juce::File& file) {
         else if (key == "runner image version") p.imageVersion = value;
     }
     return p;
+}
+
+juce::String provenanceName(const std::string& shotArch) {
+    return shotArch == "x86_64" ? "editor-provenance.txt" : "provenance.txt";
+}
+
+juce::File provenanceFile(const juce::File& shotSet, const std::string& shotArch) {
+    return shotSet.getChildFile(provenanceName(shotArch));
+}
+
+juce::String provenanceLabel(const juce::File& shotSet, const std::string& shotArch) {
+    const auto name = provenanceName(shotArch);
+    return shotArch == "x86_64" ? name : shotSet.getFileName() + "/" + name;
+}
+
+/* Returns the one problem that blocks pixel comparison, or empty when the set
+   records a complete provenance that agrees with this runner. A local machine
+   has no runner image to compare, so its file is checked for completeness only. */
+juce::String provenanceProblem(const juce::File& shotSet, const std::string& shotArch) {
+    const auto file = provenanceFile(shotSet, shotArch);
+    const auto label = provenanceLabel(shotSet, shotArch);
+    if (!file.existsAsFile())
+        return label + " is missing, so this set does not record the macOS version and runner"
+                       " image that made it; record it on this machine with `editor_snapshot --refresh`";
+    const auto recorded = readProvenance(file);
+    if (recorded.osVersion.isEmpty() || recorded.osBuild.isEmpty()
+        || recorded.image.isEmpty() || recorded.imageVersion.isEmpty())
+        return label + " does not record macOS version, macOS build, runner image and runner image"
+                       " version; record it on this machine with `editor_snapshot --refresh`";
+    const auto current = currentProvenance();
+    if (current.image == "local") {
+        std::printf("provenance: %s is present and complete (a local machine has no runner image to compare)\n",
+                    label.toRawUTF8());
+        return {};
+    }
+    if (recorded.osVersion != current.osVersion || recorded.osBuild != current.osBuild
+        || recorded.image != current.image || recorded.imageVersion != current.imageVersion)
+        return label + " records macOS " + recorded.osVersion + " (" + recorded.osBuild
+             + ") on runner image " + recorded.image + " " + recorded.imageVersion
+             + ", but this run is macOS " + current.osVersion + " (" + current.osBuild
+             + ") on runner image " + current.image + " " + current.imageVersion
+             + "; an OS or runner image change can change glyph rendering, so the shots were not"
+               " compared pixel for pixel; refresh them with `editor_snapshot --refresh` after"
+               " looking at the fresh render";
+    std::printf("provenance: %s matches this run (macOS %s (%s), runner image %s %s)\n",
+                label.toRawUTF8(), current.osVersion.toRawUTF8(), current.osBuild.toRawUTF8(),
+                current.image.toRawUTF8(), current.imageVersion.toRawUTF8());
+    return {};
 }
 
 /* Defined below with the verify's comparison, which counts the same pixels: the
@@ -2112,12 +2177,12 @@ int main(int argc, char** argv) {
                        + std::to_string(left) + " px the last one was left at");
         }
     }
-    // The arm64 set records the machine and runner image that drew it. Do this
-    // after the snapshots, so the file only lands beside pictures this run wrote,
-    // and before the verification branch below, where it is checked.
-    if (refresh && shotArch != "x86_64") {
+    // Each set records the machine and runner image that drew it. Do this after
+    // the snapshots, so the file only lands beside pictures this run wrote, and
+    // before the verification branch below, where it is checked.
+    if (refresh) {
         const auto p = currentProvenance();
-        const auto file = shotSet.getChildFile("provenance.txt");
+        const auto file = provenanceFile(shotSet, shotArch);
         const auto text = "# Written by `editor_snapshot --refresh`; checked by `editor_snapshot --verify`.\n"
                           "macOS version: " + p.osVersion + "\n"
                           "macOS build: " + p.osBuild + "\n"
@@ -2141,6 +2206,7 @@ int main(int argc, char** argv) {
     // layout fault, and the count this run prints over the sixteen shots has to
     // stay about the sixteen shots.
     int setProblems = 0;
+    bool provenanceBlocked = false;
 
     // ---- the checked-in screenshots, against what this run drew. These are
     // images a reviewer looks at; an editor change that moves a knob makes them a
@@ -2165,39 +2231,11 @@ int main(int argc, char** argv) {
         // would turn all sixteen shots into pixel problems with no hint that one
         // update caused them. Check the recorded provenance first and, on a
         // mismatch, report it once and leave the fresh render un-compared.
-        bool provenanceBlocked = false;
-        if (!noSet && shotArch != "x86_64") {
-            const auto provFile = shotSet.getChildFile("provenance.txt");
-            const auto recorded = readProvenance(provFile);
-            const auto current = currentProvenance();
-            const auto label = shotSet.getFileName() + "/provenance.txt";
-            if (!provFile.existsAsFile()) {
-                report(label.toStdString() + " is missing, so this set does not record the macOS version"
-                       " and runner image that made it; record it on this machine with `editor_snapshot --refresh`");
+        if (!noSet) {
+            const auto problem = provenanceProblem(shotSet, shotArch);
+            if (problem.isNotEmpty()) {
+                std::printf("  PROBLEM  %s\n", problem.toRawUTF8());
                 provenanceBlocked = true;
-            } else if (recorded.osVersion.isEmpty() || recorded.osBuild.isEmpty()
-                       || recorded.image.isEmpty() || recorded.imageVersion.isEmpty()) {
-                report(label.toStdString() + " does not record macOS version, macOS build, runner image and"
-                       " runner image version; record it on this machine with `editor_snapshot --refresh`");
-                provenanceBlocked = true;
-            } else if (recorded.osVersion != current.osVersion || recorded.osBuild != current.osBuild
-                       || recorded.image != current.image
-                       || recorded.imageVersion != current.imageVersion) {
-                report(label.toStdString() + " records macOS " + recorded.osVersion.toStdString()
-                       + " (" + recorded.osBuild.toStdString() + ") on runner image "
-                       + recorded.image.toStdString() + " " + recorded.imageVersion.toStdString()
-                       + ", but this run is macOS " + current.osVersion.toStdString()
-                       + " (" + current.osBuild.toStdString() + ") on runner image "
-                       + current.image.toStdString() + " " + current.imageVersion.toStdString()
-                       + "; an OS or runner image change can change glyph rendering, so the shots"
-                       " were not compared pixel for pixel; refresh them with `editor_snapshot --refresh`"
-                       " after looking at the fresh render");
-                provenanceBlocked = true;
-            } else {
-                std::printf("provenance: %s matches this run (macOS %s (%s), runner image %s %s)\n",
-                            label.toRawUTF8(), current.osVersion.toRawUTF8(),
-                            current.osBuild.toRawUTF8(), current.image.toRawUTF8(),
-                            current.imageVersion.toRawUTF8());
             }
         }
         for (const auto& name : writtenShots) {
@@ -2251,17 +2289,18 @@ int main(int argc, char** argv) {
         auto setLabel = [&shotDir](const juce::File& set) {
             return set == shotDir ? juce::String("the root's set") : set.getFileName() + "/";
         };
+        const auto ownFiles = shotSet.findChildFiles(juce::File::findFiles, false, "editor-*.png");
+        const auto otherFiles = otherSet.findChildFiles(juce::File::findFiles, false, "editor-*.png");
         if (!shotSet.isDirectory()) {
             // The running machine's own set is missing; the failure above names it.
-        } else if (!otherSet.isDirectory()) {
-            std::printf("sets: %s is not in the tree, so its names and sizes cannot be compared"
-                        " with %s\n",
+        } else if (!otherSet.isDirectory() || otherFiles.isEmpty()) {
+            std::printf("sets: %s has no editor screenshots, so its names and sizes cannot be"
+                        " compared with %s\n",
                         setLabel(otherSet).toRawUTF8(), setLabel(shotSet).toRawUTF8());
         } else {
             juce::StringArray names;
-            for (const auto& set : { shotSet, otherSet })
-                for (const auto& file : set.findChildFiles(juce::File::findFiles, false, "editor-*.png"))
-                    names.addIfNotAlreadyThere(file.getFileName());
+            for (const auto& file : ownFiles) names.addIfNotAlreadyThere(file.getFileName());
+            for (const auto& file : otherFiles) names.addIfNotAlreadyThere(file.getFileName());
             names.sort(true);
             for (const auto& name : names) {
                 const auto mine = shotSet.getChildFile(name);
@@ -2341,11 +2380,11 @@ int main(int argc, char** argv) {
         }
 
         if (provenanceBlocked)
-            std::printf("shots: not compared pixel for pixel because provenance.txt does not match this run\n");
+            std::printf("shots: not compared pixel for pixel because provenance does not match this run\n");
         else
             std::printf("shots: %d of %d checked-in image(s) match the editor\n",
                         matched, int(writtenShots.size()));
-        if (problems == 0 && setProblems == 0) {
+        if (problems == 0 && setProblems == 0 && !provenanceBlocked) {
             outDir.deleteRecursively();
         } else {
             std::printf("the fresh render is in %s\n", outDir.getFullPathName().toRawUTF8());
@@ -2359,7 +2398,9 @@ int main(int argc, char** argv) {
     }
 
     std::printf("\n%d layout problem(s)\n", problems);
+    if (provenanceBlocked)
+        std::printf("provenance does not match this run\n");
     if (setProblems > 0)
         std::printf("%d problem(s) between the two sets' names, sizes and pixels\n", setProblems);
-    return problems == 0 && setProblems == 0 ? 0 : 1;
+    return problems == 0 && setProblems == 0 && !provenanceBlocked ? 0 : 1;
 }

@@ -25,9 +25,13 @@
 # the set this machine does not read: a rotated shot has pixels past the tolerant
 # 8-step limit, and a broad 3-step shift stays under that limit but moves too large
 # a share of the pixels, so both halves of the cross-set pixel rule are asked.
-# An arm64 set's provenance.txt is written by a refresh; verify checks its macOS
+# Each set's provenance is written by a refresh; verify checks its macOS
 # version/build and runner image before the pixel comparison, so a mismatch is
-# one clear message instead of sixteen unexplained pixel failures.
+# one clear message instead of sixteen unexplained pixel failures. On a local
+# machine it still requires the file and all four fields, but does not compare
+# the recorded runner's values. VOXATL_RUNNER_IMAGE_DATA points currentProvenance
+# at a fixture in the runner's own imagedata.json shape, so both the parser and
+# the mismatch branches are tested on any machine.
 #
 # It needs a built `editor_snapshot`: the packaging run builds one, and a tree
 # with native/build configured gets one made here. A bare checkout has neither,
@@ -84,7 +88,7 @@ fi
 #    after is the other half: a verify renders into a scratch folder, so a run
 #    that wrote into the folder it was asking about would pass while making the
 #    answer true.
-before="$( cd "$root" && shasum editor-*.png editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
+before="$( cd "$root" && shasum editor-*.png editor-provenance.txt editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
 "$bin" --verify "$root" > "$work/verified.log" 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/verified.log"; then
@@ -92,7 +96,7 @@ if [ "$rc" -eq 0 ] && grep -Fq 'shots: 16 of 16 checked-in image(s) match the ed
 else
     fail "the checked-in screenshots do not match the editor (exit $rc): $(grep -E 'PROBLEM|shots:' "$work/verified.log" | head -4 | tr '\n' '|')"
 fi
-after="$( cd "$root" && shasum editor-*.png editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
+after="$( cd "$root" && shasum editor-*.png editor-provenance.txt editor-arm64/*.png editor-arm64/provenance.txt 2>/dev/null | shasum | cut -d' ' -f1 )"
 if [ "$before" = "$after" ]; then
     ok "a verify leaves the folder it is checking untouched"
 else
@@ -106,6 +110,7 @@ fi
 #    editor can be built on.
 mkdir -p "$work/kept"
 cp "$root"/editor-*.png "$work/kept/"
+cp "$root/editor-provenance.txt" "$work/kept/"
 # The set this machine reads is the root's on x86_64 and editor-arm64/ on arm64.
 # These cases are about the mechanics — a stale copy, a missing one, a refresh —
 # so they copy and damage the set the binary will actually look at; the other
@@ -209,6 +214,18 @@ if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/rechec
 else
     fail "a verify with no directory does not read the working directory: $(tail -2 "$work/recheck.log" | tr '\n' '|')"
 fi
+if [ "$(uname -m)" = x86_64 ]; then
+    prov_x86="$work/kept/editor-provenance.txt"
+    if [ -f "$prov_x86" ] \
+       && grep -Fq "macOS version: $(sw_vers -productVersion)" "$prov_x86" \
+       && grep -Eq '^macOS build: .+' "$prov_x86" \
+       && grep -Eq '^runner image: .+' "$prov_x86" \
+       && grep -Eq '^runner image version: .+' "$prov_x86"; then
+        ok "an x86_64 refresh writes editor-provenance.txt beside the root renders"
+    else
+        fail "an x86_64 refresh did not write complete editor-provenance.txt: $(tr '\n' '|' < "$prov_x86" 2>/dev/null)"
+    fi
+fi
 
 # 4. The per-architecture set. arm64 rounds glyph edges differently, so its
 #    renders live in editor-arm64/ beside the root's. A machine with no folder of
@@ -216,6 +233,20 @@ fi
 #    folder alone and leaves the other architecture's pictures untouched.
 mkdir -p "$work/arm"
 cp "$root"/editor-*.png "$work/arm/"
+cp "$root/editor-provenance.txt" "$work/arm/"
+runner_fixture="$work/runner-imagedata.json"
+cat > "$runner_fixture" <<'JSON'
+[
+  {
+    "group": "Operating System",
+    "detail": "macOS\n15.8.3\n24H241"
+  },
+  {
+    "group": "Runner Image",
+    "detail": "Image: macos-15-arm64\nVersion: 20261215.0602.1\nIncluded Software: https://example.test\nImage Release: https://example.test"
+  }
+]
+JSON
 base_before="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
 VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-missing.log" 2>&1
 rc=$?
@@ -228,14 +259,16 @@ if grep -Fq 'there is no editor-arm64 folder in' "$work/arm-missing.log" \
 else
     fail "a missing set does not say which folder or how to record it: $(grep 'PROBLEM' "$work/arm-missing.log" | head -2 | tr '\n' '|')"
 fi
-VOXATL_SHOT_ARCH=arm64 "$bin" --refresh "$work/arm" > "$work/arm-refresh.log" 2>&1
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" \
+    "$bin" --refresh "$work/arm" > "$work/arm-refresh.log" 2>&1
 rc=$?
 expect "a refresh writes the set for the architecture it runs on" 0 "$rc"
 expect "all 16 renders land in editor-arm64/" 16 \
     "$(ls "$work/arm/editor-arm64"/editor-*.png 2>/dev/null | wc -l | tr -d ' ')"
 base_after="$( cd "$work/arm" && shasum editor-*.png | shasum | cut -d' ' -f1 )"
 expect "and the other architecture's pictures are untouched" "$base_before" "$base_after"
-VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-recheck.log" 2>&1
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" \
+    VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-recheck.log" 2>&1
 rc=$?
 expect "the set just recorded passes the verify that refused it" 0 "$rc"
 if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/arm-recheck.log"; then
@@ -244,10 +277,11 @@ else
     fail "the recorded set does not count 16 of 16: $(grep 'shots:' "$work/arm-recheck.log" | tail -1)"
 fi
 
-# 4b. An arm64 set records the macOS version/build and runner image that drew
-#     it. A refresh writes provenance.txt beside the PNGs, and a verify whose
-#     recorded macOS or runner image differs from this machine reports that once
-#     instead of sixteen pixel failures.
+# 4b. Each set records the macOS version/build and runner image that drew it.
+#     A refresh writes provenance beside the PNGs, and a verify whose recorded
+#     macOS or runner image differs from this machine reports that once instead
+#     of sixteen pixel failures. The hosted runner is simulated with a fixture in
+#     the runner's own imagedata.json shape.
 prov="$work/arm/editor-arm64/provenance.txt"
 if [ -f "$prov" ]; then
     ok "an arm64 refresh writes provenance.txt beside the renders"
@@ -256,6 +290,10 @@ else
 fi
 expect "provenance records the macOS version that made the set" \
     "macOS version: $(sw_vers -productVersion)" "$(grep -m1 '^macOS version: ' "$prov" 2>/dev/null)"
+expect "and reads the runner image from the runner's imagedata.json" \
+    "runner image: macos-15-arm64" "$(grep -m1 '^runner image: ' "$prov" 2>/dev/null)"
+expect "and its runner image version" \
+    "runner image version: 20261215.0602.1" "$(grep -m1 '^runner image version: ' "$prov" 2>/dev/null)"
 if grep -Eq '^macOS build: .+' "$prov" 2>/dev/null \
    && grep -Eq '^runner image: .+' "$prov" 2>/dev/null \
    && grep -Eq '^runner image version: .+' "$prov" 2>/dev/null; then
@@ -268,17 +306,43 @@ if grep -Fq "provenance: editor-arm64/provenance.txt matches this run" "$work/ar
 else
     fail "a matching verify does not report matching provenance: $(grep 'provenance:' "$work/arm-recheck.log" | tr '\n' '|')"
 fi
+# Without a GitHub runner image, a verify still requires the file and its fields
+# but cannot hold a checkout against another machine's runner values.
+if VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH= "$bin" --verify "$work/arm" > "$work/arm-local.log" 2>&1 \
+   && grep -Fq "provenance: editor-arm64/provenance.txt is present and complete (a local machine has no runner image to compare)" "$work/arm-local.log"; then
+    ok "a local verify checks the provenance file is present and complete without comparing runner values"
+else
+    fail "a local verify does not handle provenance as documented: $(grep 'provenance:' "$work/arm-local.log" | tr '\n' '|')"
+fi
+# A refresh stage holds only the running architecture's set. Verify that set on
+# its own; the cross-set check is for a tree where both sets are present.
+arm_only="$work/arm-only"
+mkdir -p "$arm_only/editor-arm64"
+cp "$work/arm/editor-arm64"/editor-*.png "$arm_only/editor-arm64/"
+cp "$work/arm/editor-arm64/provenance.txt" "$arm_only/editor-arm64/"
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" VOXATL_SHOT_FRESH= \
+    "$bin" --verify "$arm_only" > "$work/arm-only.log" 2>&1
+rc=$?
+expect "a refresh stage with only the arm64 set passes without a root pair" 0 "$rc"
+if grep -Fq 'shots: 16 of 16 checked-in image(s) match the editor' "$work/arm-only.log"; then
+    ok "and its sixteen checked-in shots are verified on their own"
+else
+    fail "a stage with only the arm64 set did not verify 16 of 16: $(grep -E 'PROBLEM|shots:' "$work/arm-only.log" | head -3 | tr '\n' '|')"
+fi
+rm -rf "$arm_only"
 
 os_now="$(sw_vers -productVersion)"
 build_now="$(sw_vers -buildVersion)"
 provenance_old="$work/provenance-old"
 mkdir -p "$provenance_old"
 cp "$root"/editor-*.png "$provenance_old/"
+cp "$root/editor-provenance.txt" "$provenance_old/"
 cp -R "$work/arm/editor-arm64" "$provenance_old/editor-arm64"
 sed 's/^macOS version: .*/macOS version: 14.0/; s/^macOS build: .*/macOS build: 23A000/' \
     "$provenance_old/editor-arm64/provenance.txt" > "$work/provenance-edited.txt" \
     && mv "$work/provenance-edited.txt" "$provenance_old/editor-arm64/provenance.txt"
-VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-fresh" \
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" \
+    VOXATL_SHOT_FRESH="$work/provenance-fresh" \
     "$bin" --verify "$provenance_old" > "$work/provenance-old.log" 2>&1
 rc=$?
 expect "a recorded macOS version that differs fails the verify" 1 "$rc"
@@ -291,7 +355,7 @@ if grep -Fq 'provenance.txt records macOS 14.0 (23A000)' "$work/provenance-old.l
 else
     fail "an OS provenance mismatch does not name both macOS versions and the refresh command: $(grep 'PROBLEM' "$work/provenance-old.log" | head -2 | tr '\n' '|')"
 fi
-if grep -Fq 'shots: not compared pixel for pixel because provenance.txt does not match this run' "$work/provenance-old.log" \
+if grep -Fq 'shots: not compared pixel for pixel because provenance does not match this run' "$work/provenance-old.log" \
    && ! grep -Eq '^  PROBLEM  editor-[a-z0-9]+\.png ' "$work/provenance-old.log"; then
     ok "and the sixteen pixel comparisons are skipped rather than reported as editor failures"
 else
@@ -302,9 +366,11 @@ rm -rf "$provenance_old" "$work/provenance-fresh"
 provenance_missing="$work/provenance-missing"
 mkdir -p "$provenance_missing"
 cp "$root"/editor-*.png "$provenance_missing/"
+cp "$root/editor-provenance.txt" "$provenance_missing/"
 cp -R "$work/arm/editor-arm64" "$provenance_missing/editor-arm64"
 rm -f "$provenance_missing/editor-arm64/provenance.txt"
-VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-missing-fresh" \
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" \
+    VOXATL_SHOT_FRESH="$work/provenance-missing-fresh" \
     "$bin" --verify "$provenance_missing" > "$work/provenance-missing.log" 2>&1
 rc=$?
 expect "an arm64 set with no provenance.txt fails the verify" 1 "$rc"
@@ -323,12 +389,14 @@ current_runner_version="$(sed -n 's/^runner image version: //p' "$prov")"
 provenance_image="$work/provenance-image"
 mkdir -p "$provenance_image"
 cp "$root"/editor-*.png "$provenance_image/"
+cp "$root/editor-provenance.txt" "$provenance_image/"
 cp -R "$work/arm/editor-arm64" "$provenance_image/editor-arm64"
 sed -e 's/^runner image: .*/runner image: macos-old/' \
     -e 's/^runner image version: .*/runner image version: 19990101.0000.1/' \
     "$provenance_image/editor-arm64/provenance.txt" > "$work/provenance-image.txt" \
     && mv "$work/provenance-image.txt" "$provenance_image/editor-arm64/provenance.txt"
-VOXATL_SHOT_ARCH=arm64 VOXATL_SHOT_FRESH="$work/provenance-image-fresh" \
+VOXATL_SHOT_ARCH=arm64 VOXATL_RUNNER_IMAGE_DATA="$runner_fixture" \
+    VOXATL_SHOT_FRESH="$work/provenance-image-fresh" \
     "$bin" --verify "$provenance_image" > "$work/provenance-image.log" 2>&1
 rc=$?
 expect "a recorded runner image that differs fails the verify" 1 "$rc"
@@ -341,13 +409,54 @@ if grep -Fq "provenance.txt records macOS $os_now ($build_now) on runner image m
 else
     fail "a runner image mismatch does not name both runner images and the refresh command: $(grep 'PROBLEM' "$work/provenance-image.log" | head -2 | tr '\n' '|')"
 fi
-if grep -Fq 'shots: not compared pixel for pixel because provenance.txt does not match this run' "$work/provenance-image.log" \
+if grep -Fq 'shots: not compared pixel for pixel because provenance does not match this run' "$work/provenance-image.log" \
    && ! grep -Eq '^  PROBLEM  editor-[a-z0-9]+\.png ' "$work/provenance-image.log"; then
     ok "and the sixteen pixel comparisons are skipped rather than reported as editor failures"
 else
     fail "a runner image mismatch still reports per-shot pixel failures: $(grep 'PROBLEM' "$work/provenance-image.log" | head -4 | tr '\n' '|')"
 fi
 rm -rf "$provenance_image" "$work/provenance-image-fresh"
+
+# 4c. The x86_64 root set is checked by the same rule: a root copy whose
+#     editor-provenance.txt records another macOS version fails once, naming
+#     that file, not sixteen pixel mismatches.
+x86_prov="$work/x86-provenance"
+mkdir -p "$x86_prov"
+cp "$root"/editor-*.png "$x86_prov/"
+cp "$root/editor-provenance.txt" "$x86_prov/"
+cp -R "$work/arm/editor-arm64" "$x86_prov/editor-arm64"
+sed 's/^macOS version: .*/macOS version: 14.0/; s/^macOS build: .*/macOS build: 23A000/' \
+    "$x86_prov/editor-provenance.txt" > "$work/x86-provenance.txt" \
+    && mv "$work/x86-provenance.txt" "$x86_prov/editor-provenance.txt"
+cat > "$work/x86-runner-imagedata.json" <<'JSON'
+[
+  {
+    "group": "Runner Image",
+    "detail": "Image: macos-15\nVersion: 20261215.0925.1\n"
+  }
+]
+JSON
+VOXATL_SHOT_ARCH=x86_64 VOXATL_RUNNER_IMAGE_DATA="$work/x86-runner-imagedata.json" \
+    VOXATL_SHOT_FRESH="$work/x86-provenance-fresh" \
+    "$bin" --verify "$x86_prov" > "$work/x86-provenance.log" 2>&1
+rc=$?
+expect "an x86_64 root provenance with another macOS version fails the verify" 1 "$rc"
+expect "and it is one clear problem, not sixteen pixel failures" 1 \
+    "$(grep -c '^  PROBLEM' "$work/x86-provenance.log" || true)"
+if grep -Fq 'PROBLEM  editor-provenance.txt records macOS 14.0 (23A000)' "$work/x86-provenance.log" \
+   && grep -Fq "but this run is macOS $os_now ($build_now)" "$work/x86-provenance.log" \
+   && grep -Fq 'refresh them with `editor_snapshot --refresh`' "$work/x86-provenance.log"; then
+    ok "the root message names editor-provenance.txt, both macOS versions and how to refresh"
+else
+    fail "the x86_64 root provenance mismatch is not one named message: $(grep 'PROBLEM' "$work/x86-provenance.log" | head -2 | tr '\n' '|')"
+fi
+if grep -Fq 'shots: not compared pixel for pixel because provenance does not match this run' "$work/x86-provenance.log" \
+   && ! grep -Eq '^  PROBLEM  editor-[a-z0-9]+\.png ' "$work/x86-provenance.log"; then
+    ok "and the sixteen pixel comparisons are skipped for the root set too"
+else
+    fail "an x86_64 root provenance mismatch still reports per-shot pixel failures: $(grep 'PROBLEM' "$work/x86-provenance.log" | head -4 | tr '\n' '|')"
+fi
+rm -rf "$x86_prov" "$work/x86-provenance-fresh" "$work/x86-runner-imagedata.json"
 
 # 5. The two sets have to be two pictures of one editor: the same sixteen names,
 #    each at the same size. A refresh records only the architecture it runs on, so
@@ -360,6 +469,7 @@ if command -v sips >/dev/null 2>&1; then
     pair="$work/pair"
     mkdir -p "$pair"
     cp "$root"/editor-*.png "$pair/"
+    cp "$root/editor-provenance.txt" "$pair/"
     cp -R "$root/editor-arm64" "$pair/editor-arm64"
     # Damage the set this machine does not read, so the verify's own-architecture
     # comparison stays green and only the cross-set check answers.
@@ -414,6 +524,7 @@ if command -v sips >/dev/null 2>&1; then
     pixel_pair="$work/pixel-pair"
     mkdir -p "$pixel_pair"
     cp "$root"/editor-*.png "$pixel_pair/"
+    cp "$root/editor-provenance.txt" "$pixel_pair/"
     cp -R "$root/editor-arm64" "$pixel_pair/editor-arm64"
     case "$(uname -m)" in
         arm64) pixel_target="$pixel_pair/editor-eq.png" ;;
@@ -495,6 +606,7 @@ PY
     subtle_pair="$work/subtle-pair"
     mkdir -p "$subtle_pair"
     cp "$root"/editor-*.png "$subtle_pair/"
+    cp "$root/editor-provenance.txt" "$subtle_pair/"
     cp -R "$root/editor-arm64" "$subtle_pair/editor-arm64"
     case "$(uname -m)" in
         arm64) subtle_target="$subtle_pair/editor-mark.png" ;;

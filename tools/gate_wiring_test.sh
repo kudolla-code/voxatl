@@ -708,8 +708,11 @@ done
 
 # An action named by a tag can change under a commit that was reviewed, so every
 # `uses:` names a commit. The token is the other half of the same question: with
-# no `permissions:` block a job takes the repository default, and these jobs
-# only read what they checked out.
+# no `permissions:` block a job takes the repository default, and all jobs read
+# what they checked out but one. The screenshot refresh workflow is the single
+# writer: it runs only on workflow_dispatch, pushes a branch with both refreshed
+# sets and opens a pull request, so nobody copies artifacts by hand. Its trigger
+# and exact scopes are checked here, and every other workflow stays read-only.
 pinned() { # pinned <owner/repo@ref> -> 0 when the ref is a commit
     printf '%s\n' "$1" | grep -qE \
         '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$'
@@ -740,6 +743,59 @@ scopes_of() { # scopes_of <workflow file> -> READ / WRITE <scope> lines
         END { if (read) print "READ" }
     ' "$1"
 }
+# The one workflow allowed to write is the screenshot refresh dispatch. It can
+# push a branch and open a pull request only because no push or pull_request can
+# trigger it and it takes exactly the scopes that asks for; a write token on a
+# PR-triggered workflow would let a commit hand it out.
+writer="refresh-editor-shots.yml"
+dispatch_writer_ok() { # dispatch_writer_ok <workflow file>
+    ruby -ryaml -e '
+        w = YAML.load_file(ARGV[0])
+        on = w["on"] || w[true]
+        triggers = on.is_a?(Hash) ? on.keys.map(&:to_s).sort : Array(on).map(&:to_s).sort
+        perms = w["permissions"].is_a?(Hash) ? w["permissions"].transform_keys(&:to_s) : {}
+        ok = triggers == ["workflow_dispatch"] &&
+             perms == {"actions" => "read", "contents" => "write", "pull-requests" => "write"}
+        puts(ok ? "yes" : "no: triggers=#{triggers.inspect} permissions=#{perms.inspect}")
+        exit(ok ? 0 : 1)
+    ' "$1" 2>&1
+}
+fx_writer="$tmp/writer"
+mkdir -p "$fx_writer"
+cat > "$fx_writer/ok.yml" <<'YAML'
+name: writer
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+on:
+  workflow_dispatch:
+YAML
+cat > "$fx_writer/push.yml" <<'YAML'
+name: writer
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+YAML
+cat > "$fx_writer/read.yml" <<'YAML'
+name: writer
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+YAML
+if dispatch_writer_ok "$fx_writer/ok.yml" >/dev/null \
+   && ! dispatch_writer_ok "$fx_writer/push.yml" >/dev/null \
+   && ! dispatch_writer_ok "$fx_writer/read.yml" >/dev/null; then
+    ok "the one writer rule accepts only workflow_dispatch with actions: read, contents: write and pull-requests: write"
+else
+    fail "the one writer rule cannot tell a dispatch-only writer from one a push can trigger or one with other scopes"
+fi
 for wf in "$root"/.github/workflows/*.yml; do
     w="$(basename "$wf")"
     while IFS= read -r found; do
@@ -757,6 +813,14 @@ for wf in "$root"/.github/workflows/*.yml; do
             fail "$w takes $text by tag, so what runs can change under this commit"
         fi
     done <<< "$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:' "$wf")"
+    if [ "$w" = "$writer" ]; then
+        if answer="$(dispatch_writer_ok "$wf")"; then
+            ok "$w is the one writer: workflow_dispatch only, with actions: read, contents: write and pull-requests: write"
+        else
+            fail "$w is the one allowed writer, but its trigger or permissions are not the dispatch-only writer rule ($answer)"
+        fi
+        continue
+    fi
     read_ok=0
     writes=""
     while IFS= read -r scope; do
@@ -766,7 +830,7 @@ for wf in "$root"/.github/workflows/*.yml; do
         esac
     done <<< "$(scopes_of "$wf")"
     if [ -n "$writes" ]; then
-        fail "$w grants a write scope (${writes# }): these jobs only read what they checked out, so writing is not theirs to hand out"
+        fail "$w grants a write scope (${writes# }): only the screenshot refresh dispatch may write, so writing is not theirs to hand out"
     elif [ "$read_ok" -eq 1 ]; then
         ok "$w declares contents: read and no write scope"
     else
