@@ -517,18 +517,17 @@ public:
                     finish(1);
                     return;
                 }
-                if (editor->getWidth() != kResizedW || editor->getHeight() != kResizedH) {
+                const int w = editor->getWidth(), h = editor->getHeight();
+                if (w != kResizedW || h != kResizedH) {
                     std::fprintf(stderr,
                                  "the editor resized to %dx%d, not the pinned %dx%d scaled "
                                  "grid the checked-in resized shot uses, so the capture "
                                  "would compare another geometry\n",
-                                 editor->getWidth(), editor->getHeight(), kResizedW, kResizedH);
+                                 w, h, kResizedW, kResizedH);
                     finish(7);
                     return;
                 }
-                std::printf("resized editor %dx%d\n", editor->getWidth(), editor->getHeight());
-                if (window != nullptr)
-                    window->centreWithSize(editor->getWidth(), editor->getHeight());
+                std::printf("resized editor %dx%d\n", w, h);
                 const int resizedStatus = captureState(*editor, resized, resizedSize);
                 finish(openedStatus != 0 ? openedStatus : resizedStatus);
             });
