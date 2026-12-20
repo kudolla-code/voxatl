@@ -31,12 +31,13 @@
    pinned screen the render tool uses, so every run compares the same geometry.
    The capture is written at the view's point size (not its backing pixels), and
    a picture of another size is refused, not rescaled. When a resized checked-in
-   shot is also given, the same live editor is asked to resize itself to the
-   rack's 620x415 minimum grid through the editor's VOXATL_EDITOR_RESIZE hook and
-   captured again; both sizes are compared without a rescale, so a resize that
-   broke the layout is named at the size where it happened. The rule is on a grid
-   of cell means rather than on the offscreen comparison's two steps per channel;
-   `kCellVisible` is that number.
+   shot is also given, the same live editor is first clicked on the top bar's `-`
+   zoom chip through the host window and must reach 992x665, then it is asked to
+   resize itself to the rack's 620x415 minimum grid through the editor's
+   VOXATL_EDITOR_RESIZE hook and captured again; both sizes are compared without
+   a rescale, so a resize that broke the layout is named at the size where it
+   happened. The rule is on a grid of cell means rather than on the offscreen
+   comparison's two steps per channel; `kCellVisible` is that number.
 
    The bundle is only a name for what to open. macOS reaches an Audio Unit by
    description, not by path, so the registrar answers with whichever installed
@@ -47,10 +48,10 @@
 
    Exit: 0 matched, 1 could not capture, 2 usage, 3 did not match, 4 no display,
    5 a checked-in shot cannot be read, 6 the load resolved to another copy, 7
-   the geometry differs (the editor did not open on the 1240x831 grid, did not
-   resize to 620x415, or the live and checked-in shots have different sizes). A
-   refusal never compares a rescaled picture, so nothing is blamed on the
-   drawing. */
+   the geometry differs (the editor did not open on the 1240x831 grid, the
+   zoom-out control did not reach 992x665, it did not resize to 620x415, or the
+   live and checked-in shots have different sizes). A refusal never compares a
+   rescaled picture, so nothing is blamed on the drawing. */
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -72,6 +73,12 @@ namespace {
 constexpr int kPinnedScreenW = 1440, kPinnedScreenH = 900;
 constexpr int kGridW = 1240, kGridH = 831;
 constexpr int kResizedW = kGridW / 2, kResizedH = kGridH / 2;
+/* One press of the top bar's `-` chip takes the 1240x831 grid to 992x665; its
+   22x22 box sits at (1132,31), so its centre is (1143,42). */
+constexpr int kZoomOutW = 992, kZoomOutH = 665;
+constexpr float kZoomOutX = 1143.0f, kZoomOutY = 42.0f;
+constexpr int kResizePollMs = 50;
+constexpr int kResizeTimeoutMs = 5000;
 
 int pixelStep(juce::Colour a, juce::Colour b) {
     return std::max({ std::abs(int(a.getRed())   - int(b.getRed())),
@@ -305,6 +312,66 @@ struct ShotCheck {
     }
 };
 
+/* True when the editor wrapper and the host window's content view have both
+   followed a resize to w by h points. */
+bool hostWindowAt(juce::Component& component, int w, int h) {
+    if (component.getWidth() != w || component.getHeight() != h) return false;
+    auto* peer = component.getPeer();
+    if (peer == nullptr) return false;
+    auto* view = (NSView*) peer->getNativeHandle();
+    NSWindow* host = view != nil ? [view window] : nil;
+    NSView* content = host != nil ? [host contentView] : nil;
+    if (content == nil) return false;
+    const NSRect bounds = [content bounds];
+    return (int) std::lround(bounds.size.width) == w
+        && (int) std::lround(bounds.size.height) == h;
+}
+
+/* Send a real left click through the host window at a point in the editor
+   wrapper's top-left coordinates. AppKit hit-tests the window's view tree, so
+   the click lands on the plugin's own control inside the AU or VST3 wrapper. */
+bool clickThroughHostWindow(juce::Component& component, float x, float y, juce::String& problem) {
+    auto* peer = component.getPeer();
+    if (peer == nullptr) {
+        problem = "the editor has no peer";
+        return false;
+    }
+    auto* view = (NSView*) peer->getNativeHandle();
+    NSWindow* host = view != nil ? [view window] : nil;
+    if (view == nil || host == nil) {
+        problem = "the editor has no host window";
+        return false;
+    }
+    const NSPoint where = [view convertPoint:NSMakePoint(x, y) toView:nil];
+    const NSTimeInterval when = [[NSProcessInfo processInfo] systemUptime];
+    const NSInteger number = [host windowNumber];
+    NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                        location:where
+                                   modifierFlags:0
+                                       timestamp:when
+                                    windowNumber:number
+                                         context:nil
+                                     eventNumber:0
+                                      clickCount:1
+                                        pressure:1.0f];
+    NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                      location:where
+                                 modifierFlags:0
+                                     timestamp:when + 0.01
+                                  windowNumber:number
+                                       context:nil
+                                   eventNumber:1
+                                    clickCount:1
+                                      pressure:0.0f];
+    if (down == nil || up == nil) {
+        problem = "the host window could not build the click events";
+        return false;
+    }
+    [host sendEvent:down];
+    [host sendEvent:up];
+    return true;
+}
+
 int captureState(juce::Component& component, const ShotCheck& check, const juce::String& size) {
     juce::String how;
     if (!captureWithAppKit(component, check.out, how)) {
@@ -329,7 +396,9 @@ int captureState(juce::Component& component, const ShotCheck& check, const juce:
     return reportHeld(live, check.shot, check.held, check.out, check.diff);
 }
 
-class CaptureApp : public juce::JUCEApplication {
+enum class CaptureWait { none, zoomOut, resizeHook };
+
+class CaptureApp : public juce::JUCEApplication, private juce::Timer {
 public:
     const juce::String getApplicationName() override { return "plugin_editor_capture"; }
     const juce::String getApplicationVersion() override { return "1.0"; }
@@ -507,30 +576,21 @@ public:
                 return;
             }
 
-            // Ask the same live editor to resize itself, rather than opening it
-            // again at another remembered width: the editor's own timer takes
-            // the size from VOXATL_EDITOR_RESIZE and moves its host window with
-            // it, which works through both the AU and VST3 wrappers.
-            ::setenv("VOXATL_EDITOR_RESIZE", resizedSize.toRawUTF8(), 1);
-            juce::Timer::callAfterDelay(1200, [this, openedStatus, resizedSize] {
-                if (editor == nullptr) {
-                    finish(1);
-                    return;
-                }
-                const int w = editor->getWidth(), h = editor->getHeight();
-                if (w != kResizedW || h != kResizedH) {
-                    std::fprintf(stderr,
-                                 "the editor resized to %dx%d, not the pinned %dx%d scaled "
-                                 "grid the checked-in resized shot uses, so the capture "
-                                 "would compare another geometry\n",
-                                 w, h, kResizedW, kResizedH);
-                    finish(7);
-                    return;
-                }
-                std::printf("resized editor %dx%d\n", w, h);
-                const int resizedStatus = captureState(*editor, resized, resizedSize);
-                finish(openedStatus != 0 ? openedStatus : resizedStatus);
-            });
+            // First drive the user-facing `-` zoom control through the host
+            // window, then let the editor itself take the checked-in 620x415
+            // size through VOXATL_EDITOR_RESIZE.
+            juce::String clickProblem;
+            if (!clickThroughHostWindow(*editor, kZoomOutX, kZoomOutY, clickProblem)) {
+                std::fprintf(stderr, "could not click the zoom-out control through the host "
+                                     "window: %s\n", clickProblem.toRawUTF8());
+                finish(1);
+                return;
+            }
+            resizeRequest = resizedSize;
+            resizeOpenedStatus = openedStatus;
+            waitStartedAt = juce::Time::getMillisecondCounterHiRes();
+            waitFor = CaptureWait::zoomOut;
+            startTimer(kResizePollMs);
         });
     }
 
@@ -542,6 +602,51 @@ public:
     }
 
 private:
+    void timerCallback() override {
+        if (editor == nullptr) {
+            finish(1);
+            return;
+        }
+        const int w = editor->getWidth(), h = editor->getHeight();
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (waitFor == CaptureWait::zoomOut) {
+            if (hostWindowAt(*editor, kZoomOutW, kZoomOutH)) {
+                std::printf("zoom-out control resized editor %dx%d -> %dx%d\n",
+                            kGridW, kGridH, w, h);
+                ::setenv("VOXATL_EDITOR_RESIZE", resizeRequest.toRawUTF8(), 1);
+                waitFor = CaptureWait::resizeHook;
+                waitStartedAt = now;
+                return;
+            }
+            if (now - waitStartedAt >= kResizeTimeoutMs) {
+                std::fprintf(stderr,
+                             "timed out after %d ms waiting for the zoom-out control through "
+                             "the host window to resize the editor to %dx%d; it is still "
+                             "%dx%d, so the capture would compare another geometry\n",
+                             kResizeTimeoutMs, kZoomOutW, kZoomOutH, w, h);
+                finish(7);
+            }
+            return;
+        }
+        if (waitFor == CaptureWait::resizeHook) {
+            if (w == kResizedW && h == kResizedH) {
+                std::printf("resized editor %dx%d\n", w, h);
+                const int resizedStatus = captureState(*editor, resized, resizeRequest);
+                finish(resizeOpenedStatus != 0 ? resizeOpenedStatus : resizedStatus);
+                return;
+            }
+            if (now - waitStartedAt >= kResizeTimeoutMs) {
+                std::fprintf(stderr,
+                             "timed out after %d ms waiting for the editor to resize to the pinned "
+                             "%dx%d scaled grid; it is still %dx%d after VOXATL_EDITOR_RESIZE=%s, "
+                             "so the capture would compare another geometry\n",
+                             kResizeTimeoutMs, kResizedW, kResizedH, w, h,
+                             resizeRequest.toRawUTF8());
+                finish(7);
+            }
+        }
+    }
+
     static void printUsage() {
         std::fprintf(stderr,
                      "usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]\n"
@@ -551,6 +656,7 @@ private:
     }
 
     void finish(int code) {
+        stopTimer();
         setApplicationReturnValue(code);
         quit();
     }
@@ -560,6 +666,10 @@ private:
     std::unique_ptr<juce::DocumentWindow> window;
     ShotCheck opened, resized;
     juce::File scratchDir;
+    juce::String resizeRequest;
+    double waitStartedAt = 0.0;
+    int resizeOpenedStatus = 0;
+    CaptureWait waitFor = CaptureWait::none;
 };
 
 } // namespace

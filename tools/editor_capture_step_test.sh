@@ -13,7 +13,8 @@
 # sentence and the status each way out must produce. It also holds the editor
 # job's build step to both VoxAtl_AU and VoxAtl_VST3, and the capture to calling
 # the tool for both bundles with their own logs and opening and resized pictures,
-# then comparing the two resized live captures with each other.
+# then comparing both opening live captures and both resized live captures across
+# formats.
 #
 # The four branches it was written for — no WindowServer, no login at the console,
 # no display for the process (the tool's exit 4) and an unreadable checked-in shot
@@ -216,6 +217,10 @@ has "and the VST3 resized live window" \
     "vst3-editor-resized.png" "$upload_paths"
 has "and the VST3 resized highlighted difference image" \
     "vst3-editor-resized-diff.png" "$upload_paths"
+has "and the AU/VST3 opening comparison log" \
+    "au-vst3-opening-compare.log" "$upload_paths"
+has "and the AU/VST3 opening highlighted difference image" \
+    "au-vst3-opening-diff.png" "$upload_paths"
 has "and the AU/VST3 resized comparison log" \
     "au-vst3-resized-compare.log" "$upload_paths"
 has "and the AU/VST3 resized highlighted difference image" \
@@ -288,6 +293,10 @@ STUB
 cat > "$work/bin-dir/plugin_editor_capture" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "${TOOL_ARGS:-/dev/null}"
+if [ "${1:-}" = "--hold" ] && [ -n "${HOLD_EXIT:-}" ]; then
+    printf 'tool says %s\n' "$HOLD_EXIT"
+    exit "$HOLD_EXIT"
+fi
 printf 'tool says %s\n' "${TOOL_EXIT:-0}"
 exit "${TOOL_EXIT:-0}"
 STUB
@@ -315,12 +324,12 @@ expect "an x86_64 job on an arm64 runner fails" 1 "$arch_rc"
 has "and names the expected x86_64 architecture" \
     "::error::this job expects x86_64, but this runner is arm64" "$arch_out"
 
-run_step() { # run_step <owner> <server> <tool exit> -> step_rc and step_out
+run_step() { # run_step <owner> <server> <tool exit> [hold exit] -> step_rc and step_out
     # In $work, as a runner runs a step in the checkout: the shot is named relative
     # to it, and the two empty files above are the root's and the arm64 set's.
     : > "$work/tool-args.txt"
     step_out="$(cd "$work" && PATH="$work/path:$PATH" OWNER="$1" SERVER="$2" \
-        TOOL_EXIT="$3" TOOL_ARGS="$work/tool-args.txt" ARCH="${ARCH:-x86_64}" \
+        TOOL_EXIT="$3" HOLD_EXIT="${4:-}" TOOL_ARGS="$work/tool-args.txt" ARCH="${ARCH:-x86_64}" \
         HOME="$work/home" RUNNER_TEMP="$work/temp" bash "$work/step.sh" 2>&1)"
     step_rc=$?
 }
@@ -339,6 +348,8 @@ has "and the AU capture matched at the root opening and resized size" \
     "the AU capture matched editor-band1.png at the pinned 1240x831 opening and editor-scaled.png at the resized 620x415 editor" "$step_out"
 has "and the VST3 capture also matched at both sizes" \
     "the VST3 capture matched editor-band1.png at the pinned 1240x831 opening and editor-scaled.png at the resized 620x415 editor" "$step_out"
+has "and the two opening formats matched each other" \
+    "the AU and VST3 opening captures matched each other at 1240x831" "$step_out"
 has "and the two resized formats matched each other" \
     "the AU and VST3 resized captures matched each other at 620x415" "$step_out"
 args="$(cat "$work/tool-args.txt")"
@@ -346,8 +357,16 @@ has "the AU call names the installed bundle and its opening and resized outputs"
     "$installed $work/temp/au-editor-live.png editor-band1.png $work/temp/au-editor-diff.png $work/temp/au-editor-resized.png editor-scaled.png $work/temp/au-editor-resized-diff.png" "$args"
 has "and the VST3 call names the build bundle and its opening and resized outputs" \
     "$vst3_fixture $work/temp/vst3-editor-live.png editor-band1.png $work/temp/vst3-editor-diff.png $work/temp/vst3-editor-resized.png editor-scaled.png $work/temp/vst3-editor-resized-diff.png" "$args"
+has "and the opening live captures of both formats are compared with each other" \
+    "--hold $work/temp/au-editor-live.png $work/temp/vst3-editor-live.png $work/temp/au-vst3-opening-diff.png" "$args"
 has "and the resized live captures of both formats are compared with each other" \
     "--hold $work/temp/au-editor-resized.png $work/temp/vst3-editor-resized.png $work/temp/au-vst3-resized-diff.png" "$args"
+
+# 1b. A cross-format comparison mismatch fails the step and names the size.
+run_step runner yes 0 3
+expect "a cross-format capture mismatch fails the step" 1 "$step_rc"
+has "and names the opening comparison mismatch" \
+    "::error::the AU and VST3 opening captures do not match at 1240x831 (exit 3)" "$step_out"
 
 # 2. No WindowServer: the runner cannot open a window at all, and the step says
 #    what is missing rather than going green with the comparison untaken.

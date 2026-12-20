@@ -556,11 +556,14 @@ jobs:
           vst3_resized_live="$RUNNER_TEMP/vst3-editor-resized.png"
           au_resized_diff="$RUNNER_TEMP/au-editor-resized-diff.png"
           vst3_resized_diff="$RUNNER_TEMP/vst3-editor-resized-diff.png"
-          cross_log="$RUNNER_TEMP/au-vst3-resized-compare.log"
-          cross_diff="$RUNNER_TEMP/au-vst3-resized-diff.png"
+          opening_cross_log="$RUNNER_TEMP/au-vst3-opening-compare.log"
+          opening_cross_diff="$RUNNER_TEMP/au-vst3-opening-diff.png"
+          resized_cross_log="$RUNNER_TEMP/au-vst3-resized-compare.log"
+          resized_cross_diff="$RUNNER_TEMP/au-vst3-resized-diff.png"
           rm -f "$au_log" "$vst3_log" "$au_live" "$au_diff" "$vst3_live" "$vst3_diff" \
             "$au_resized_live" "$vst3_resized_live" "$au_resized_diff" "$vst3_resized_diff" \
-            "$cross_log" "$cross_diff"
+            "$opening_cross_log" "$opening_cross_diff" \
+            "$resized_cross_log" "$resized_cross_diff"
           fail_capture() {
             printf '::error::%s\n' "$*"
             exit 1
@@ -658,17 +661,24 @@ jobs:
           }
           check_capture AU "$au" "$au_log" "$au_live" "$au_diff" "$au_resized_live" "$au_resized_diff"
           check_capture VST3 "$vst3" "$vst3_log" "$vst3_live" "$vst3_diff" "$vst3_resized_live" "$vst3_resized_diff"
-          if [ "$errors" -eq 0 ]; then
-            cross_status=0
-            "$bin" --hold "$au_resized_live" "$vst3_resized_live" "$cross_diff" > "$cross_log" 2>&1 \
-              || cross_status=$?
-            cat "$cross_log"
-            if [ "$cross_status" -eq 0 ]; then
-              echo "the AU and VST3 resized captures matched each other at 620x415"
+          compare_captures() { # compare_captures <opening|resized> <WxH> <au> <vst3> <log> <diff>
+            local label="$1" size="$2" au_picture="$3" vst3_picture="$4"
+            local hold_log="$5" hold_diff="$6" status=0
+            "$bin" --hold "$au_picture" "$vst3_picture" "$hold_diff" > "$hold_log" 2>&1 \
+              || status=$?
+            cat "$hold_log"
+            if [ "$status" -eq 0 ]; then
+              echo "the AU and VST3 $label captures matched each other at $size"
             else
-              printf '::error::%s\n' "the AU and VST3 resized captures do not match at 620x415 (exit $cross_status); each format matched its checked-in shot, so the two formats paint different resized editors"
+              printf '::error::%s\n' "the AU and VST3 $label captures do not match at $size (exit $status); each format matched its checked-in shot, so the two formats paint different $label editors"
               errors=$((errors + 1))
             fi
+          }
+          if [ "$errors" -eq 0 ]; then
+            compare_captures opening 1240x831 "$au_live" "$vst3_live" \
+              "$opening_cross_log" "$opening_cross_diff"
+            compare_captures resized 620x415 "$au_resized_live" "$vst3_resized_live" \
+              "$resized_cross_log" "$resized_cross_diff"
           fi
           [ "$errors" -eq 0 ] || exit 1
 
@@ -676,11 +686,11 @@ jobs:
       # otherwise reports a cell count and a pixel count, and the picture that moved
       # is what someone has to look at. Each format has its own live window,
       # highlighted difference, and capture log, for both the opening and resized
-      # captures; a log written by the tool is kept even on exit 6 or 7, where no
-      # live picture or difference was written. The renders the verify drew are the
-      # folder it was told to draw into. `ignore` rather than `warn`, because a run
-      # that failed before either drew has nothing to upload and the failed step
-      # already says why.
+      # captures, plus both AU/VST3 cross-format comparisons; a log written by the
+      # tool is kept even on exit 6 or 7, where no live picture or difference was
+      # written. The renders the verify drew are the folder it was told to draw
+      # into. `ignore` rather than `warn`, because a run that failed before either
+      # drew has nothing to upload and the failed step already says why.
       - if: failure() || cancelled()
         name: the pictures the editor checks drew, when they failed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
@@ -699,6 +709,8 @@ jobs:
             ${{ runner.temp }}/vst3-editor-diff.png
             ${{ runner.temp }}/vst3-editor-resized.png
             ${{ runner.temp }}/vst3-editor-resized-diff.png
+            ${{ runner.temp }}/au-vst3-opening-compare.log
+            ${{ runner.temp }}/au-vst3-opening-diff.png
             ${{ runner.temp }}/au-vst3-resized-compare.log
             ${{ runner.temp }}/au-vst3-resized-diff.png
             ${{ runner.temp }}/editor-fresh

@@ -735,12 +735,14 @@ argument — a checked-in shot — the two are compared cell by cell on a
 sixteenth-of-a-sixteenth grid of means, with no full-picture rescale: a capture
 of another size is refused as a geometry difference (exit 7) rather than rescaled
 into a pass. The full invocation also takes the resized output and shot: after the
-opening capture is compared, the same live editor is asked to resize itself to the
-rack's 620x415 minimum through `VOXATL_EDITOR_RESIZE=620x415` and captured again,
-and that picture is compared with `editor-scaled.png` by the same rule. The editor
-moves its own host window from that hook, because JUCE's AU v2 wrapper does not
-pass a host-initiated resize to its editor and a VST3 host rounds the locked
-minimum to 620x416. At most two cells may differ by a visible step: on this tree's bundle
+opening capture is compared, the capture clicks the top bar's `-` zoom chip
+through the host window and requires both the editor and window to reach 992x665,
+so the user-facing resize path is checked on both formats. The same live editor
+is then asked to resize itself to the rack's 620x415 minimum through
+`VOXATL_EDITOR_RESIZE=620x415` and captured again, and that picture is compared
+with `editor-scaled.png` by the same rule. The editor moves its own host window
+from that hook, because JUCE's AU v2 wrapper does not pass a host-initiated resize
+to its editor and a VST3 host rounds the locked minimum to 620x416. At most two cells may differ by a visible step: on this tree's bundle
 the right shot leaves none past it (worst 5 of 255 on x86_64), a different window
 state at the same size puts 14 there and a picture of something else hundreds,
 which is a rule antialiasing does not move and a moved panel does. The editor job
@@ -756,8 +758,9 @@ architecture it runs the capture on both built formats: the installed AU and the
 VST3 at `native/build/VoxAtl_artefacts/Release/VST3/VoxAtl.vst3`, each with its
 own log, opening live picture and resized live picture. Both formats are checked
 against the opening and resized shots in the same step, and a failure in one does
-not skip the other. After both pass, the two resized live captures are compared
-with each other, so the AU and VST3 must paint the same resized editor. The architecture matters here for the same reason it does in
+not skip the other. After both pass, the two opening live captures are compared
+with each other, and so are the two resized live captures, so the AU and VST3 must
+paint the same editor at both sizes. The architecture matters here for the same reason it does in
 `--verify`: AppKit rounds glyph edges differently on arm64, so holding an arm64
 window to the x86_64 picture spends the two-cell allowance on that rounding before
 the editor is considered at all. A machine with no set of its own fails by name,
@@ -793,8 +796,9 @@ live windows (`au-editor-resized.png`, `vst3-editor-resized.png`), both capture
 logs (`au-editor-capture.log`, `vst3-editor-capture.log`), the highlighted
 opening differences on a mismatch (`au-editor-diff.png`, `vst3-editor-diff.png`),
 the resized differences (`au-editor-resized-diff.png`,
-`vst3-editor-resized-diff.png`), the AU/VST3 resized comparison
-(`au-vst3-resized-compare.log`, `au-vst3-resized-diff.png`) and the folder the
+`vst3-editor-resized-diff.png`), the AU/VST3 opening and resized comparisons
+(`au-vst3-opening-compare.log`, `au-vst3-opening-diff.png`,
+`au-vst3-resized-compare.log`, `au-vst3-resized-diff.png`) and the folder the
 verify drew into (`editor-fresh`). A red run otherwise leaves a cell count against
 `editor-band1.png` or `editor-scaled.png` and a pixel count against the
 checked-in copies, and the picture that moved is what someone has to look at. The difference image is the
@@ -839,7 +843,8 @@ native/build/plugin_editor_capture_artefacts/Release/plugin_editor_capture.app/C
 The two live captures in `dist/editor-snapshots/` (`au-editor-live.png`,
 `vst3-editor-live.png`) came from the installed bundles and are byte-identical to
 each other, so the two formats really do paint the same editor. The live capture
-step also compares both resized live captures with each other at 620x415.
+step also compares both opening live captures with each other at 1240x831 and both
+resized live captures at 620x415.
 
 `chain_test` drives the chain with generated signals and reads its telemetry
 back: pitch detection on a 440 Hz tone, a 455 Hz tone pulled onto its nearest
@@ -2375,11 +2380,11 @@ the 1240x831 grid, the screen the live capture pins itself to. It needs the
   picture was written. It also holds the tool's opening and resized arguments,
   including both highlighted-difference paths, for both bundles: the installed
   AU and the built VST3, with separate logs and pictures, and that the build step
-  asks for `VoxAtl_AU` and `VoxAtl_VST3`. It holds the final `--hold` call that
-  compares the two resized live captures with each other. The failure upload's
-  paths keep both logs, opening and resized difference images and live pictures,
-  plus the AU/VST3 resized comparison, and a missing VST3 fails the step before
-  either window opens. It also holds the choice
+  asks for `VoxAtl_AU` and `VoxAtl_VST3`. It holds the `--hold` calls that compare
+  the two opening live captures and the two resized live captures with each other.
+  The failure upload's paths keep both logs, opening and resized difference images
+  and live pictures, plus the AU/VST3 opening and resized comparisons, and a
+  missing VST3 fails the step before either window opens. It also holds the choice
   of pictures: `uname` is stubbed, so an x86_64 run has to be held to the root
   `editor-band1.png` and `editor-scaled.png`, an arm64 run has to be held to
   `editor-arm64/editor-band1.png` and `editor-arm64/editor-scaled.png` and not the
