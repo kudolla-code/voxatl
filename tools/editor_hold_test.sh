@@ -19,7 +19,10 @@
 # moved cells, which is the last that passes; one that reaches three, which does
 # not; a moved region and a picture of something else; and a live capture at half
 # the shot's size, which is refused as different geometry rather than rescaled
-# away — the capture pins its opening to the shot's own size.
+# away — the capture pins its opening to the shot's own size. Its --timeout-test
+# mode drives the real wait timeout branch with a probe editor and an expired
+# clock, so both bounded waits fail with exit 7 and their sizes named without a
+# window or a sleep.
 #
 # A capture in a window needs a display, and a runner may not have one — the rule
 # would then go untested wherever the capture skips. This needs no display, no
@@ -312,6 +315,25 @@ if [ ! -e "$geo_diff" ]; then
 else
     fail "a geometry refusal wrote a difference image"
 fi
+
+# 11. The bounded waits after the live capture starts a resize: with a probe
+#     editor that stays at 1240x831 and an expired clock, both the zoom-out wait
+#     and the VOXATL_EDITOR_RESIZE wait must fail at once with exit 7 and name
+#     the target, actual size, timeout and stage.
+"$bin" --timeout-test zoom > "$work/timeout-zoom.log" 2>&1
+expect "a zoom-out wait that never reaches 992x665 fails with geometry status" 7 "$?"
+has "and names the timeout, target and actual size" \
+    "timed out after 5000 ms waiting for the zoom-out control through the host window to resize the editor to 992x665; it is still 1240x831" \
+    "$(cat "$work/timeout-zoom.log")"
+"$bin" --timeout-test resize > "$work/timeout-resize.log" 2>&1
+expect "a resize wait that never reaches 620x415 fails with geometry status" 7 "$?"
+has "and names the hook, timeout, target and actual size" \
+    "timed out after 5000 ms waiting for the editor to resize to the pinned 620x415 scaled grid; it is still 1240x831 after VOXATL_EDITOR_RESIZE=620x415" \
+    "$(cat "$work/timeout-resize.log")"
+"$bin" --timeout-test bogus > "$work/timeout-usage.log" 2>&1
+expect "an unknown timeout test stage is a usage error" 2 "$?"
+has "and names the timeout test in the usage" \
+    "plugin_editor_capture --timeout-test zoom|resize" "$(cat "$work/timeout-usage.log")"
 
 summary
 [ "$failures" -eq 0 ]

@@ -2177,6 +2177,37 @@ int main(int argc, char** argv) {
                        + std::to_string(left) + " px the last one was left at");
         }
     }
+    // ---- the live capture's resize hook: VOXATL_EDITOR_RESIZE=WxH asks the
+    // editor to take that size on its next timer turn. Valid sizes must move the
+    // editor; malformed, empty and non-positive values, or no value, must leave
+    // it where it was. The offscreen timer turn checks both without a display.
+    if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
+        auto checkHook = [&](const char* value, int wantW, int wantH) {
+            if (value == nullptr) ::unsetenv("VOXATL_EDITOR_RESIZE");
+            else ::setenv("VOXATL_EDITOR_RESIZE", value, 1);
+            ed->setSize(1240, 831);
+            ed->tickNow();
+            const int w = ed->getWidth(), h = ed->getHeight();
+            const std::string shown = value == nullptr
+                ? "(unset)" : "\"" + std::string(value) + "\"";
+            std::printf("resize hook: %s -> %dx%d (wanted %dx%d)\n",
+                        shown.c_str(), w, h, wantW, wantH);
+            if (w != wantW || h != wantH)
+                report("VOXATL_EDITOR_RESIZE=" + shown + " left the editor at "
+                       + std::to_string(w) + "x" + std::to_string(h)
+                       + " instead of " + std::to_string(wantW) + "x"
+                       + std::to_string(wantH));
+        };
+        checkHook("620x415", 620, 415);
+        checkHook("992x665", 992, 665);
+        const char* ignored[] = { "not-a-size", "", "620x", "0x415", "-620x415",
+                                  "620x0", nullptr };
+        for (const char* value : ignored)
+            checkHook(value, 1240, 831);
+    } else {
+        report("the editor is not the editor type the resize hook check expects");
+    }
+
     // Each set records the machine and runner image that drew it. Do this after
     // the snapshots, so the file only lands beside pictures this run wrote, and
     // before the verification branch below, where it is checked.

@@ -814,7 +814,10 @@ The rule can be asked on its own, with no bundle and no window —
 `plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]` — and
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
 it draws itself, including that a picture at another size is refused (exit 7)
-rather than rescaled. Both run with the capture in a job of their own in the packaging workflow, once on
+rather than rescaled. The same suite runs `plugin_editor_capture --timeout-test
+zoom|resize`, which drives the real wait timeout branch with a probe editor and
+an expired clock so both bounded resize waits fail with exit 7 and name the target
+and actual size without a window or a sleep. Both run with the capture in a job of their own in the packaging workflow, once on
 each architecture: the `macos-15` entry is arm64 and the `macos-15-intel` entry is
 x86_64. It builds only the AU, the VST3 and the two tools they open, installs that
 AU so the registrar lists it and `auval` loads it, and a red image or a moved
@@ -2419,8 +2422,10 @@ the 1240x831 grid, the screen the live capture pins itself to. It needs the
   PNG and a live capture that is not there each get their own status. Given a
   difference path, a mismatch writes a same-size PNG with changed pixels bright
   red over the dimmed capture, while a pass and a geometry refusal write no
-  difference file. It needs the tool's binary and no display, so the packaging
-  job runs it beside the capture it guards.
+  difference file. It also runs `--timeout-test zoom` and `--timeout-test resize`
+  with a probe editor and an expired clock, checking both bounded waits exit 7
+  and name the target and actual size. It needs the tool's binary and no display,
+  so the packaging job runs it beside the capture it guards.
 - `tools/release_check_test.sh`: the release check's own seam. Every other suite
   tests one artefact's record; this one tests the step that holds the two
   together, because nothing else in the tree has both. It reads the comparison
@@ -3307,7 +3312,9 @@ screen that fits the whole rack and opens on the 1240x831 grid the checked-in
 shots are rendered at. `VOXATL_EDITOR_RESIZE=WxH` is the live capture's matching
 hook for the resized shot: after the opening view is captured, the editor's timer
 takes that exact size and resizes its own host window, which works for both the
-AU and VST3 wrappers where a host-driven resize does not.
+AU and VST3 wrappers where a host-driven resize does not. `editor_snapshot`
+exercises the hook offscreen on its timer turn: valid sizes move the editor, and
+empty, malformed or non-positive values leave it where it was.
 
 The shape is locked to that grid's aspect ratio — the plates, the fader columns
 and the analyser keep their proportions — and the limits are half size

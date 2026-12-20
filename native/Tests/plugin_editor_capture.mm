@@ -13,10 +13,14 @@
           plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>
                                 <resized.png> <resized-checked-in.png> <resized-diff.png>
           plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]
+          plugin_editor_capture --timeout-test zoom|resize
 
    `--hold` runs the comparison alone, on two files, with no bundle and no window:
    the rule below is what the packaging job's verdict rests on, and this is how a
    machine with no display can ask it (tools/editor_hold_test.sh does).
+   `--timeout-test` drives the real wait timeout branch with a probe editor and an
+   expired clock, so tools/editor_hold_test.sh can check both timeout paths
+   without a window or a sleep.
 
    On a mismatch (exit 3), the optional difference path receives a same-size
    picture: the live capture dimmed, with every pixel past kCellVisible painted
@@ -396,6 +400,29 @@ int captureState(juce::Component& component, const ShotCheck& check, const juce:
     return reportHeld(live, check.shot, check.held, check.out, check.diff);
 }
 
+struct TimeoutProbeProcessor final : juce::AudioProcessor {
+    const juce::String getName() const override { return "timeout probe"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+};
+
+struct TimeoutProbeEditor final : juce::AudioProcessorEditor {
+    explicit TimeoutProbeEditor (juce::AudioProcessor& p) : juce::AudioProcessorEditor (&p) {}
+};
+
 enum class CaptureWait { none, zoomOut, resizeHook };
 
 class CaptureApp : public juce::JUCEApplication, private juce::Timer {
@@ -408,6 +435,22 @@ public:
         if (args.size() < 2 || args.size() > 7) {
             printUsage();
             finish(2);
+            return;
+        }
+
+        if (args[0] == "--timeout-test") {
+            if (args.size() != 2 || (args[1] != "zoom" && args[1] != "resize")) {
+                printUsage();
+                finish(2);
+                return;
+            }
+            probeProcessor = std::make_unique<TimeoutProbeProcessor>();
+            editor = std::make_unique<TimeoutProbeEditor>(*probeProcessor);
+            editor->setSize(kGridW, kGridH);
+            resizeRequest = juce::String(kResizedW) + "x" + juce::String(kResizedH);
+            waitFor = args[1] == "zoom" ? CaptureWait::zoomOut : CaptureWait::resizeHook;
+            waitStartedAt = juce::Time::getMillisecondCounterHiRes() - kResizeTimeoutMs;
+            timerCallback();
             return;
         }
 
@@ -597,6 +640,7 @@ public:
     void shutdown() override {
         window.reset();
         editor.reset();
+        probeProcessor.reset();
         instance.reset();
         if (scratchDir != juce::File {}) scratchDir.deleteRecursively();
     }
@@ -652,7 +696,8 @@ private:
                      "usage: plugin_editor_capture <bundle> <out.png> [<checked-in.png> [<diff.png>]]\n"
                      "       plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>\n"
                      "                             <resized.png> <resized-checked-in.png> <resized-diff.png>\n"
-                     "       plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]\n");
+                     "       plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]\n"
+                     "       plugin_editor_capture --timeout-test zoom|resize\n");
     }
 
     void finish(int code) {
@@ -662,6 +707,7 @@ private:
     }
 
     std::unique_ptr<juce::AudioPluginInstance> instance;
+    std::unique_ptr<juce::AudioProcessor> probeProcessor;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::unique_ptr<juce::DocumentWindow> window;
     ShotCheck opened, resized;
