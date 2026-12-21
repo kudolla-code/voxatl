@@ -288,7 +288,7 @@ void paintChip(juce::Graphics& g, juce::Rectangle<int> area, const juce::String&
     g.setColour(lit ? kTeal.withAlpha(0.8f) : VoxAtlAudioProcessorEditor::headerChipBorderColour());
     g.strokePath(chip, juce::PathStrokeType(1.0f));
     g.setColour(ink);
-    g.setFont(monoFont(8.5f));
+    g.setFont(monoFont(10.5f));
     g.drawText(text, area, juce::Justification::centred, false);
 }
 
@@ -397,11 +397,15 @@ void drawMouthGlyph(juce::Graphics& g, juce::Rectangle<float> box, juce::Colour 
     g.fillPath(bottomInk);
 }
 
-juce::String noteName(double midi) {
+juce::String pitchClassName(int pitchClass) {
     static const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return names[((pitchClass % 12) + 12) % 12];
+}
+
+juce::String noteName(double midi) {
     if (midi <= 0.0) return "-";
     const int m = int(std::lround(midi));
-    return juce::String(names[((m % 12) + 12) % 12]) + juce::String(int(std::floor(m / 12)) - 1);
+    return pitchClassName(m) + juce::String(int(std::floor(m / 12)) - 1);
 }
 
 /* The value under a knob is a plain readout, not a field: no box, no border.
@@ -413,6 +417,7 @@ juce::String noteName(double midi) {
    "200.00 ms". Frequencies read in kHz past 1 k, as the panel's face does. The
    host's parameter text is a separate thing and stays as it was. */
 juce::String compactValue(const voxatl::ParamSpec& spec, double v) {
+    if (juce::String(spec.id) == "key") return pitchClassName(int(std::lround(v)));
     const juce::String unit(spec.unit);
     if (unit == "Hz")
         return v >= 1000.0 ? juce::String(v / 1000.0, 2) + " kHz"
@@ -445,6 +450,50 @@ void styleValueBox(juce::Slider& slider) {
     slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
 }
+
+/* The EQ face's THRESH and RATIO faders land only on whole values. A drag, click,
+   wheel notch, arrow key or double-click snaps to the nearest integer, while the
+   host parameter keeps its own range so saved sessions and automation stay valid. */
+class WholeStepSlider : public juce::Slider {
+public:
+    explicit WholeStepSlider(bool wholeValues) : whole(wholeValues) {}
+
+    double snapValue(double attemptedValue, DragMode dragMode) override {
+        if (! whole) return juce::Slider::snapValue(attemptedValue, dragMode);
+        if (dragMode == DragMode::notDragging) {
+            const double current = getValue();
+            const double change = attemptedValue - current;
+            const double unit = juce::jmax(getInterval(), 1.0e-9);
+            if (std::abs(change) > 0.0 && std::abs(change) <= unit + 1.0e-6)
+                return change > 0.0 ? std::floor(current) + 1.0 : std::ceil(current) - 1.0;
+        }
+        return std::round(attemptedValue);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override {
+        if (! whole) return juce::Slider::keyPressed(key);
+        if (key.getModifiers().isAnyModifierKeyDown()) return false;
+        int direction = 0;
+        if (key == juce::KeyPress::rightKey || key == juce::KeyPress::upKey) direction = 1;
+        else if (key == juce::KeyPress::leftKey || key == juce::KeyPress::downKey) direction = -1;
+        if (direction == 0) return false;
+        const double current = getValue();
+        setValue(direction > 0 ? std::floor(current) + 1.0 : std::ceil(current) - 1.0,
+                 juce::sendNotificationSync);
+        return true;
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (whole && isDoubleClickReturnEnabled()) {
+            setValue(std::round(getDoubleClickReturnValue()), juce::sendNotificationSync);
+            return;
+        }
+        juce::Slider::mouseDoubleClick(e);
+    }
+
+private:
+    bool whole {false};
+};
 
 /* magnitude of the RBJ peaking biquad at f, in dB — the same maths
    src/ui/eqdisplay.js uses, so the response drawn here is the response the
@@ -810,13 +859,13 @@ void VoxAtlAudioProcessorEditor::Scope::paint(juce::Graphics& g) {
     }
 
     // grid: the panel's dB rows and frequency ticks
-    g.setFont(monoFont(9.0f));
+    g.setFont(monoFont(9.5f));
     for (int db = 0; db >= -90; db -= 18) {
         const float y = yAt(float(db));
         g.setColour(juce::Colour(0x382e7a9e));
         g.fillRect(plot.getX(), y, plot.getWidth(), 1.0f);
         g.setColour(juce::Colour(0xff4d7d99));
-        g.drawText(juce::String(db), int(plot.getX()) + 3, int(y) - 12, 30, 11,
+        g.drawText(juce::String(db), int(plot.getX()) + 3, int(y) - 12, 30, 12,
                    juce::Justification::centredLeft, false);
     }
     const double ticks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
@@ -827,11 +876,11 @@ void VoxAtlAudioProcessorEditor::Scope::paint(juce::Graphics& g) {
         const juce::String label = f >= 1000.0 ? juce::String(int(f / 1000.0)) + " k"
                                               : juce::String(int(f));
         g.setColour(juce::Colour(0xff4d7d99));
-        g.drawText(label, int(x) + 2, int(plot.getBottom()) + 3, 30, 11,
+        g.drawText(label, int(x) + 2, int(plot.getBottom()) + 3, 30, 12,
                    juce::Justification::centredLeft, false);
     }
     g.setColour(juce::Colour(0xff4d7d99));
-    g.drawText("20 Hz", int(plot.getX()) + 2, int(plot.getBottom()) + 3, 40, 11,
+    g.drawText("20 Hz", int(plot.getX()) + 2, int(plot.getBottom()) + 3, 40, 12,
                juce::Justification::centredLeft, false);
 
     // the five crossovers the six bands are split on, each in the colour of the
@@ -897,7 +946,7 @@ VoxAtlAudioProcessorEditor::BandChips::BandChips() {
 }
 
 juce::Rectangle<int> VoxAtlAudioProcessorEditor::BandChips::chipAt(int index) const {
-    const juce::Font font = monoFont(7.5f);
+    const juce::Font font = monoFont(8.5f);
     int x = 0;
     for (int i = 0; i < 6; ++i) {
         const int width = int(std::ceil(textWidth(font, kBandNames[i]))) + 27;
@@ -908,7 +957,7 @@ juce::Rectangle<int> VoxAtlAudioProcessorEditor::BandChips::chipAt(int index) co
 }
 
 int VoxAtlAudioProcessorEditor::BandChips::rowWidth() const {
-    const juce::Font font = monoFont(7.5f);
+    const juce::Font font = monoFont(8.5f);
     int width = 0;
     for (int i = 0; i < 6; ++i)
         width += int(std::ceil(textWidth(font, kBandNames[i]))) + 27 + (i > 0 ? kChipGap : 0);
@@ -921,7 +970,7 @@ void VoxAtlAudioProcessorEditor::BandChips::setSelection(int index) {
 }
 
 void VoxAtlAudioProcessorEditor::BandChips::paint(juce::Graphics& g) {
-    const juce::Font font = monoFont(7.5f);
+    const juce::Font font = monoFont(8.5f);
     for (int i = 0; i < 6; ++i) {
         const auto chip = chipAt(i).toFloat();
         const bool lit = i == selected;
@@ -1302,7 +1351,7 @@ void VoxAtlAudioProcessorEditor::EqCurve::paintGrid(juce::Graphics& g) {
     };
 
     // grid rows and frequency ticks, as the panel's EQ display draws them
-    g.setFont(monoFont(8.0f));
+    g.setFont(monoFont(9.5f));
     const int rows[] = { 18, 12, 6, 0, -6, -12, -18, -24, -30 };
     for (int db : rows) {
         const float y = yAt(db);
@@ -1310,7 +1359,7 @@ void VoxAtlAudioProcessorEditor::EqCurve::paintGrid(juce::Graphics& g) {
         g.fillRect(plot.getX(), y, plot.getWidth(), 1.0f);
         g.setColour(db == 0 ? juce::Colour(0xff6f9ab4) : juce::Colour(0xff3f6a83));
         g.drawText(db == 0 ? juce::String("0 dB") : (db > 0 ? "+" : "") + juce::String(db),
-                   int(plot.getX()) + 3, int(y) - 11, 40, 10, juce::Justification::centredLeft, false);
+                   int(plot.getX()) + 3, int(y) - 12, 40, 12, juce::Justification::centredLeft, false);
     }
     const double ticks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
     for (double f : ticks) {
@@ -1319,7 +1368,7 @@ void VoxAtlAudioProcessorEditor::EqCurve::paintGrid(juce::Graphics& g) {
         g.fillRect(x, plot.getY(), 1.0f, plot.getHeight());
         g.setColour(juce::Colour(0xff3f6a83));
         g.drawText(f >= 1000.0 ? juce::String(int(f / 1000.0)) + "k" : juce::String(int(f)),
-                   int(x) + 2, int(plot.getBottom()) - 12, 26, 10,
+                   int(x) + 2, int(plot.getBottom()) - 13, 30, 12,
                    juce::Justification::centredLeft, false);
     }
 }
@@ -1454,14 +1503,14 @@ void VoxAtlAudioProcessorEditor::EqCurve::paint(juce::Graphics& g) {
                                     + " " + dot + " " + freqText
                                     + " " + dot + " " + gainText
                                     + " " + dot + " Q " + juce::String(double(p.q->load()), 2);
-            const juce::Font font = monoFont(9.0f);
+            const juce::Font font = monoFont(10.0f);
             const int width = juce::roundToInt(textWidth(font, text)) + 12;
             // above the node, but never off the window's own edges
             const int x = juce::jlimit(int(plot.getX()) + 2, int(plot.getRight()) - width - 2,
                                        int(logX(hz, plot)) - width / 2);
             const int y = juce::jlimit(int(plot.getY()) + 2, int(plot.getBottom()) - 22,
                                        int(yAt(gain)) - 28);
-            const juce::Rectangle<int> box(x, y, width, 17);
+            const juce::Rectangle<int> box(x, y, width, 18);
             g.setColour(juce::Colour(0xe0031018));
             g.fillRect(box);
             g.setColour(kBand[(size_t) s]);
@@ -1527,15 +1576,15 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
         const float y = yAt(float(m));
         const int pc = ((m % 12) + 12) % 12;
         if (mask[(size_t) pc]) {
-            g.setColour(juce::Colour(0x0dffd23d));
-            g.fillRect(juce::Rectangle<float>(plot.getX(), y - 2.0f, plot.getWidth(), 4.0f));
+            g.setColour(juce::Colour(0x26ffd23d));
+            g.fillRect(juce::Rectangle<float>(plot.getX(), y - 2.4f, plot.getWidth(), 4.8f));
         }
-        g.setColour(pc == 0 ? juce::Colour(0x332ea0c8) : juce::Colour(0x141b4f6d));
+        g.setColour(pc == 0 ? juce::Colour(0x552ea0c8) : juce::Colour(0x141b4f6d));
         g.fillRect(plot.getX(), y, plot.getWidth(), 1.0f);
         if (pc == 0) {
-            g.setColour(juce::Colour(0xee9ed1e8));
-            g.setFont(monoFont(8.5f));
-            g.drawText(noteName(double(m)), int(area.getX()) + 2, int(y) - 6, 30, 12,
+            g.setColour(juce::Colour(0xffb7dff3));
+            g.setFont(monoFont(10.5f));
+            g.drawText(noteName(double(m)), int(area.getX()) + 2, int(y) - 8, 34, 15,
                        juce::Justification::centredLeft, false);
         }
     }
@@ -1621,8 +1670,8 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
             if (isBlack(m)) { continue; }
             const float x = keys.getX() + float(index) * natW;
             const float kw = juce::jmax(1.0f, natW - 1.4f);
-            const juce::Colour top = inKey(m) ? juce::Colour(0xfff7de84) : juce::Colour(0xff2c62b8);
-            const juce::Colour bottom = inKey(m) ? juce::Colour(0xffc08d24) : juce::Colour(0xff3a74cf);
+            const juce::Colour top = inKey(m) ? juce::Colour(0xffffe889) : juce::Colour(0xff2c62b8);
+            const juce::Colour bottom = inKey(m) ? juce::Colour(0xffcf8a10) : juce::Colour(0xff3a74cf);
             juce::ColourGradient fill(top, x, keys.getY(), bottom, x, keys.getBottom(), false);
             g.setGradientFill(fill);
             juce::Path white;
@@ -1630,24 +1679,24 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
             g.fillPath(white);
             // ivory rather than a solid paint chip: the key/scale colour still
             // reads, but the natural looks like a key you could play
-            g.setColour(inKey(m) ? juce::Colour(0x48fff8e4) : juce::Colour(0x48e1f0ff));
+            g.setColour(inKey(m) ? juce::Colour(0x30fff8e4) : juce::Colour(0x48e1f0ff));
             g.fillPath(white);
             g.setColour(juce::Colour(0x8c04121c));
             g.strokePath(white, juce::PathStrokeType(1.0f));
             // lit back edge and darker front lip: the key has depth instead of
             // reading as a flat rectangle
-            g.setColour(inKey(m) ? juce::Colour(0x55fff4d6) : juce::Colour(0x40eaf6ff));
+            g.setColour(inKey(m) ? juce::Colour(0x88fff4d6) : juce::Colour(0x40eaf6ff));
             g.fillRect(x + 1.7f, keys.getY() + 1.0f, juce::jmax(1.0f, natW - 3.4f), 1.0f);
             g.setColour(juce::Colour(0x3d030c13));
             g.fillRect(x + 1.2f, keys.getBottom() - 3.0f, juce::jmax(1.0f, natW - 2.4f), 1.0f);
             if (((m % 12) + 12) % 12 == key) {
                 g.setColour(kEmber);
-                g.fillRect(x + 3.0f, keys.getBottom() - 3.0f, juce::jmax(2.0f, natW - 6.0f), 1.5f);
+                g.fillRect(x + 3.0f, keys.getBottom() - 4.0f, juce::jmax(2.0f, natW - 6.0f), 2.0f);
             }
             if (((m % 12) + 12) % 12 == 0 && natW > 10.0f) {
-                g.setColour(inKey(m) ? juce::Colour(0xdd06141c) : juce::Colour(0xffd7eefa));
-                g.setFont(monoFont(natW > 18.0f ? 8.0f : 7.0f));
-                g.drawText(noteName(double(m)), int(x), int(keys.getBottom()) - 14, int(natW), 10,
+                g.setColour(inKey(m) ? juce::Colour(0xee05131c) : juce::Colour(0xffd7eefa));
+                g.setFont(monoFont(natW > 18.0f ? 9.5f : 8.0f));
+                g.drawText(noteName(double(m)), int(x), int(keys.getBottom()) - 15, int(natW), 12,
                            juce::Justification::centred, false);
             }
             ++index;
@@ -1662,20 +1711,20 @@ void VoxAtlAudioProcessorEditor::PitchRoll::paint(juce::Graphics& g) {
             const float x = keys.getX() + float(index) * natW - bw * 0.5f;
             g.setColour(juce::Colour(0x48000000));
             g.fillRoundedRectangle(x + 1.0f, keys.getY() + 1.5f, bw, bh, 2.5f);
-            const juce::Colour top = inKey(m) ? juce::Colour(0xff3a2d0f) : juce::Colour(0xff132433);
-            const juce::Colour bottom = inKey(m) ? juce::Colour(0xff080502) : juce::Colour(0xff02070c);
+            const juce::Colour top = inKey(m) ? juce::Colour(0xff6f5418) : juce::Colour(0xff132433);
+            const juce::Colour bottom = inKey(m) ? juce::Colour(0xff1c1203) : juce::Colour(0xff02070c);
             juce::ColourGradient fill(top, x, keys.getY(), bottom, x, keys.getY() + bh, false);
             g.setGradientFill(fill);
             juce::Path black;
             keyPath(black, x, keys.getY(), bw, bh, 2.0f, true);
             g.fillPath(black);
-            g.setColour(inKey(m) ? juce::Colour(0xcce6c25a) : juce::Colour(0xcc689bd6));
-            g.strokePath(black, juce::PathStrokeType(0.8f));
+            g.setColour(inKey(m) ? juce::Colour(0xfff0c84b) : juce::Colour(0xcc689bd6));
+            g.strokePath(black, juce::PathStrokeType(inKey(m) ? 1.0f : 0.8f));
             g.setColour(juce::Colour(0x24ffffff));
             g.fillRect(x + 2.0f, keys.getY() + 1.0f, juce::jmax(1.0f, bw - 4.0f), 1.0f);
             if (((m % 12) + 12) % 12 == key) {
                 g.setColour(kEmber);
-                g.fillRect(x + 2.0f, keys.getY() + bh - 3.0f, juce::jmax(2.0f, bw - 4.0f), 2.0f);
+                g.fillRect(x + 2.0f, keys.getY() + bh - 4.0f, juce::jmax(2.0f, bw - 4.0f), 2.5f);
             }
         }
     }
@@ -1874,8 +1923,8 @@ juce::Colour VoxAtlAudioProcessorEditor::headerChipBorderColour() {
 juce::Rectangle<int> VoxAtlAudioProcessorEditor::headerChipBox(int index) {
     const juce::Rectangle<int> top(kPad, kTopY, kEditorW - 2 * kPad, kTopH);
     // sized to the text each carries, so the zoom pair after STOP still fits
-    static const int left[3] = { 604, 666, 722 };
-    static const int wide[3] = { 56, 50, 56 };
+    static const int left[3] = { 602, 674, 734 };
+    static const int wide[3] = { 66, 54, 62 };
     const int i = juce::jlimit(0, 2, index);
     return { top.getX() + left[i], top.getY() + 17, wide[i], 22 };
 }
@@ -2323,7 +2372,8 @@ void VoxAtlAudioProcessorEditor::addFader(const juce::String& id, const juce::St
     caption->setBounds(area.getX(), area.getY() - 15, area.getWidth(), 14);
     addAndMakeVisible(*caption);
 
-    auto slider = std::make_unique<juce::Slider>();
+    const bool wholeSteps = id.endsWith(".thr") || id.endsWith(".ratio");
+    auto slider = std::make_unique<WholeStepSlider>(wholeSteps);
     slider->setName(id);
     slider->setSliderStyle(juce::Slider::LinearVertical);
     slider->setColour(juce::Slider::trackColourId, colour);
@@ -2704,8 +2754,8 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
     paintChip(g, { top.getX() + 384, top.getY() + 17, 84, 22 }, statusText,
               live ? kTeal : juce::Colour(0xff8fb0c4), live);
     g.setColour(juce::Colour(0xff6d92a6));
-    g.setFont(monoFont(8.0f));
-    g.drawText(statusDetail, top.getX() + 476, top.getY() + 21, 120, 14,
+    g.setFont(monoFont(9.5f));
+    g.drawText(statusDetail, top.getX() + 476, top.getY() + 20, 120, 16,
                juce::Justification::centredLeft, false);
 
     // the three readout badges, sized to the text they carry so the zoom pair
@@ -2721,17 +2771,17 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
 
         drawDisplayLine(g, handFont(26.0f), noteText, { plate.getX() + 8, plate.getY() + 4, 90, 32 });
 
-        g.setFont(monoFont(7.5f));
+        g.setFont(monoFont(8.5f));
         g.setColour(juce::Colour(0xff5c7f97));
-        g.drawText("TARGET", plate.getX() + 100, plate.getY() + 5, 50, 10,
+        g.drawText("TARGET", plate.getX() + 100, plate.getY() + 5, 50, 11,
                    juce::Justification::centredLeft, false);
         g.setColour(kInk);
-        g.setFont(monoFont(10.0f));
-        g.drawText(targetText, plate.getX() + 148, plate.getY() + 3, 60, 12,
+        g.setFont(monoFont(11.0f));
+        g.drawText(targetText, plate.getX() + 148, plate.getY() + 2, 60, 14,
                    juce::Justification::centredLeft, false);
         g.setColour(kGoldHigh);
-        g.setFont(monoFont(11.0f));
-        g.drawText(centsText, plate.getX() + 100, plate.getY() + 17, 110, 14,
+        g.setFont(monoFont(12.0f));
+        g.drawText(centsText, plate.getX() + 100, plate.getY() + 16, 110, 15,
                    juce::Justification::centredLeft, false);
 
         // the cents track: zero in the middle, the marker where the voice sits
@@ -2751,23 +2801,23 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
     {
         const auto inner = panelInner(panelAt(2).area);
         const int y = inner.getBottom() - 30;
-        g.setFont(monoFont(7.5f));
+        g.setFont(monoFont(8.5f));
         g.setColour(juce::Colour(0xff5c7f97));
-        g.drawText("BITE", inner.getX(), y, 30, 10, juce::Justification::centredLeft, false);
+        g.drawText("BITE", inner.getX(), y, 30, 11, juce::Justification::centredLeft, false);
         for (int i = 0; i < 4; ++i) {
             const float x = float(inner.getX() + 34 + i * 12);
             g.setColour(kBand[(size_t) 4].withAlpha(deessBite > 2000.0f + float(i) * 1500.0f ? 0.95f : 0.22f));
             g.fillRect(x, float(y) + 1.0f, 9.0f, 7.0f);
         }
         g.setColour(kInk);
-        g.setFont(monoFont(8.5f));
-        g.drawText(juce::String(deessBite, 0) + " Hz", inner.getX() + 86, y - 1, 60, 11,
+        g.setFont(monoFont(10.0f));
+        g.drawText(juce::String(deessBite, 0) + " Hz", inner.getX() + 86, y - 2, 60, 14,
                    juce::Justification::centredLeft, false);
 
         const int gy = y + 14;
         g.setColour(juce::Colour(0xff5c7f97));
-        g.setFont(monoFont(7.5f));
-        g.drawText("GR", inner.getX(), gy, 20, 10, juce::Justification::centredLeft, false);
+        g.setFont(monoFont(8.5f));
+        g.drawText("GR", inner.getX(), gy, 20, 11, juce::Justification::centredLeft, false);
         const juce::Rectangle<float> bar(float(inner.getX() + 24), float(gy) + 2.0f,
                                          float(inner.getWidth() - 70), 6.0f);
         g.setColour(kInk.withAlpha(0.10f));
@@ -2775,8 +2825,8 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
         g.setColour(kTeal.withAlpha(0.9f));
         g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, deessGr / 24.0f)), 3.0f);
         g.setColour(kTeal);
-        g.setFont(monoFont(8.5f));
-        g.drawText(juce::String(deessGr, 1), inner.getRight() - 44, gy - 1, 44, 11,
+        g.setFont(monoFont(10.0f));
+        g.drawText(juce::String(deessGr, 1), inner.getRight() - 44, gy - 2, 44, 14,
                    juce::Justification::centredRight, false);
     }
 
@@ -2786,9 +2836,9 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
         const int band = juce::jlimit(0, 5, eqSelection());
         const float reduction = juce::jlimit(0.0f, 30.0f, gr[(size_t) band]);
         g.setColour(juce::Colour(0xffe8f4fb));
-        g.setFont(monoFont(9.0f));
+        g.setFont(monoFont(10.0f));
         g.drawText(juce::String(reduction, 1) + " dB", row.gr.getX() + 7, row.gr.getY() + 21,
-                   row.gr.getWidth() - 14, 13, juce::Justification::centredLeft, false);
+                   row.gr.getWidth() - 14, 14, juce::Justification::centredLeft, false);
         const juce::Rectangle<float> bar(float(row.gr.getX() + 7), float(row.gr.getY() + 38),
                                          float(row.gr.getWidth() - 14), 5.0f);
         g.setColour(kInk.withAlpha(0.10f));
@@ -2802,9 +2852,9 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
     // ---- the pitch roll's meta line
     {
         const auto inner = panelInner(panelAt(5).area);
-        g.setFont(monoFont(7.5f));
+        g.setFont(monoFont(9.0f));
         g.setColour(juce::Colour(0xff6d92a6));
-        g.drawText(metaText, inner.getX() + 90, inner.getY() + 3, inner.getWidth() - 250, 14,
+        g.drawText(metaText, inner.getX() + 90, inner.getY() + 2, inner.getWidth() - 250, 16,
                    juce::Justification::centredRight, false);
     }
 
@@ -2813,12 +2863,12 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
         const juce::Rectangle<int> foot(kPad, kFootY, kEditorW - 2 * kPad, kFootH);
         const auto inner = foot.reduced(11, 8);
 
-        g.setFont(monoFont(7.5f));
+        g.setFont(monoFont(8.5f));
         g.setColour(juce::Colour(0xff5c7f97));
 
         auto meter = [&](int x, const char* label, float db) {
             g.setColour(juce::Colour(0xff5c7f97));
-            g.drawText(label, x, inner.getY() + 4, 24, 11, juce::Justification::centredLeft, false);
+            g.drawText(label, x, inner.getY() + 4, 24, 12, juce::Justification::centredLeft, false);
             const juce::Rectangle<float> bar(float(x + 26), float(inner.getY() + 6), 116.0f, 8.0f);
             g.setColour(kInk.withAlpha(0.10f));
             g.fillRoundedRectangle(bar, 4.0f);
@@ -2834,16 +2884,16 @@ void VoxAtlAudioProcessorEditor::paintLive(juce::Graphics& g) {
         meter(inner.getX() + 152, "OUT", outDb);
 
         g.setColour(juce::Colour(0xff6d92a6));
-        g.setFont(monoFont(8.0f));
-        g.drawText(pkText, inner.getX() + 304, inner.getY() + 1, 130, 12,
+        g.setFont(monoFont(9.5f));
+        g.drawText(pkText, inner.getX() + 304, inner.getY() + 0, 130, 14,
                    juce::Justification::centredLeft, false);
         g.setColour(kCool);
-        g.drawText(lufsText, inner.getX() + 304, inner.getY() + 15, 130, 12,
+        g.drawText(lufsText, inner.getX() + 304, inner.getY() + 15, 130, 14,
                    juce::Justification::centredLeft, false);
 
         g.setColour(kGold);
-        g.setFont(monoFont(8.5f));
-        g.drawText(limText, inner.getX() + 452, inner.getY() + 15, 70, 12,
+        g.setFont(monoFont(9.5f));
+        g.drawText(limText, inner.getX() + 452, inner.getY() + 15, 70, 14,
                    juce::Justification::centredLeft, false);
     }
 }
@@ -2952,6 +3002,22 @@ void VoxAtlAudioProcessorEditor::resized() {
     sizeLogPending = true;
 
     applyUiScale();
+
+    // Test-only hook: the live capture asks the editor where its visible
+    // zoomOut control sits, so it clicks the control rather than a remembered
+    // pixel. The file holds "centreX centreY width height" in editor coordinates.
+    if (const char* path = std::getenv("VOXATL_EDITOR_ZOOM_TARGET")) {
+        if (*path != '\0') {
+            const auto area = getLocalArea(&zoomOutButton, zoomOutButton.getLocalBounds().toFloat());
+            if (area.getWidth() > 0.0f && area.getHeight() > 0.0f) {
+                juce::File(path).replaceWithText(
+                    juce::String(area.getCentreX(), 2) + " "
+                    + juce::String(area.getCentreY(), 2) + " "
+                    + juce::String(area.getWidth(), 2) + " "
+                    + juce::String(area.getHeight(), 2) + "\n");
+            }
+        }
+    }
 }
 
 void VoxAtlAudioProcessorEditor::zoomBy(float factor) {
@@ -2993,8 +3059,10 @@ void VoxAtlAudioProcessorEditor::timerCallback() {
     // itself to take the checked-in resized size through this test-only hook,
     // after it has captured the opening view.
     if (const char* request = std::getenv("VOXATL_EDITOR_RESIZE")) {
-        int w = 0, h = 0;
-        if (std::sscanf(request, "%dx%d", &w, &h) == 2 && w > 0 && h > 0
+        int w = 0, h = 0, used = 0;
+        if (std::sscanf(request, "%dx%d%n", &w, &h, &used) == 2
+            && request[used] == '\0'
+            && w > 0 && h > 0
             && (w != getWidth() || h != getHeight()))
             setSize(w, h);
     }

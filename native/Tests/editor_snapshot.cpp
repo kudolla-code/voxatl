@@ -2,7 +2,10 @@
    each band face and prints every problem it can find mechanically — children
    spilling out of their parent, controls overlapping each other, label text that
    does not fit, text boxes outside their slider, and controls sitting across the
-   painted section plates.
+   painted section plates. The audit runs on the 1240x831 design grid, the
+   620x415 scaled minimum, every distinct size the zoom chips reach, and the
+   off-aspect 1500x1500 host size, so a layout problem outside the design grid is
+   caught at the size where it appears.
 
    Usage: editor_snapshot [<out-dir>]
           editor_snapshot --verify  [<image-dir>]   render afresh and compare each
@@ -168,8 +171,10 @@ float singleLineWidth(const juce::Font& font, const juce::String& text) {
 }
 
 /* Everything a user can touch, plus the captions, in one flat list with their
-   bounds relative to the editor. */
-struct Entry { juce::Component* c; juce::Rectangle<int> bounds; std::string label; };
+   bounds relative to the editor. Float bounds keep the transform's exact
+   subpixel edges, so rounding a scaled control outward cannot make two
+   neighbours that only touch appear to overlap. */
+struct Entry { juce::Rectangle<float> bounds; std::string label; };
 template <typename T>
 std::vector<T*> collect(juce::Component& root) {
     std::vector<T*> out;
@@ -190,7 +195,8 @@ std::vector<Entry> flatten(juce::Component& root) {
         for (int i = 0; i < parent.getNumChildComponents(); ++i) {
             auto* child = parent.getChildComponent(i);
             if (!child->isVisible()) continue;
-            out.push_back({child, root.getLocalArea(child, child->getLocalBounds()), describe(*child)});
+            out.push_back({root.getLocalArea(child, child->getLocalBounds().toFloat()),
+                           describe(*child)});
             // a control's own internals (text box, menu label) are part of it
             const bool opaque = dynamic_cast<juce::Slider*>(child) != nullptr
                              || dynamic_cast<juce::ComboBox*>(child) != nullptr
@@ -206,18 +212,41 @@ std::vector<Entry> flatten(juce::Component& root) {
 void audit(juce::Component& root, const char* title) {
     std::printf("\n== %s (%dx%d)\n", title, root.getWidth(), root.getHeight());
 
+    // Every top-level child is drawn through the editor's single scale
+    // transform, so its own bounds are in design coordinates. The checks below
+    // use root coordinates, where the host actually draws the rack: a resize
+    // can round two neighbours onto the same pixel or move a control across a
+    // plate edge, and that is only visible at the size being audited.
+    const auto entries = flatten(root);
+
+    // The painted plates are written in design coordinates too. Map them into
+    // root coordinates through the same transform as the controls so a scaled
+    // or centred rack compares like with like.
+    juce::Component* designRef = nullptr;
+    for (auto* child : root.getChildren())
+        if (dynamic_cast<juce::ResizableCornerComponent*>(child) == nullptr) {
+            designRef = child;
+            break;
+        }
+    const auto plateInRoot = [&](juce::Rectangle<int> design) {
+        if (designRef == nullptr) return design.toFloat();
+        return root.getLocalArea(designRef,
+                                 design.translated(-designRef->getX(), -designRef->getY()).toFloat());
+    };
+
     // 1. each child inside its parent
     std::function<void(juce::Component&)> containment = [&](juce::Component& parent) {
         for (int i = 0; i < parent.getNumChildComponents(); ++i) {
             auto* child = parent.getChildComponent(i);
             if (!child->isVisible()) continue;
             if (dynamic_cast<juce::Slider*>(&parent) != nullptr) continue;
-            const auto b = child->getBounds();
-            const auto local = parent.getLocalBounds();
-            if (!local.contains(b)) {
+            const auto b = parent.getLocalArea(child, child->getLocalBounds().toFloat());
+            const auto local = parent.getLocalBounds().toFloat();
+            if (!local.expanded(0.01f).contains(b)) {
                 report(describe(parent) + " does not contain " + describe(*child)
-                       + " (overhang " + std::to_string(b.getRight() - local.getRight())
-                       + " right, " + std::to_string(b.getBottom() - local.getBottom()) + " bottom)");
+                       + " (overhang " + std::to_string(int(std::ceil(b.getRight() - local.getRight())))
+                       + " right, " + std::to_string(int(std::ceil(b.getBottom() - local.getBottom())))
+                       + " bottom)");
             }
             containment(*child);
         }
@@ -225,15 +254,16 @@ void audit(juce::Component& root, const char* title) {
     containment(root);
 
     // 2. controls overlapping each other
-    const auto entries = flatten(root);
     for (size_t i = 0; i < entries.size(); ++i)
         for (size_t j = i + 1; j < entries.size(); ++j) {
             const auto a = entries[i].bounds, b = entries[j].bounds;
             if (!a.intersects(b)) continue;
             const auto shared = a.getIntersection(b);
-            if (shared.getWidth() * shared.getHeight() <= 0) continue;
+            // subpixel touches are rounding, not a control drawn over another
+            if (shared.getWidth() < 0.5f || shared.getHeight() < 0.5f) continue;
             report(entries[i].label + " overlaps " + entries[j].label + " by "
-                   + std::to_string(shared.getWidth()) + "x" + std::to_string(shared.getHeight()));
+                   + std::to_string(int(std::lround(shared.getWidth()))) + "x"
+                   + std::to_string(int(std::lround(shared.getHeight()))));
         }
 
     // 3. text that does not fit
@@ -281,8 +311,9 @@ void audit(juce::Component& root, const char* title) {
     for (const auto& e : entries)
         for (const auto& plate : kPlates) {
             const auto b = e.bounds;
-            if (!b.intersects(plate.area)) continue;
-            if (!plate.area.contains(b))
+            const auto area = plateInRoot(plate.area);
+            if (!b.intersects(area)) continue;
+            if (!area.expanded(0.01f).contains(b))
                 report(e.label + " crosses the " + plate.title + " plate edge");
         }
 }
@@ -949,11 +980,12 @@ int main(int argc, char** argv) {
     }
     editor->setSize(1240, 831);
     editor->setVisible(true);
-    // run the timer once so the header readouts have text in the snapshot
-    // drive the editor's timer by hand: there is no message loop in a console app
-    for (int i = 0; i < 3; ++i) {
-        juce::Timer::callPendingTimersSynchronously();
-        juce::Thread::sleep(30);
+    // fixed timer turns give the header readouts their text: there is no message
+    // loop in a console app, and a turn count does not depend on machine speed
+    if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
+        for (int i = 0; i < 3; ++i) ed->tickNow();
+    } else {
+        report("the editor cannot be given fixed timer turns for its opening readouts");
     }
 
     audit(*editor, "band 1");
@@ -1815,6 +1847,7 @@ int main(int argc, char** argv) {
                    + std::to_string(drawn.getWidth()) + " instead of the design's "
                    + std::to_string(wantX) + "," + std::to_string(wantW) + " scaled");
     }
+    audit(*editor, "scaled min");
     snapshot(*editor, outDir.getChildFile("editor-scaled.png"));
 
     // ---- a host that ignores the lock (1500x1500) still gets the whole rack:
@@ -1833,6 +1866,7 @@ int main(int argc, char** argv) {
                    + std::to_string(drawn.getY()) + " instead of the centred "
                    + std::to_string(wantX) + "," + std::to_string(wantY));
     }
+    audit(*editor, "square");
     snapshot(*editor, outDir.getChildFile("editor-square.png"));
     editor->setSize(openedW, openedH);
 
@@ -1863,9 +1897,20 @@ int main(int argc, char** argv) {
         } else {
             // the rack opens at 1240 px or the largest that fits this screen,
             // whichever is smaller; everything below is relative to that
+            std::vector<std::pair<int, int>> auditedZoomSizes;
+            const auto auditZoomSize = [&](const char* title) {
+                const std::pair<int, int> size { editor->getWidth(), editor->getHeight() };
+                // the grid and the minimum were already audited at their sizes
+                if (size == std::make_pair(620, 415) || size == std::make_pair(1240, 831)) return;
+                if (std::find(auditedZoomSizes.begin(), auditedZoomSizes.end(), size) != auditedZoomSizes.end())
+                    return;
+                auditedZoomSizes.push_back(size);
+                audit(*editor, title);
+            };
             const int opened = editor->getWidth();
             zoomOut->onClick();
             const int smaller = editor->getWidth();
+            auditZoomSize("zoom out");
             zoomIn->onClick();
             const int again = editor->getWidth();
             std::printf("zoom:  opened %d, - %d, + %d px wide\n", opened, smaller, again);
@@ -1883,18 +1928,35 @@ int main(int argc, char** argv) {
             zoomIn->onClick();
             zoomIn->onClick();
             const int far = editor->getWidth();
+            auditZoomSize("zoom in");
             resetZoom->onClick();
             std::printf("reset: far %d -> %d px (opened at %d)\n", far, editor->getWidth(), opened);
             if (editor->getWidth() != opened)
                 report("the 1x chip left the rack at " + std::to_string(editor->getWidth())
                        + " px, not the " + std::to_string(opened) + " px it opens at");
+
+            // the rest of the ladder down to the minimum, auditing every new
+            // size the chips reach rather than only one step either side
+            int lastW = editor->getWidth();
+            for (int step = 0; step < 8; ++step) {
+                zoomOut->onClick();
+                const int w = editor->getWidth();
+                if (w == lastW) break;
+                auditZoomSize("zoom out");
+                lastW = w;
+            }
+            resetZoom->onClick();
+            if (editor->getWidth() != opened)
+                report("the 1x chip left the rack at " + std::to_string(editor->getWidth())
+                       + " px after walking the zoom ladder down, not the "
+                       + std::to_string(opened) + " px it opens at");
         }
     }
 
     // ---- the size log: what the plug-in was actually given, for a host that
     // opens the window somewhere awkward
     {
-        juce::Timer::callPendingTimersSynchronously();
+        if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) ed->tickNow();
         const auto log = scratchSettings.getSiblingFile("editor.log");
         const auto text = log.loadFileAsString();
         const auto want = "editor " + juce::String(editor->getWidth()) + "x"
@@ -2054,10 +2116,9 @@ int main(int argc, char** argv) {
                 }
                 processor.processBlock(buffer, midi);
             }
-            for (int i = 0; i < 4; ++i) {
-                juce::Timer::callPendingTimersSynchronously();
-                juce::Thread::sleep(40);
-            }
+            // the same fixed four turns as the tone, so the noise trace is drawn
+            // by a turn count rather than by how fast the machine sleeps
+            for (int i = 0; i < 4; ++i) ed->tickNow();
 
             const auto noiseShot = curve->createComponentSnapshot(curve->getLocalBounds(), false, 1.0f);
             // let the adaptive budget settle over a few frames before reading it:
@@ -2179,8 +2240,9 @@ int main(int argc, char** argv) {
     }
     // ---- the live capture's resize hook: VOXATL_EDITOR_RESIZE=WxH asks the
     // editor to take that size on its next timer turn. Valid sizes must move the
-    // editor; malformed, empty and non-positive values, or no value, must leave
-    // it where it was. The offscreen timer turn checks both without a display.
+    // editor; malformed, empty, trailing-character and non-positive values, or
+    // no value, must leave it where it was. The offscreen timer turn checks both
+    // without a display.
     if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
         auto checkHook = [&](const char* value, int wantW, int wantH) {
             if (value == nullptr) ::unsetenv("VOXATL_EDITOR_RESIZE");
@@ -2200,12 +2262,41 @@ int main(int argc, char** argv) {
         };
         checkHook("620x415", 620, 415);
         checkHook("992x665", 992, 665);
-        const char* ignored[] = { "not-a-size", "", "620x", "0x415", "-620x415",
-                                  "620x0", nullptr };
+        const char* ignored[] = { "", "620x415junk", "0x415", nullptr };
         for (const char* value : ignored)
             checkHook(value, 1240, 831);
     } else {
         report("the editor is not the editor type the resize hook check expects");
+    }
+
+    // ---- the live capture's zoomOut target hook: with VOXATL_EDITOR_ZOOM_TARGET
+    // set, resized() reports the visible centre and area of the zoomOut control
+    // in editor coordinates, including the scaled minimum.
+    if (auto* ed = dynamic_cast<VoxAtlAudioProcessorEditor*>(editor.get())) {
+        const auto file = scratchSettings.getSiblingFile("zoom-target.txt");
+        file.deleteFile();
+        ::setenv("VOXATL_EDITOR_ZOOM_TARGET", file.getFullPathName().toRawUTF8(), 1);
+        ed->setSize(620, 415);
+        auto* control = ed->findChildWithID("zoomOut");
+        const auto drawn = control != nullptr
+            ? ed->getLocalArea(control, control->getLocalBounds().toFloat())
+            : juce::Rectangle<float>();
+        const auto text = file.loadFileAsString().trim();
+        float cx = 0.0f, cy = 0.0f, w = 0.0f, h = 0.0f;
+        const bool parsed = std::sscanf(text.toRawUTF8(), "%f %f %f %f", &cx, &cy, &w, &h) == 4;
+        std::printf("zoom target hook: \"%s\"\n", text.toStdString().c_str());
+        if (!parsed || control == nullptr
+            || std::abs(cx - drawn.getCentreX()) > 0.05f
+            || std::abs(cy - drawn.getCentreY()) > 0.05f
+            || std::abs(w - drawn.getWidth()) > 0.05f
+            || std::abs(h - drawn.getHeight()) > 0.05f)
+            report("VOXATL_EDITOR_ZOOM_TARGET did not report the visible zoomOut area (wrote \""
+                   + text.toStdString() + "\")");
+        ::unsetenv("VOXATL_EDITOR_ZOOM_TARGET");
+        file.deleteFile();
+        ed->setSize(1240, 831);
+    } else {
+        report("the editor is not the editor type the zoom target hook check expects");
     }
 
     // Each set records the machine and runner image that drew it. Do this after

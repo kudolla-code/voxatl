@@ -20,9 +20,13 @@
 # not; a moved region and a picture of something else; and a live capture at half
 # the shot's size, which is refused as different geometry rather than rescaled
 # away — the capture pins its opening to the shot's own size. Its --timeout-test
-# mode drives the real wait timeout branch with a probe editor and an expired
-# clock, so both bounded waits fail with exit 7 and their sizes named without a
-# window or a sleep.
+# mode drives the real wait branch with a plain component and a probe clock: at
+# 5000 ms both bounded waits fail with exit 7 and their sizes named, one
+# millisecond before it a wait still waiting exits 1 and names its elapsed time,
+# and one already at its target exits 0, all without a window or a sleep. Its
+# --zoom-target-test asks the same zoom-out lookup and click path where it
+# clicks on a nested, transformed tree, so the live capture cannot drift back to
+# a remembered point.
 #
 # A capture in a window needs a display, and a runner may not have one — the rule
 # would then go untested wherever the capture skips. This needs no display, no
@@ -316,10 +320,13 @@ else
     fail "a geometry refusal wrote a difference image"
 fi
 
-# 11. The bounded waits after the live capture starts a resize: with a probe
-#     editor that stays at 1240x831 and an expired clock, both the zoom-out wait
-#     and the VOXATL_EDITOR_RESIZE wait must fail at once with exit 7 and name
-#     the target, actual size, timeout and stage.
+# 11. The bounded waits after the live capture starts a resize: with a plain
+#     component that stays at 1240x831 and a probe clock at 5000 ms, both the
+#     zoom-out wait and the VOXATL_EDITOR_RESIZE wait must fail at once with exit
+#     7 and name the target, actual size, timeout and stage. One millisecond
+#     before the limit, a wait still waiting must not time out: it names itself
+#     and exits 1 instead of hanging. At that same point with the editor already
+#     at the target size, the success branch must fire and exit 0.
 "$bin" --timeout-test zoom > "$work/timeout-zoom.log" 2>&1
 expect "a zoom-out wait that never reaches 992x665 fails with geometry status" 7 "$?"
 has "and names the timeout, target and actual size" \
@@ -330,10 +337,80 @@ expect "a resize wait that never reaches 620x415 fails with geometry status" 7 "
 has "and names the hook, timeout, target and actual size" \
     "timed out after 5000 ms waiting for the editor to resize to the pinned 620x415 scaled grid; it is still 1240x831 after VOXATL_EDITOR_RESIZE=620x415" \
     "$(cat "$work/timeout-resize.log")"
+"$bin" --timeout-test zoom waiting > "$work/timeout-zoom-waiting.log" 2>&1
+expect "a zoom-out wait one millisecond before 5000 ms does not reach the timeout branch" 1 "$?"
+has "and names the wait and its elapsed time" \
+    "the timeout test ended with the zoom-out control wait still waiting at 4999 of 5000 ms" \
+    "$(cat "$work/timeout-zoom-waiting.log")"
+if grep -Fq 'timed out after' "$work/timeout-zoom-waiting.log"; then
+    fail "a zoom-out wait before 5000 ms reported a timeout"
+else
+    ok "a zoom-out wait before 5000 ms reports no timeout"
+fi
+"$bin" --timeout-test resize waiting > "$work/timeout-resize-waiting.log" 2>&1
+expect "a resize wait one millisecond before 5000 ms does not reach the timeout branch" 1 "$?"
+has "and names the wait and its elapsed time" \
+    "the timeout test ended with the editor resize wait still waiting at 4999 of 5000 ms" \
+    "$(cat "$work/timeout-resize-waiting.log")"
+if grep -Fq 'timed out after' "$work/timeout-resize-waiting.log"; then
+    fail "a resize wait before 5000 ms reported a timeout"
+else
+    ok "a resize wait before 5000 ms reports no timeout"
+fi
+"$bin" --timeout-test zoom success > "$work/timeout-zoom-success.log" 2>&1
+expect "a zoom-out wait that reaches 992x665 before 5000 ms succeeds" 0 "$?"
+has "and says the zoom-out control resized the editor" \
+    "zoom-out control resized editor 1240x831 -> 992x665" "$(cat "$work/timeout-zoom-success.log")"
+if grep -Fq 'timed out after' "$work/timeout-zoom-success.log"; then
+    fail "a zoom-out success before 5000 ms reported a timeout"
+else
+    ok "a zoom-out success before 5000 ms reports no timeout"
+fi
+"$bin" --timeout-test resize success > "$work/timeout-resize-success.log" 2>&1
+expect "a resize wait that reaches 620x415 before 5000 ms succeeds" 0 "$?"
+has "and says the editor resized" "resized editor 620x415" "$(cat "$work/timeout-resize-success.log")"
+if grep -Fq 'timed out after' "$work/timeout-resize-success.log"; then
+    fail "a resize success before 5000 ms reported a timeout"
+else
+    ok "a resize success before 5000 ms reports no timeout"
+fi
 "$bin" --timeout-test bogus > "$work/timeout-usage.log" 2>&1
 expect "an unknown timeout test stage is a usage error" 2 "$?"
 has "and names the timeout test in the usage" \
     "plugin_editor_capture --timeout-test zoom|resize" "$(cat "$work/timeout-usage.log")"
+"$bin" --timeout-test zoom bogus > "$work/timeout-case-usage.log" 2>&1
+expect "an unknown timeout test case is a usage error" 2 "$?"
+has "and names the timeout test cases in the usage" \
+    "plugin_editor_capture --timeout-test zoom|resize [waiting|success]" "$(cat "$work/timeout-case-usage.log")"
+
+# 12. The live capture clicks the top bar's `-` zoom chip at the centre of the
+#     control it finds by component ID, not at a remembered point. The offscreen
+#     check drives the same lookup on a nested tree, including a scaled and
+#     translated wrapper, refuses a missing or hidden control, and covers the
+#     hosted native-view report fallback and malformed reports.
+"$bin" --zoom-target-test > "$work/zoom-target.log" 2>&1
+expect "the offscreen zoom-out target check passes" 0 "$?"
+has "and finds the nested control at its centre" \
+    "finds a nested zoomOut control and its centre (1143.0,42.0)" \
+    "$(cat "$work/zoom-target.log")"
+has "and maps a scaled and translated control's centre" \
+    "maps a scaled and translated zoomOut control to its visible centre (924.4,53.6)" \
+    "$(cat "$work/zoom-target.log")"
+has "and refuses a hidden zoomOut control" \
+    "refuses an editor whose only zoomOut control is hidden (no visible component has the component ID \"zoomOut\")" \
+    "$(cat "$work/zoom-target.log")"
+has "and falls back to the native-view zoomOut report" \
+    "falls back to the native-view zoomOut report and uses its centre (1143.0,42.0)" \
+    "$(cat "$work/zoom-target.log")"
+has "and refuses a malformed editor zoomOut report" \
+    "refuses a malformed editor zoomOut report (the editor's zoomOut report is not four valid numbers)" \
+    "$(cat "$work/zoom-target.log")"
+has "and counts all five offscreen checks" \
+    "zoom target  5 checks, 0 failures" "$(cat "$work/zoom-target.log")"
+"$bin" --zoom-target-test extra > "$work/zoom-target-usage.log" 2>&1
+expect "an extra argument after the zoom target test is a usage error" 2 "$?"
+has "and names the zoom target test in the usage" \
+    "plugin_editor_capture --zoom-target-test" "$(cat "$work/zoom-target-usage.log")"
 
 summary
 [ "$failures" -eq 0 ]

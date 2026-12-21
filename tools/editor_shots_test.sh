@@ -644,6 +644,16 @@ if grep -Fq 'screen: standing in 1440x900 usable (asked for by VOXATL_STANDIN_SC
 else
     fail "a 1440x900 stand-in screen did not open the editor on its 1240x831 grid: $(grep -E 'screen:|opened ' "$work/standin.log" | tr '\n' '|')"
 fi
+if grep -Fq '== band 1 (1240x831)' "$work/standin.log" \
+   && grep -Fq '== scaled min (620x415)' "$work/standin.log" \
+   && grep -Fq '== square (1500x1500)' "$work/standin.log" \
+   && grep -Fq '== zoom out (992x665)' "$work/standin.log" \
+   && grep -Fq '== zoom in (1262x846)' "$work/standin.log" \
+   && grep -Fq '0 layout problem(s)' "$work/standin.log"; then
+    ok "and audits the layout on the grid, the scaled minimum, both zoom ends and the square size"
+else
+    fail "a layout audit did not run at every size: $(grep -E '^==|layout problem' "$work/standin.log" | tr '\n' '|')"
+fi
 
 # 7. A flag it does not know is an error rather than a folder, so a typo cannot
 #    quietly render into a directory named after it; and the three ways in are

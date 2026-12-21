@@ -13,14 +13,23 @@
           plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>
                                 <resized.png> <resized-checked-in.png> <resized-diff.png>
           plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]
-          plugin_editor_capture --timeout-test zoom|resize
+          plugin_editor_capture --timeout-test zoom|resize [waiting|success]
+          plugin_editor_capture --zoom-target-test
 
    `--hold` runs the comparison alone, on two files, with no bundle and no window:
    the rule below is what the packaging job's verdict rests on, and this is how a
    machine with no display can ask it (tools/editor_hold_test.sh does).
-   `--timeout-test` drives the real wait timeout branch with a probe editor and an
-   expired clock, so tools/editor_hold_test.sh can check both timeout paths
-   without a window or a sleep.
+   `--zoom-target-test` checks offscreen that the capture finds a nested zoom-out
+   control by its component ID, maps its centre through the wrapper transforms,
+   falls back to the hosted native-view zoom-out report when the host tree has
+   none, refuses a missing or hidden control, and reads or refuses the report.
+   `--timeout-test` drives the real wait branch with a plain component and a probe
+   clock, so tools/editor_hold_test.sh can check the timeout, still-waiting and
+   success cases without a window or a sleep. Without a case the clock sits at the
+   5000 ms limit; `waiting` stops one millisecond before it with the editor at its
+   opening size, and `success` stops one millisecond before it with the editor
+   already at the target size. A test that ends without a timeout or a success
+   names the wait and exits 1 instead of hanging.
 
    On a mismatch (exit 3), the optional difference path receives a same-size
    picture: the live capture dimmed, with every pixel past kCellVisible painted
@@ -64,6 +73,7 @@
 #include <mach-o/dyld.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace {
@@ -77,10 +87,10 @@ namespace {
 constexpr int kPinnedScreenW = 1440, kPinnedScreenH = 900;
 constexpr int kGridW = 1240, kGridH = 831;
 constexpr int kResizedW = kGridW / 2, kResizedH = kGridH / 2;
-/* One press of the top bar's `-` chip takes the 1240x831 grid to 992x665; its
-   22x22 box sits at (1132,31), so its centre is (1143,42). */
+/* One press of the top bar's `-` chip takes the 1240x831 grid to 992x665. Its
+   22x22 box is found by the component ID "zoomOut", and the centre of its area
+   is clicked, so moving the chip cannot leave the capture clicking empty space. */
 constexpr int kZoomOutW = 992, kZoomOutH = 665;
-constexpr float kZoomOutX = 1143.0f, kZoomOutY = 42.0f;
 constexpr int kResizePollMs = 50;
 constexpr int kResizeTimeoutMs = 5000;
 
@@ -332,8 +342,11 @@ bool hostWindowAt(juce::Component& component, int w, int h) {
 }
 
 /* Send a real left click through the host window at a point in the editor
-   wrapper's top-left coordinates. AppKit hit-tests the window's view tree, so
-   the click lands on the plugin's own control inside the AU or VST3 wrapper. */
+   wrapper's top-left coordinates. The app must be active and the window key,
+   and the run loop has to turn between mouse down and up so the hosted
+   plug-in can handle the asynchronous down before the up arrives. AppKit
+   hit-tests the window's view tree, so the click lands on the plug-in's own
+   control inside the AU or VST3 wrapper. */
 bool clickThroughHostWindow(juce::Component& component, float x, float y, juce::String& problem) {
     auto* peer = component.getPeer();
     if (peer == nullptr) {
@@ -346,6 +359,9 @@ bool clickThroughHostWindow(juce::Component& component, float x, float y, juce::
         problem = "the editor has no host window";
         return false;
     }
+    if (![NSApp isActive]) [NSApp activateIgnoringOtherApps:YES];
+    if (![host isKeyWindow]) [host makeKeyAndOrderFront:nil];
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
     const NSPoint where = [view convertPoint:NSMakePoint(x, y) toView:nil];
     const NSTimeInterval when = [[NSProcessInfo processInfo] systemUptime];
     const NSInteger number = [host windowNumber];
@@ -372,8 +388,186 @@ bool clickThroughHostWindow(juce::Component& component, float x, float y, juce::
         return false;
     }
     [host sendEvent:down];
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     [host sendEvent:up];
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     return true;
+}
+
+/* The chip the capture clicks, the centre of its visible area in the editor
+   wrapper's coordinates. */
+struct ZoomTarget {
+    juce::Rectangle<float> area;
+    juce::Point<float> centre;
+};
+
+juce::Component* findVisibleComponentWithID(juce::Component& parent, const juce::String& id) {
+    for (auto* child : parent.getChildren()) {
+        if (!child->isVisible()) continue;
+        if (child->getComponentID() == id) return child;
+        if (auto* found = findVisibleComponentWithID(*child, id)) return found;
+    }
+    return nullptr;
+}
+
+/* A hosted bundle has its own copy of JUCE's state, so its editor tree is not
+   visible on this side of the bundle. With VOXATL_EDITOR_ZOOM_TARGET set, the
+   editor writes its visible zoomOut area in its own top-left coordinates:
+   "centreX centreY width height". At the pinned opening the plug-in view fills
+   the host wrapper view, so those coordinates are the host wrapper's too. This
+   report is the native-view fallback when the host's component tree has no
+   zoomOut control. */
+bool parseReportedZoomTarget(const juce::String& report, ZoomTarget& target,
+                             juce::String& problem) {
+    const auto bytes = report.trim().toStdString();
+    float cx = 0.0f, cy = 0.0f, w = 0.0f, h = 0.0f;
+    int used = 0;
+    if (bytes.empty()
+        || std::sscanf(bytes.c_str(), "%f %f %f %f %n", &cx, &cy, &w, &h, &used) != 4
+        || used <= 0 || bytes[(size_t) used] != '\0'
+        || !std::isfinite(cx) || !std::isfinite(cy)
+        || !std::isfinite(w) || !std::isfinite(h)
+        || w <= 0.0f || h <= 0.0f) {
+        problem = "the editor's zoomOut report is not four valid numbers";
+        return false;
+    }
+    target = { { cx - w * 0.5f, cy - h * 0.5f, w, h }, { cx, cy } };
+    return true;
+}
+
+bool readReportedZoomTarget(const juce::File& file, ZoomTarget& target,
+                            juce::String& problem) {
+    if (!file.existsAsFile()) {
+        problem = "the editor did not write its zoomOut report to " + file.getFullPathName();
+        return false;
+    }
+    if (!parseReportedZoomTarget(file.loadFileAsString(), target, problem)) {
+        problem += " in " + file.getFullPathName();
+        return false;
+    }
+    return true;
+}
+
+bool findZoomOutTarget(juce::Component& root, const juce::File& nativeViewReport,
+                       ZoomTarget& target, juce::String& problem) {
+    if (auto* control = findVisibleComponentWithID(root, "zoomOut")) {
+        const auto area = root.getLocalArea(control, control->getLocalBounds().toFloat());
+        if (area.getWidth() > 0.0f && area.getHeight() > 0.0f) {
+            target = { area, area.getCentre() };
+            return true;
+        }
+        problem = "the zoomOut control has no area in the editor";
+    } else {
+        problem = "no visible component has the component ID \"zoomOut\"";
+    }
+    // The hosted AU/VST3 editor lives in a native view with its own JUCE state,
+    // so fall back to the area that editor reported for its native view.
+    if (nativeViewReport != juce::File {})
+        return readReportedZoomTarget(nativeViewReport, target, problem);
+    return false;
+}
+
+/* The offscreen check for the zoom-out lookup: finds the control by ID through
+   nested transforms, or by the hosted native-view report when the host tree
+   has none, and checks the centre the live capture clicks. */
+int runZoomTargetTest() {
+    int checks = 0, failures = 0;
+    const auto line = [&](bool ok, const char* what, const juce::String& detail) {
+        ++checks;
+        if (!ok) ++failures;
+        std::printf("zoom target: %s %s%s\n", ok ? "ok  " : "FAIL", what,
+                    detail.isEmpty() ? "" : (" (" + detail + ")").toRawUTF8());
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.01f; };
+    const auto targetLine = [&](const ZoomTarget& target) {
+        return juce::String(target.centre.x, 1) + "," + juce::String(target.centre.y, 1);
+    };
+
+    {
+        juce::Component root, wrapper, inner;
+        root.setSize(1240, 831);
+        wrapper.setBounds(0, 0, 1240, 831);
+        inner.setBounds(0, 0, 1240, 831);
+        juce::TextButton zoomOut;
+        zoomOut.setComponentID("zoomOut");
+        zoomOut.setBounds(1132, 31, 22, 22);
+        inner.addAndMakeVisible(zoomOut);
+        wrapper.addAndMakeVisible(inner);
+        root.addAndMakeVisible(wrapper);
+
+        ZoomTarget target;
+        juce::String problem;
+        const bool ok = findZoomOutTarget(root, juce::File {}, target, problem);
+        const bool atCentre = ok && near(target.centre.x, 1143.0f) && near(target.centre.y, 42.0f);
+        line(atCentre, "finds a nested zoomOut control and its centre",
+             ok ? targetLine(target) : "not found: " + problem);
+    }
+
+    {
+        juce::Component root, inner;
+        root.setSize(1020, 720);
+        inner.setSize(1240, 831);
+        inner.setTransform(juce::AffineTransform::scale(0.8f).translated(10.0f, 20.0f));
+        juce::TextButton zoomOut;
+        zoomOut.setComponentID("zoomOut");
+        zoomOut.setBounds(1132, 31, 22, 22);
+        inner.addAndMakeVisible(zoomOut);
+        root.addAndMakeVisible(inner);
+
+        ZoomTarget target;
+        juce::String problem;
+        const bool ok = findZoomOutTarget(root, juce::File {}, target, problem);
+        const bool atCentre = ok && near(target.centre.x, 924.4f) && near(target.centre.y, 53.6f);
+        line(atCentre, "maps a scaled and translated zoomOut control to its visible centre",
+             ok ? targetLine(target) : "not found: " + problem);
+    }
+
+    {
+        juce::Component root;
+        root.setSize(1240, 831);
+        juce::TextButton hidden;
+        hidden.setComponentID("zoomOut");
+        hidden.setBounds(1132, 31, 22, 22);
+        root.addAndMakeVisible(hidden);
+        hidden.setVisible(false);
+
+        ZoomTarget target;
+        juce::String problem;
+        const bool ok = findZoomOutTarget(root, juce::File {}, target, problem);
+        line(!ok && problem.contains("no visible component has the component ID \"zoomOut\""),
+             "refuses an editor whose only zoomOut control is hidden",
+             ok ? "a hidden control was found" : problem);
+    }
+
+    {
+        // A hosted AU/VST3 wrapper has no zoomOut control in the host's JUCE
+        // tree; the editor reports the centre from its own native view.
+        juce::Component hostRoot;
+        hostRoot.setSize(1240, 831);
+        auto report = juce::File::createTempFile(".txt");
+        report.replaceWithText("1143.0 42.0 22 22\n");
+
+        ZoomTarget target;
+        juce::String problem;
+        const bool ok = findZoomOutTarget(hostRoot, report, target, problem);
+        report.deleteFile();
+        const bool atCentre = ok && near(target.centre.x, 1143.0f) && near(target.centre.y, 42.0f)
+            && near(target.area.getWidth(), 22.0f) && near(target.area.getHeight(), 22.0f);
+        line(atCentre, "falls back to the native-view zoomOut report and uses its centre",
+             ok ? targetLine(target) : "not found: " + problem);
+    }
+
+    {
+        ZoomTarget target;
+        juce::String problem;
+        const bool ok = parseReportedZoomTarget("1143 42 oops 22", target, problem);
+        line(!ok && problem.contains("four valid numbers"),
+             "refuses a malformed editor zoomOut report",
+             ok ? "accepted a bad report" : problem);
+    }
+
+    std::printf("zoom target  %d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
 }
 
 int captureState(juce::Component& component, const ShotCheck& check, const juce::String& size) {
@@ -400,29 +594,6 @@ int captureState(juce::Component& component, const ShotCheck& check, const juce:
     return reportHeld(live, check.shot, check.held, check.out, check.diff);
 }
 
-struct TimeoutProbeProcessor final : juce::AudioProcessor {
-    const juce::String getName() const override { return "timeout probe"; }
-    void prepareToPlay (double, int) override {}
-    void releaseResources() override {}
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool hasEditor() const override { return false; }
-    bool acceptsMidi() const override { return false; }
-    bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
-    void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock&) override {}
-    void setStateInformation (const void*, int) override {}
-};
-
-struct TimeoutProbeEditor final : juce::AudioProcessorEditor {
-    explicit TimeoutProbeEditor (juce::AudioProcessor& p) : juce::AudioProcessorEditor (&p) {}
-};
-
 enum class CaptureWait { none, zoomOut, resizeHook };
 
 class CaptureApp : public juce::JUCEApplication, private juce::Timer {
@@ -432,6 +603,15 @@ public:
 
     void initialise(const juce::String&) override {
         const auto args = juce::StringArray::fromTokens(getCommandLineParameters(), true);
+        if (args.size() > 0 && args[0] == "--zoom-target-test") {
+            if (args.size() != 1) {
+                printUsage();
+                finish(2);
+                return;
+            }
+            finish(runZoomTargetTest());
+            return;
+        }
         if (args.size() < 2 || args.size() > 7) {
             printUsage();
             finish(2);
@@ -439,18 +619,37 @@ public:
         }
 
         if (args[0] == "--timeout-test") {
-            if (args.size() != 2 || (args[1] != "zoom" && args[1] != "resize")) {
+            const bool isStage = args[1] == "zoom" || args[1] == "resize";
+            const bool isCase = args.size() == 2
+                || (args.size() == 3 && (args[2] == "waiting" || args[2] == "success"));
+            if (!isStage || !isCase) {
                 printUsage();
                 finish(2);
                 return;
             }
-            probeProcessor = std::make_unique<TimeoutProbeProcessor>();
-            editor = std::make_unique<TimeoutProbeEditor>(*probeProcessor);
-            editor->setSize(kGridW, kGridH);
-            resizeRequest = juce::String(kResizedW) + "x" + juce::String(kResizedH);
+            timeoutTest = true;
+            const bool success = args.size() == 3 && args[2] == "success";
+            const bool waiting = args.size() == 3 && args[2] == "waiting";
             waitFor = args[1] == "zoom" ? CaptureWait::zoomOut : CaptureWait::resizeHook;
-            waitStartedAt = juce::Time::getMillisecondCounterHiRes() - kResizeTimeoutMs;
+            editor = std::make_unique<juce::Component>();
+            if (success)
+                editor->setSize(waitFor == CaptureWait::zoomOut ? kZoomOutW : kResizedW,
+                                waitFor == CaptureWait::zoomOut ? kZoomOutH : kResizedH);
+            else
+                editor->setSize(kGridW, kGridH);
+            resizeRequest = juce::String(kResizedW) + "x" + juce::String(kResizedH);
+            waitStartedAt = 0.0;
+            probeNowMs = success || waiting ? kResizeTimeoutMs - 1 : kResizeTimeoutMs;
             timerCallback();
+            if (! finished) {
+                const int elapsed = (int) (probeNowMs - waitStartedAt);
+                std::fprintf(stderr,
+                             "the timeout test ended with the %s wait still waiting at %d of "
+                             "%d ms, so neither its timeout nor its target fired\n",
+                             waitFor == CaptureWait::zoomOut ? "zoom-out control" : "editor resize",
+                             elapsed, kResizeTimeoutMs);
+                finish(1);
+            }
             return;
         }
 
@@ -529,6 +728,9 @@ public:
         scratchDir.createDirectory();
         ::setenv("VOXATL_EDITOR_SETTINGS",
                  scratchDir.getChildFile("VoxAtl.settings").getFullPathName().toRawUTF8(), 1);
+        zoomTargetReport = scratchDir.getChildFile("zoom-target.txt");
+        ::setenv("VOXATL_EDITOR_ZOOM_TARGET",
+                 zoomTargetReport.getFullPathName().toRawUTF8(), 1);
 
         juce::AudioPluginFormatManager formats;
         formats.addDefaultFormats();
@@ -587,6 +789,8 @@ public:
         window->centreWithSize(editor->getWidth(), editor->getHeight());
         window->setVisible(true);
         window->toFront(true);
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
 
         std::printf("loaded %s, the bundle named\n", loaded.toRawUTF8());
         std::printf("%s: editor %dx%d, %d child components\n", formatName.toRawUTF8(),
@@ -622,13 +826,19 @@ public:
             // First drive the user-facing `-` zoom control through the host
             // window, then let the editor itself take the checked-in 620x415
             // size through VOXATL_EDITOR_RESIZE.
-            juce::String clickProblem;
-            if (!clickThroughHostWindow(*editor, kZoomOutX, kZoomOutY, clickProblem)) {
+            ZoomTarget zoomTarget;
+            juce::String problem;
+            if (!findZoomOutTarget(*editor, zoomTargetReport, zoomTarget, problem)
+                || !clickThroughHostWindow(*editor, zoomTarget.centre.x, zoomTarget.centre.y,
+                                           problem)) {
                 std::fprintf(stderr, "could not click the zoom-out control through the host "
-                                     "window: %s\n", clickProblem.toRawUTF8());
+                                     "window: %s\n", problem.toRawUTF8());
                 finish(1);
                 return;
             }
+            std::printf("clicked zoom-out control at %0.1f,%0.1f (centre of its %0.1fx%0.1f area)\n",
+                        zoomTarget.centre.x, zoomTarget.centre.y,
+                        zoomTarget.area.getWidth(), zoomTarget.area.getHeight());
             resizeRequest = resizedSize;
             resizeOpenedStatus = openedStatus;
             waitStartedAt = juce::Time::getMillisecondCounterHiRes();
@@ -640,8 +850,8 @@ public:
     void shutdown() override {
         window.reset();
         editor.reset();
-        probeProcessor.reset();
         instance.reset();
+        ::unsetenv("VOXATL_EDITOR_ZOOM_TARGET");
         if (scratchDir != juce::File {}) scratchDir.deleteRecursively();
     }
 
@@ -652,11 +862,17 @@ private:
             return;
         }
         const int w = editor->getWidth(), h = editor->getHeight();
-        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto now = timeoutTest ? probeNowMs : juce::Time::getMillisecondCounterHiRes();
         if (waitFor == CaptureWait::zoomOut) {
-            if (hostWindowAt(*editor, kZoomOutW, kZoomOutH)) {
+            const bool zoomReached = timeoutTest ? (w == kZoomOutW && h == kZoomOutH)
+                                                 : hostWindowAt(*editor, kZoomOutW, kZoomOutH);
+            if (zoomReached) {
                 std::printf("zoom-out control resized editor %dx%d -> %dx%d\n",
                             kGridW, kGridH, w, h);
+                if (timeoutTest) {
+                    finish(0);
+                    return;
+                }
                 ::setenv("VOXATL_EDITOR_RESIZE", resizeRequest.toRawUTF8(), 1);
                 waitFor = CaptureWait::resizeHook;
                 waitStartedAt = now;
@@ -675,6 +891,10 @@ private:
         if (waitFor == CaptureWait::resizeHook) {
             if (w == kResizedW && h == kResizedH) {
                 std::printf("resized editor %dx%d\n", w, h);
+                if (timeoutTest) {
+                    finish(0);
+                    return;
+                }
                 const int resizedStatus = captureState(*editor, resized, resizeRequest);
                 finish(resizeOpenedStatus != 0 ? resizeOpenedStatus : resizedStatus);
                 return;
@@ -697,25 +917,30 @@ private:
                      "       plugin_editor_capture <bundle> <out.png> <checked-in.png> <diff.png>\n"
                      "                             <resized.png> <resized-checked-in.png> <resized-diff.png>\n"
                      "       plugin_editor_capture --hold <live.png> <checked-in.png> [<diff.png>]\n"
-                     "       plugin_editor_capture --timeout-test zoom|resize\n");
+                     "       plugin_editor_capture --timeout-test zoom|resize [waiting|success]\n"
+                     "       plugin_editor_capture --zoom-target-test\n");
     }
 
     void finish(int code) {
+        finished = true;
         stopTimer();
         setApplicationReturnValue(code);
         quit();
     }
 
     std::unique_ptr<juce::AudioPluginInstance> instance;
-    std::unique_ptr<juce::AudioProcessor> probeProcessor;
-    std::unique_ptr<juce::AudioProcessorEditor> editor;
+    std::unique_ptr<juce::Component> editor;
     std::unique_ptr<juce::DocumentWindow> window;
     ShotCheck opened, resized;
     juce::File scratchDir;
+    juce::File zoomTargetReport;
     juce::String resizeRequest;
     double waitStartedAt = 0.0;
     int resizeOpenedStatus = 0;
     CaptureWait waitFor = CaptureWait::none;
+    bool timeoutTest = false;
+    double probeNowMs = 0.0;
+    bool finished = false;
 };
 
 } // namespace

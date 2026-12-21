@@ -65,6 +65,8 @@ Application Support
 VOXATL_EDITOR_SETTINGS
 VOXATL_STANDIN_SCREEN
 VOXATL_EDITOR_RESIZE
+%dx%d%n
+VOXATL_EDITOR_ZOOM_TARGET
 editorWidth
 editor.log
   tick 
@@ -183,3 +185,5 @@ GAIN REDUCTION
 BAND
  dB
  Q 
+.thr
+.ratio

@@ -735,9 +735,11 @@ argument — a checked-in shot — the two are compared cell by cell on a
 sixteenth-of-a-sixteenth grid of means, with no full-picture rescale: a capture
 of another size is refused as a geometry difference (exit 7) rather than rescaled
 into a pass. The full invocation also takes the resized output and shot: after the
-opening capture is compared, the capture clicks the top bar's `-` zoom chip
-through the host window and requires both the editor and window to reach 992x665,
-so the user-facing resize path is checked on both formats. The same live editor
+opening capture is compared, the capture finds the top bar's `-` zoom chip by
+its `zoomOut` component ID, clicks the centre of its layout area through the
+host window and requires both the editor and window to reach 992x665, so the
+user-facing resize path is checked on both formats without a remembered point.
+The same live editor
 is then asked to resize itself to the rack's 620x415 minimum through
 `VOXATL_EDITOR_RESIZE=620x415` and captured again, and that picture is compared
 with `editor-scaled.png` by the same rule. The editor moves its own host window
@@ -815,9 +817,16 @@ The rule can be asked on its own, with no bundle and no window —
 `tools/editor_hold_test.sh` uses it to hold the tool to both numbers on pictures
 it draws itself, including that a picture at another size is refused (exit 7)
 rather than rescaled. The same suite runs `plugin_editor_capture --timeout-test
-zoom|resize`, which drives the real wait timeout branch with a probe editor and
-an expired clock so both bounded resize waits fail with exit 7 and name the target
-and actual size without a window or a sleep. Both run with the capture in a job of their own in the packaging workflow, once on
+zoom|resize [waiting|success]`, which drives the real wait branch with a plain
+component and a probe clock: at 5000 ms both bounded resize waits fail with exit
+7 and name the target and actual size; at 4999 ms a wait that is still waiting
+names itself and exits 1 instead of hanging, and one already at its target
+succeeds with exit 0. It also runs `plugin_editor_capture --zoom-target-test`,
+which checks offscreen that the lookup finds a nested `zoomOut` control, maps
+its centre through a scaled and translated wrapper, falls back to the hosted
+native-view `zoomOut` report when the host tree has none, refuses a missing or
+hidden control, and refuses a malformed report. It needs no window, display or
+sleep. Both run with the capture in a job of their own in the packaging workflow, once on
 each architecture: the `macos-15` entry is arm64 and the `macos-15-intel` entry is
 x86_64. It builds only the AU, the VST3 and the two tools they open, installs that
 AU so the registrar lists it and `auval` loads it, and a red image or a moved
@@ -2369,7 +2378,9 @@ anchored to their logs by `Tools/readme_counts.py`.
   under that limit but moves too large a share — and requires each to fail,
   naming the shot as stale between the root's set and `editor-arm64/`. It also runs the
 audit under that stand-in screen and requires the opening to land on
-the 1240x831 grid, the screen the live capture pins itself to. It needs the
+the 1240x831 grid, the screen the live capture pins itself to, and requires a
+layout audit on the grid, the 620x415 scaled minimum, both zoom ends and the
+1500x1500 square size, all with 0 layout problems. It needs the
   binary the packaging run builds, and a tree without one is told the command
   rather than passing on nothing.
 -   `tools/editor_capture_step_test.sh`: the capture step's own failure branches,
@@ -2422,10 +2433,18 @@ the 1240x831 grid, the screen the live capture pins itself to. It needs the
   PNG and a live capture that is not there each get their own status. Given a
   difference path, a mismatch writes a same-size PNG with changed pixels bright
   red over the dimmed capture, while a pass and a geometry refusal write no
-  difference file. It also runs `--timeout-test zoom` and `--timeout-test resize`
-  with a probe editor and an expired clock, checking both bounded waits exit 7
-  and name the target and actual size. It needs the tool's binary and no display,
-  so the packaging job runs it beside the capture it guards.
+  difference file. It also runs `--timeout-test zoom|resize [waiting|success]`
+  with a plain component and a probe clock: at 5000 ms both bounded waits exit 7
+  and name the target and actual size; at 4999 ms a wait still waiting exits 1
+  and names its elapsed time without reporting a timeout, and a wait already at
+  its target exits 0 with the resize or zoom-out line. It also runs
+  `--zoom-target-test`, driving the same zoom-out lookup and click path on a
+  nested tree with a scaled and translated wrapper, checking the centre it
+  finds, that it falls back to the hosted native-view `zoomOut` report when
+  the host tree has none, that a hidden control is refused, and that a
+  malformed report is refused, plus the usage error for an extra argument. It
+  needs the tool's binary and no display, so the packaging job runs it beside
+  the capture it guards.
 - `tools/release_check_test.sh`: the release check's own seam. Every other suite
   tests one artefact's record; this one tests the step that holds the two
   together, because nothing else in the tree has both. It reads the comparison
@@ -3305,7 +3324,11 @@ its top above the menu bar, where the window cannot be grabbed or moved — on a
 1280x800 display the rack now opens at 1143x766 instead of 1240x831. The `1x`
 chip is that same fitted size, and zooming stops at it, so the buttons cannot
 put the window somewhere it cannot be dragged back from. `editor_snapshot` prints the opening size and checks every plate still lands inside the editor
-through the scale transform at it. The same stand-in is read from
+through the scale transform at it. It also runs the layout audit on the 1240x831
+design grid, the 620x415 scaled minimum, every distinct size the zoom chips
+reach and the off-aspect 1500x1500 host size, mapping child and plate bounds
+through the scale transform so an overlap or a control crossing a painted plate
+edge is caught at the size where it appears. The same stand-in is read from
 `VOXATL_STANDIN_SCREEN=WxH` inside the editor itself, so the process that loads
 the built AU for the live capture can pin its opening too; the capture uses a
 screen that fits the whole rack and opens on the 1240x831 grid the checked-in
@@ -3314,7 +3337,12 @@ hook for the resized shot: after the opening view is captured, the editor's time
 takes that exact size and resizes its own host window, which works for both the
 AU and VST3 wrappers where a host-driven resize does not. `editor_snapshot`
 exercises the hook offscreen on its timer turn: valid sizes move the editor, and
-empty, malformed or non-positive values leave it where it was.
+empty, malformed, trailing-character or non-positive values leave it where it was.
+`VOXATL_EDITOR_ZOOM_TARGET=<file>` is the live capture's matching hook for the
+zoom chip: on each layout the editor writes the visible `zoomOut` centre and area
+in its own coordinates, so the capture reads the control's position from the
+editor instead of private JUCE internals. `editor_snapshot` exercises that report
+offscreen at the 620x415 scale.
 
 The shape is locked to that grid's aspect ratio — the plates, the fader columns
 and the analyser keep their proportions — and the limits are half size
