@@ -3523,7 +3523,9 @@ tests, spends 1,283 and costs 0.004 ms against a 0.034 ms stroke, drawing 17 poi
 of 426; the noise frame budgets 24,926, spends 5,580, costs 0.036 ms against a
 0.318 ms stroke and draws 370 of 426. If a frame still runs out of budget, every
 point is kept rather than untested geometry dropped, so the line is never coarser
-than the unsimplified one.
+than the unsimplified one. Both costs are measured in the editor thread's CPU
+time, so a busy machine that preempts the thread does not inflate one cost and
+fail the timing check.
 
 The width is remembered as a preference, in `VoxAtl.settings` under the user's
 Application Support folder, and written when the editor closes or the zoom chips

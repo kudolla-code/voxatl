@@ -210,7 +210,8 @@ private:
         int spectrumKept { 0 };
         int spectrumBudgetGiven { 0 };
         int spectrumTestsSpent { 0 };
-        /* moving averages of the two costs this decision is made from, in ms */
+        /* moving averages of the two costs this decision is made from, in ms of
+           thread CPU time, so CPU contention does not distort the budget */
         double spectrumSimplifyMs { 0.0 };
         double spectrumStrokeMs { 0.0 };
         std::array<juce::Point<float>, (size_t) kSpectrumBins> spectrumPoints {};

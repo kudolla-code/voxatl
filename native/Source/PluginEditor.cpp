@@ -6,9 +6,22 @@
 
 #include <cstdio>  /* sscanf, for the stood-in screen and resize hook sizes */
 #include <cstdlib> /* getenv, for the test-only settings and resize hooks */
+#include <ctime>   /* thread CPU time, for the spectrum cost measurements */
 #include <fstream> /* the size log is written in binary, so no line-ending translation */
 
 namespace {
+
+/* The spectrum compares the cost of simplifying its points with the cost of
+   stroking the result. Measure the thread's own CPU time so time taken by
+   other processes on a loaded machine does not count as cost. */
+double threadCpuSeconds() {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    struct timespec ts {};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+        return double(ts.tv_sec) + double(ts.tv_nsec) * 1.0e-9;
+#endif
+    return juce::Time::getMillisecondCounterHiRes() * 0.001;
+}
 
 /* The web panel's palette, read straight out of styles/app.css: the chassis is a
    deep-sea gradient with two blue glows, plates are #061a28 under a top-light
@@ -1402,11 +1415,10 @@ void VoxAtlAudioProcessorEditor::EqCurve::paint(juce::Graphics& g) {
         // the shape is the same but there is a fraction of the geometry to join
         constexpr float kSpectrumTolerance = 0.25f;   // pixels the line may move
         spectrumBudgetGiven = spectrumBudget(count);
-        const auto simplifyStart = juce::Time::getHighResolutionTicks();
+        const auto simplifyStart = threadCpuSeconds();
         spectrumTestsSpent = simplifyPolyline(spectrumPoints.data(), count, kSpectrumTolerance,
                                              spectrumKeep.data(), spectrumBudgetGiven);
-        const auto simplifyMs = juce::Time::highResolutionTicksToSeconds(
-                                    juce::Time::getHighResolutionTicks() - simplifyStart) * 1000.0;
+        const auto simplifyMs = (threadCpuSeconds() - simplifyStart) * 1000.0;
         spectrumSimplifyMs = spectrumSimplifyMs > 0.0 ? spectrumSimplifyMs * 0.8 + simplifyMs * 0.2
                                                       : simplifyMs;
         spectrum.clear();
@@ -1423,10 +1435,9 @@ void VoxAtlAudioProcessorEditor::EqCurve::paint(juce::Graphics& g) {
         spectrumKept = drawn;
         if (started) {
             g.setColour(juce::Colour(0xff25cfc4).withAlpha(0.16f));
-            const auto strokeStart = juce::Time::getHighResolutionTicks();
+            const auto strokeStart = threadCpuSeconds();
             g.strokePath(spectrum, juce::PathStrokeType(1.0f));
-            const auto strokeMs = juce::Time::highResolutionTicksToSeconds(
-                                      juce::Time::getHighResolutionTicks() - strokeStart) * 1000.0;
+            const auto strokeMs = (threadCpuSeconds() - strokeStart) * 1000.0;
             spectrumStrokeMs = spectrumStrokeMs > 0.0 ? spectrumStrokeMs * 0.8 + strokeMs * 0.2
                                                       : strokeMs;
         }
